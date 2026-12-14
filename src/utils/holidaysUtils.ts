@@ -1,11 +1,13 @@
 /**
- * Algoritmo para calcular feriados chilenos 1900-2050
- * Incluye cálculo de Semana Santa (Computus) y reglas civiles (Ley 19.973, etc.)
+ * Feriados chilenos 1900-2050.
+ * Incluye Semana Santa (Computus) y reglas civiles (Ley 19.973, etc.).
+ * Los resultados se cachean por año: el calendario consulta decenas de fechas por render.
  */
 
+const holidayCache = new Map<number, Set<string>>();
+
 /**
- * Calcula la fecha del Domingo de Resurrección (Pascua) 
- * usando el algoritmo de Meeus/Jones/Butcher
+ * Domingo de Resurrección (Pascua) con el algoritmo de Meeus/Jones/Butcher.
  */
 const getEasterSunday = (year: number): Date => {
   const a = year % 19;
@@ -25,18 +27,18 @@ const getEasterSunday = (year: number): Date => {
   return new Date(year, month - 1, day);
 };
 
-export const getChileanHolidays = (year: number): string[] => {
-  if (year < 1900 || year > 2050) return [];
-
-  const holidays: string[] = [];
+const computeChileanHolidays = (year: number): Set<string> => {
+  const holidays = new Set<string>();
   const addDate = (date: Date) => {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
     const d = String(date.getDate()).padStart(2, '0');
-    holidays.push(`${y}-${m}-${d}`);
+    holidays.add(`${y}-${m}-${d}`);
   };
 
-  // --- Feriados Fijos ---
+  if (year < 1900 || year > 2050) return holidays;
+
+  // Feriados fijos
   addDate(new Date(year, 0, 1));   // Año Nuevo
   addDate(new Date(year, 4, 1));   // Día del Trabajo
   addDate(new Date(year, 4, 21));  // Glorias Navales
@@ -51,36 +53,43 @@ export const getChileanHolidays = (year: number): string[] => {
   addDate(new Date(year, 11, 8));  // Inmaculada Concepción
   addDate(new Date(year, 11, 25)); // Navidad
 
-  // --- Feriados Religiosos Móviles (Pascua) ---
+  // Feriados religiosos móviles
   const easter = getEasterSunday(year);
-  
-  // Viernes Santo (-2 días)
   const goodFriday = new Date(easter);
   goodFriday.setDate(easter.getDate() - 2);
   addDate(goodFriday);
 
-  // Sábado Santo (-1 día)
   const holySaturday = new Date(easter);
   holySaturday.setDate(easter.getDate() - 1);
   addDate(holySaturday);
 
-  // --- Fiestas Patrias (Aguinaldo XL / Sandwiches por Ley) ---
-  const sep18 = new Date(year, 8, 18);
-  const day18 = sep18.getDay(); // 0 dom, 1 lun, ...
-
-  // Si 18 es Miércoles (3), Jueves 19 es feriado, Viernes 20 es feriado adicional
-  if (day18 === 3) addDate(new Date(year, 8, 20));
-  
-  // Si 18 es Martes (2), Lunes 17 es feriado
-  if (day18 === 2) addDate(new Date(year, 8, 17));
+  // Fiestas Patrias: feriados adicionales según el día de la semana del 18
+  const day18 = new Date(year, 8, 18).getDay(); // 0 dom … 6 sáb
+  if (day18 === 3) addDate(new Date(year, 8, 20)); // miércoles → viernes 20
+  if (day18 === 2) addDate(new Date(year, 8, 17)); // martes → lunes 17
 
   return holidays;
 };
 
+export const getChileanHolidays = (year: number): string[] => {
+  if (!Number.isInteger(year) || year < 1900 || year > 2050) return [];
+  let set = holidayCache.get(year);
+  if (!set) {
+    set = computeChileanHolidays(year);
+    holidayCache.set(year, set);
+  }
+  return [...set];
+};
+
 export const isDateHoliday = (dateKey: string): boolean => {
-  const [y] = dateKey.split('-');
-  const year = parseInt(y);
-  if (isNaN(year)) return false;
-  const holidays = getChileanHolidays(year);
-  return holidays.includes(dateKey);
+  const match = /^(\d{4})-\d{2}-\d{2}$/.exec(dateKey);
+  if (!match) return false;
+  const year = Number(match[1]);
+  if (!Number.isInteger(year) || year < 1900 || year > 2050) return false;
+  let set = holidayCache.get(year);
+  if (!set) {
+    set = computeChileanHolidays(year);
+    holidayCache.set(year, set);
+  }
+  return set.has(dateKey);
 };

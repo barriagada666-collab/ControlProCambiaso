@@ -1,10 +1,8 @@
-
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { SystemAlert } from '../types/domain';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AttendanceStatus, SystemAlert } from '../types/domain';
 import { useApp } from './AppContext';
 import { APP_CONFIG } from '../config/appConfig';
-import { formatDateKey } from '../utils/dateUtils';
-import { AttendanceStatus } from '../types/domain';
+import { formatDateKey, isHoliday, isWeekend } from '../utils/dateUtils';
 
 interface NotificationContextType {
   alerts: SystemAlert[];
@@ -13,55 +11,63 @@ interface NotificationContextType {
 
 const NotificationsContext = createContext<NotificationContextType | undefined>(undefined);
 
+const LOOKBACK_DAYS = 30;
+
 export const NotificationsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { workers, attendance } = useApp();
   const [alerts, setAlerts] = useState<SystemAlert[]>([]);
 
   useEffect(() => {
-    // Generate Alerts based on Rules
     const newAlerts: SystemAlert[] = [];
-    const today = formatDateKey(new Date());
+    const todayKey = formatDateKey(new Date());
+    const maxAbsences = APP_CONFIG.businessRules.maxConsecutiveAbsences;
 
     workers.filter(w => w.active).forEach(worker => {
-       const records = attendance[worker.id] || {};
-       let consecutive = 0;
-       
-       // Check consecutive absences
-       for(let i=0; i<5; i++) {
-          const d = new Date();
-          d.setDate(d.getDate() - i);
-          const k = formatDateKey(d);
-          if (records[k]?.status === AttendanceStatus.ABSENT) consecutive++;
-          else consecutive = 0;
-       }
+      const records = attendance[worker.id] ?? {};
+      let consecutive = 0;
+      const cursor = new Date();
 
-       if (consecutive >= APP_CONFIG.businessRules.maxConsecutiveAbsences) {
-         newAlerts.push({
-           id: `abs-${worker.id}-${today}`,
-           type: 'danger',
-           title: 'Ausentismo Crítico',
-           message: `${worker.name} acumula ${consecutive} ausencias consecutivas.`,
-           date: today
-         });
-       }
+      // Cuenta hacia atrás solo días laborables: fines de semana y feriados no cortan la racha.
+      for (let i = 0; i < LOOKBACK_DAYS; i++) {
+        const key = formatDateKey(cursor);
+        const date = new Date(cursor);
+        if (!isWeekend(date) && !isHoliday(key)) {
+          const status = records[key]?.status;
+          if (status === AttendanceStatus.ABSENT) consecutive++;
+          else break; // otro estado o día sin registro corta la racha
+        }
+        cursor.setDate(cursor.getDate() - 1);
+      }
+
+      if (consecutive >= maxAbsences) {
+        newAlerts.push({
+          id: `abs-${worker.id}-${todayKey}-${consecutive}`,
+          type: 'danger',
+          title: 'Ausentismo crítico',
+          message: `${worker.name} acumula ${consecutive} ausencias consecutivas en días laborables.`,
+          date: todayKey,
+        });
+      }
     });
 
     setAlerts(newAlerts);
   }, [workers, attendance]);
 
-  const dismissAlert = (id: string) => {
+  const dismissAlert = useCallback((id: string) => {
     setAlerts(prev => prev.filter(a => a.id !== id));
-  };
+  }, []);
+
+  const value = useMemo(() => ({ alerts, dismissAlert }), [alerts, dismissAlert]);
 
   return (
-    <NotificationsContext.Provider value={{ alerts, dismissAlert }}>
+    <NotificationsContext.Provider value={value}>
       {children}
     </NotificationsContext.Provider>
   );
 };
 
-export const useNotifications = () => {
+export const useNotifications = (): NotificationContextType => {
   const context = useContext(NotificationsContext);
-  if (!context) throw new Error('useNotifications must be used within NotificationsProvider');
+  if (!context) throw new Error('useNotifications debe usarse dentro de <NotificationsProvider>');
   return context;
 };

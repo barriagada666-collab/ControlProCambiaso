@@ -1,6 +1,6 @@
 import { Worker, AttendanceData, KpiStats, SectionStat, AttendanceStatus } from '../types/domain';
 import { STATUS_CONFIG } from '../config/appConfig';
-import { isHoliday, isWeekend } from './dateUtils';
+import { formatDateKey, isHoliday, isWeekend, parseDateKey } from './dateUtils';
 
 /**
  * Calcula el resumen diario con una sola iteración sobre los trabajadores.
@@ -13,10 +13,11 @@ export const calculateDailyOverview = (
   dateKey: string, 
   sectionFilter: string | null = null
 ) => {
-  const dateObj = new Date(dateKey);
-  // Nota: La validación de fin de semana y feriado se hace una sola vez por día
+  // parseDateKey crea la fecha en hora local; `new Date('YYYY-MM-DD')` sería UTC
+  // y en Chile cambiaría de día (rompiendo la detección de fin de semana).
+  const dateObj = parseDateKey(dateKey);
   const isDayHoliday = isHoliday(dateKey);
-  const isDayWeekend = isWeekend(dateObj);
+  const isDayWeekend = dateObj ? isWeekend(dateObj) : false;
   const isEffectiveWorkDay = !isDayHoliday && !isDayWeekend;
 
   let totalWorkers = 0;
@@ -123,7 +124,7 @@ export const calculateWeeklyStats = (workers: Worker[], attendance: AttendanceDa
   for (let i = 6; i >= 0; i--) {
     const d = new Date(today);
     d.setDate(today.getDate() - i);
-    const key = d.toISOString().split('T')[0];
+    const key = formatDateKey(d);
     
     const isOff = isHoliday(key) || isWeekend(d);
     let present = 0;
@@ -143,7 +144,7 @@ export const calculateWeeklyStats = (workers: Worker[], attendance: AttendanceDa
       date: key,
       label: d.toLocaleDateString('es-ES', { weekday: 'short' }),
       fullDate: d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' }),
-      rate: (!isOff && totalWorkers > 0) ? Math.round((present / totalWorkers) * 100) : (isOff ? 0 : 0),
+      rate: !isOff && totalWorkers > 0 ? Math.round((present / totalWorkers) * 100) : 0,
       isOff
     });
   }

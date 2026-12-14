@@ -1,37 +1,26 @@
-
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { APP_CONFIG } from '../config/appConfig';
+import { loadSections, sanitizeSections, saveSections } from '../context/appStorage';
 
-const STORAGE_KEY = 'asistenciapro_sections';
-
+/**
+ * Secciones (áreas) de la empresa, persistidas y validadas.
+ */
 export const useSections = () => {
-  // Inicializar estado desde LocalStorage o usar defaults
-  const [sections, setSections] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      return stored ? JSON.parse(stored) : APP_CONFIG.defaultSections;
-    } catch (error) {
-      console.error("Error loading sections from storage", error);
-      return APP_CONFIG.defaultSections;
-    }
-  });
+  const [sections, setSections] = useState<string[]>(() =>
+    loadSections(APP_CONFIG.defaultSections)
+  );
 
-  // Persistir cambios
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sections));
-    } catch (error) {
-      console.error("Error saving sections to storage", error);
-    }
+    saveSections(sections);
   }, [sections]);
 
-  const addSection = useCallback((newSection: string) => {
-    const trimmed = newSection.trim();
-    if (trimmed && !sections.includes(trimmed)) {
-      setSections(prev => [...prev, trimmed]);
-      return true;
-    }
-    return false;
+  const addSection = useCallback((newSection: string): boolean => {
+    const trimmed = newSection.trim().slice(0, 80);
+    if (!trimmed || sections.some(s => s.toLowerCase() === trimmed.toLowerCase())) return false;
+    setSections(prev =>
+      prev.some(s => s.toLowerCase() === trimmed.toLowerCase()) ? prev : [...prev, trimmed]
+    );
+    return true;
   }, [sections]);
 
   const removeSection = useCallback((sectionToRemove: string) => {
@@ -39,13 +28,8 @@ export const useSections = () => {
   }, []);
 
   const resetSections = useCallback(() => {
-    setSections(APP_CONFIG.defaultSections);
+    setSections(sanitizeSections(APP_CONFIG.defaultSections) ?? []);
   }, []);
 
-  return {
-    sections,
-    addSection,
-    removeSection,
-    resetSections
-  };
+  return { sections, addSection, removeSection, resetSections };
 };

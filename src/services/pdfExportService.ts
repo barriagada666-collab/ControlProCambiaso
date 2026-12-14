@@ -55,7 +55,7 @@ export const generatePDFReport = (
         
         if (record) {
             const conf = STATUS_CONFIG[record.status];
-            statusLabel = conf.label;
+            statusLabel = conf ? conf.label : record.status;
         } else if (isDayHoliday) {
             statusLabel = 'Feriado';
         }
@@ -101,8 +101,7 @@ export const generatePDFReport = (
     });
 
     // --- Footer ---
-    // @ts-ignore
-    const pageCount = doc.internal.getNumberOfPages();
+    const pageCount = doc.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
         doc.setPage(i);
         doc.setFontSize(8);
@@ -110,5 +109,6 @@ export const generatePDFReport = (
         doc.text(`Página ${i} de ${pageCount} - Documento Confidencial - ${companyName}`, 105, 290, { align: 'center' });
     }
 
-    doc.save(`Reporte_${dateKey}_${companyName.replace(/\s/g, '')}.pdf`);
+    const safeCompany = companyName.replace(/[^\w-]+/g, '');
+    doc.save(`Reporte_${dateKey}_${safeCompany}.pdf`);
 };

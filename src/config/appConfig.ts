@@ -17,6 +17,13 @@ export const APP_CONFIG = {
   themeStorageKey: 'asistenciapro_theme_mode',
   workersStorageKey: 'asistenciapro_workers_v1',
   attendanceStorageKey: 'asistenciapro_attendance_v1',
+  sectionsStorageKey: 'asistenciapro_sections',
+  limits: {
+    maxImportFileBytes: 5 * 1024 * 1024,
+    maxImportRows: 20_000,
+    maxCommentLength: 500,
+    maxPhotoChars: 120_000,
+  },
 };
 
 /**

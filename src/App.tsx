@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { NotificationsProvider } from './context/NotificationsContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { LoginPage } from './features/auth/LoginPage';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 // Vistas pesadas cargadas bajo demanda (xlsx, jspdf, calendario, etc.)
 const SupervisorPanel = React.lazy(() =>
@@ -29,13 +30,15 @@ const AppContent = () => {
 
   return (
     <AppLayout currentView={currentView} setView={setCurrentView}>
-      <Suspense fallback={<ViewLoader />}>
-        {currentView === 'dashboard' && <Dashboard />}
-        {currentView === 'workers' && <SupervisorPanel key="workers" />}
-        {currentView === 'attendance' && <AttendanceCalendar />}
-        {currentView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
-        {currentView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
-      </Suspense>
+      <ErrorBoundary resetKey={currentView}>
+        <Suspense fallback={<ViewLoader />}>
+          {currentView === 'dashboard' && <Dashboard />}
+          {currentView === 'workers' && <SupervisorPanel key="workers" />}
+          {currentView === 'attendance' && <AttendanceCalendar />}
+          {currentView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
+          {currentView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
+        </Suspense>
+      </ErrorBoundary>
     </AppLayout>
   );
 };

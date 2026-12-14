@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon, Button, Badge } from '../common/UiComponents';
 import { User } from '../../types/domain';
 import { useNotifications } from '../../context/NotificationsContext';
@@ -23,7 +23,19 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
   const { alerts, dismissAlert } = useNotifications();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const activeBreadcrumb = breadcrumbs.find(b => b.active) || breadcrumbs[breadcrumbs.length - 1];
+  const activeBreadcrumb = breadcrumbs.find(b => b.active) ?? breadcrumbs[breadcrumbs.length - 1];
+
+  // Cierra los menús con Escape.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowNotifications(false);
+        setShowProfileMenu(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <header className="h-20 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-slate-200 dark:border-gray-800 flex items-center justify-between px-6 sticky top-0 z-30 shrink-0 transition-colors">
@@ -71,7 +83,14 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
           
           {/* Notifications */}
           <div className="relative">
-              <Button variant="glass" size="sm" className="relative w-10 h-10 !p-0 !rounded-full border-transparent hover:border-slate-200" onClick={() => setShowNotifications(!showNotifications)}>
+              <Button
+                   variant="glass"
+                   size="sm"
+                   aria-label="Notificaciones"
+                   aria-expanded={showNotifications}
+                   className="relative w-10 h-10 !p-0 !rounded-full border-transparent hover:border-slate-200"
+                   onClick={() => setShowNotifications(prev => !prev)}
+                 >
                  <Icon name="bell" className="w-5 h-5 text-slate-600 dark:text-gray-300" />
                  {alerts.length > 0 && (
                    <span className="absolute top-2.5 right-2.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white dark:ring-gray-800 animate-pulse"></span>
@@ -113,15 +132,18 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
           </div>
 
           {/* Theme Toggle */}
-          <Button variant="glass" size="sm" onClick={toggleTheme} className="w-10 h-10 !p-0 !rounded-full border-transparent hover:border-slate-200 hidden sm:flex">
+          <Button variant="glass" size="sm" onClick={toggleTheme} aria-label={isDark ? 'Activar modo claro' : 'Activar modo oscuro'} className="w-10 h-10 !p-0 !rounded-full border-transparent hover:border-slate-200 hidden sm:flex">
               <Icon name={isDark ? 'sun' : 'moon'} className="w-5 h-5 text-slate-600 dark:text-gray-300" />
           </Button>
           
           {/* User Profile Dropdown */}
           <div className="relative pl-2 sm:pl-4 sm:border-l border-slate-200 dark:border-gray-700 sm:ml-2">
-              <button 
-                onClick={() => setShowProfileMenu(!showProfileMenu)}
+              <button
+                onClick={() => setShowProfileMenu(prev => !prev)}
                 className="flex items-center gap-3 outline-none group"
+                aria-label="Menú de usuario"
+                aria-haspopup="menu"
+                aria-expanded={showProfileMenu}
               >
                   <div className="text-right hidden sm:block">
                       <p className="text-xs font-bold text-slate-800 dark:text-white group-hover:text-indigo-600 transition-colors">{user?.name}</p>
@@ -153,16 +175,11 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                               {user?.avatar ? (
                                 <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
                               ) : (
-                                <span>{user?.name?.[0]}</span>
+                                <span>{user?.name?.[0] ?? '?'}</span>
                               )}
                            </div>
                            <h4 className="font-bold text-slate-800 dark:text-white">{user?.name}</h4>
                            <p className="text-xs text-slate-500 dark:text-gray-400 font-medium mt-0.5">{user?.role}</p>
-                           <div className="mt-3 flex justify-center">
-                             <button className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 hover:underline">
-                               Ver Perfil Completo
-                             </button>
-                           </div>
                        </div>
                        <div className="p-2">
                            <button onClick={toggleTheme} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-slate-50 dark:hover:bg-gray-700 text-slate-600 dark:text-gray-300 text-sm font-bold transition-colors sm:hidden">

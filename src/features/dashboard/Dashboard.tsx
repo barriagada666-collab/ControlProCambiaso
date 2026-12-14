@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Card, Icon, Button, Badge } from '../../components/common/UiComponents';
+import { Card, Icon, Button, Badge, Toast } from '../../components/common/UiComponents';
 import { formatDateKey } from '../../utils/dateUtils';
 import { generatePDFReport } from '../../services/pdfExportService';
 import { 
@@ -8,9 +8,11 @@ import {
   calculateWeeklyStats, 
   calculateTopLateWorkers
 } from '../../utils/statsUtils';
+import { useToast } from '../../hooks/useToast';
 
 export const Dashboard = () => {
   const { workers, attendance, user, sections } = useApp();
+  const { toast, showToast, hideToast } = useToast();
   const [sectionFilter, setSectionFilter] = useState<string | null>(null);
   
   const todayKey = useMemo(() => formatDateKey(new Date()), []);
@@ -37,14 +39,15 @@ export const Dashboard = () => {
               { start: new Date(), end: new Date() }, 
               user?.name || 'Usuario'
           );
-      } catch (e) {
-          console.error(e);
-          alert("Error al generar PDF. Verifique consola.");
+      } catch (error) {
+          console.error(error);
+          showToast('No se pudo generar el PDF. Intenta nuevamente.', 'error');
       }
   };
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
+       {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-2">
            <div>
                <h2 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -152,7 +155,7 @@ export const Dashboard = () => {
                        {criticalWorkers.map(w => (
                            <div key={w.id} className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-gray-900/50 rounded-xl border border-slate-100 dark:border-gray-700">
                                <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center font-bold text-slate-400 overflow-hidden border border-slate-200">
-                                   {w.photo ? <img src={w.photo} className="w-full h-full object-cover"/> : w.name[0]}
+                                   {w.photo ? <img src={w.photo} alt={w.name} className="w-full h-full object-cover"/> : (w.name[0] ?? '?')}
                                </div>
                                <div className="flex-1 min-w-0">
                                    <p className="font-bold text-sm truncate dark:text-white">{w.name}</p>

@@ -11,18 +11,25 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
 
 ## Características
 
-- **Roles**: Administrador, Supervisor y Visualizador.
-- **Personal**: alta, edición, archivado/restauración y búsqueda de trabajadores.
-- **Asistencia**: calendario mensual con registro de presente, ausente, atraso,
-  licencia, vacaciones y permiso.
+- **Roles**: Administrador, Supervisor y Visualizador, con rutas y acciones por permiso.
+- **Personal**: alta, edición, archivado/restauración, búsqueda sin acentos, foto
+  comprimida antes de guardarse.
+- **Asistencia**: calendario mensual con presente, ausente, atraso, licencia,
+  vacaciones y permiso; comentarios obligatorios en casos justificados y
+  confirmación al sobrescribir o borrar.
 - **Importación inteligente** de Excel/CSV:
   - Detecta la fila de encabezados aunque el archivo traiga títulos arriba.
   - Reconoce columnas de nombre, RUT, sección, fecha y tipo de ausencia.
-  - Soporta formato largo (una fila por marca) y formato ancho (una columna por día).
+  - Soporta formato largo (una fila por marca) y ancho (una columna por día).
+  - Fechas en múltiples formatos (serial de Excel, ISO, dd/mm/aaaa, meses en español).
+  - Coincidencia de trabajadores por RUT, nombre exacto o similitud por tokens.
   - Valida RUT, evita duplicados y genera un log de errores descargable.
-- **Persistencia local** de trabajadores, asistencia, secciones y tema.
+- **Persistencia local validada** de trabajadores, asistencia, secciones y tema:
+  datos corruptos o incompletos se descartan sin romper la app.
 - **Exportación PDF** del reporte diario.
-- **Modo claro/oscuro** y diseño responsive.
+- **Modo claro/oscuro**, diseño responsive y menú móvil.
+- **Manejo de errores**: ErrorBoundary por vista, validación de almacenamiento y
+  avisos al usuario.
 
 ## Requisitos
 
@@ -40,10 +47,12 @@ Abre <http://localhost:3000>.
 ## Scripts
 
 ```sh
-npm run dev      # servidor de desarrollo
-npm run build    # build de producción en dist/
-npm run preview  # previsualiza el build
-npx tsc --noEmit # verificación de tipos
+npm run dev        # servidor de desarrollo
+npm run build      # build de producción en dist/
+npm run preview    # previsualiza el build
+npm test           # pruebas unitarias (Vitest)
+npm run typecheck  # verificación de tipos estricta
+npm run check      # typecheck + tests + build
 ```
 
 ## Estructura
@@ -51,12 +60,16 @@ npx tsc --noEmit # verificación de tipos
 ```
 index.tsx             Punto de entrada de React
 index.html            HTML base
-src/                  Código fuente (React + TypeScript)
-  components/         UI y layout
-  context/            Estado global y persistencia
-  features/           Login, personal, asistencia, importación, dashboard
+src/
+  components/         UI, layout y ErrorBoundary
+  config/             Configuración y reglas de negocio
+  context/            Estado global, persistencia validada y notificaciones
+  features/           Login, personal, asistencia, importación y dashboard
+    imports/          ImportsView (UI) + importParser (lógica pura)
+  hooks/              useSections, useToast
   services/           Exportación PDF
-  utils/              RUT, fechas, estadísticas
+  utils/              RUT, fechas, feriados, estadísticas, imágenes y storage
 public/               Recursos estáticos
 vite.config.ts        Configuración de Vite
+tsconfig.json         TypeScript en modo estricto
 ```

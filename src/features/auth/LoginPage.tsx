@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types/domain';
 import { APP_CONFIG } from '../../config/appConfig';
@@ -7,14 +7,20 @@ import { Card, Icon } from '../../components/common/UiComponents';
 export const LoginPage = () => {
   const { login } = useApp();
   const [isLoading, setIsLoading] = useState<UserRole | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
 
   const handleLogin = (role: UserRole) => {
+    if (isLoading) return;
     setIsLoading(role);
-    // Simulate API Call
-    setTimeout(() => {
-       login(role);
-       setIsLoading(null);
-    }, 800);
+    // Pequeña transición visual; el login real es local e inmediato.
+    timer.current = setTimeout(() => {
+      login(role);
+      setIsLoading(null);
+    }, 250);
   };
 
   return (
@@ -28,7 +34,7 @@ export const LoginPage = () => {
           <div className="p-8 pt-4 space-y-4 bg-slate-50 dark:bg-gray-900/50">
              <button 
                 onClick={() => handleLogin(UserRole.ADMIN)} 
-                disabled={!!isLoading}
+                disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
@@ -45,7 +51,7 @@ export const LoginPage = () => {
 
              <button 
                 onClick={() => handleLogin(UserRole.SUPERVISOR)} 
-                disabled={!!isLoading}
+                disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
@@ -62,7 +68,7 @@ export const LoginPage = () => {
 
              <button 
                 onClick={() => handleLogin(UserRole.VIEWER)} 
-                disabled={!!isLoading}
+                disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-sky-500 hover:shadow-xl hover:shadow-sky-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
