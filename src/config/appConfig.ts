@@ -96,4 +96,6 @@ export const APP_ROUTES = [
   { path: 'dashboard', label: 'Dashboard', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'chart' },
   { path: 'workers', label: 'Personal', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'users' },
   { path: 'attendance', label: 'Asistencia', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'check' },
+  { path: 'imports', label: 'Importar', roles: [UserRole.ADMIN], icon: 'upload' },
+  { path: 'archive', label: 'Archivo', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'archive' },
 ];

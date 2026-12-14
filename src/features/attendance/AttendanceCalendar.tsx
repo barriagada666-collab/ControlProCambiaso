@@ -99,6 +99,10 @@ export const AttendanceCalendar = () => {
       executeSave();
   };
 
+  // Navegación de mes sin mutar el Date del estado (React no detecta mutaciones).
+  const changeMonth = (delta: number) =>
+      setMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
+
   // Navegación 1900-2050
   const changeYear = (delta: number) => {
       const newDate = new Date(month);
@@ -157,11 +161,11 @@ export const AttendanceCalendar = () => {
              
              <div className="flex flex-col items-center gap-2">
                  <div className="flex items-center gap-2 bg-slate-50 dark:bg-gray-900 p-1 rounded-xl">
-                    <button onClick={() => setMonth(new Date(month.setMonth(month.getMonth() - 1)))} className="p-2 hover:bg-white dark:hover:bg-gray-700 rounded-lg"><Icon name="chevronLeft" /></button>
+                    <button onClick={() => changeMonth(-1)} className="p-2 hover:bg-white dark:hover:bg-gray-700 rounded-lg"><Icon name="chevronLeft" /></button>
                     <span className="font-bold min-w-[120px] text-center capitalize text-slate-800 dark:text-white">
                         {month.toLocaleDateString('es-ES', { month: 'long' })}
                     </span>
-                    <button onClick={() => setMonth(new Date(month.setMonth(month.getMonth() + 1)))} className="p-2 hover:bg-white dark:hover:bg-gray-700 rounded-lg"><Icon name="chevronRight" /></button>
+                    <button onClick={() => changeMonth(1)} className="p-2 hover:bg-white dark:hover:bg-gray-700 rounded-lg"><Icon name="chevronRight" /></button>
                  </div>
                  <div className="flex items-center gap-1 text-xs">
                      <button onClick={() => changeYear(-1)} className="px-2 py-1 hover:bg-slate-100 rounded">◀</button>

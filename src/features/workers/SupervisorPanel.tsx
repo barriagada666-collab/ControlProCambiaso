@@ -6,12 +6,12 @@ import { validateYearRange } from '../../utils/dateUtils';
 import { Worker, UserRole } from '../../types/domain';
 import { ImportsView } from '../imports/ImportsView';
 
-export const SupervisorPanel = () => {
+export const SupervisorPanel: React.FC<{ initialTab?: 'active' | 'archive' | 'import' }> = ({ initialTab = 'active' }) => {
   const { workers, addWorker, updateWorker, toggleWorkerActive, user, sections, addSection } = useApp();
   const [search, setSearch] = useState('');
   
   // View State
-  const [activeTab, setActiveTab] = useState<'active' | 'archive' | 'import'>('active');
+  const [activeTab, setActiveTab] = useState<'active' | 'archive' | 'import'>(initialTab);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   
   // Modals & Feedback

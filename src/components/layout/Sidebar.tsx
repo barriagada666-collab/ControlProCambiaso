@@ -34,18 +34,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, currentView
             </button>
         ))}
 
-        {/* Admin Only Links */}
-        {userRole === UserRole.ADMIN && isOpen && (
-           <div className="pt-4 mt-4 border-t border-slate-100 dark:border-gray-800">
-               <p className="px-4 text-xs font-bold text-slate-400 uppercase mb-2">Gestión</p>
-               <button onClick={() => setView('workers')} className="w-full flex items-center gap-4 px-3 py-2 text-slate-500 hover:text-indigo-600 text-sm font-medium rounded-lg">
-                   <Icon name="upload" className="w-5 h-5"/> Importar
-               </button>
-               <button onClick={() => setView('workers')} className="w-full flex items-center gap-4 px-3 py-2 text-slate-500 hover:text-indigo-600 text-sm font-medium rounded-lg">
-                   <Icon name="archive" className="w-5 h-5"/> Archivo
-               </button>
-           </div>
-        )}
       </nav>
 
       <div className="p-4 border-t border-slate-100 dark:border-gray-800">

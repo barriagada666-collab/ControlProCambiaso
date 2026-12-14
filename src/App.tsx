@@ -18,8 +18,10 @@ const AppContent = () => {
   return (
     <AppLayout currentView={currentView} setView={setCurrentView}>
        {currentView === 'dashboard' && <Dashboard />}
-       {currentView === 'workers' && <SupervisorPanel />}
+       {currentView === 'workers' && <SupervisorPanel key="workers" />}
        {currentView === 'attendance' && <AttendanceCalendar />}
+       {currentView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
+       {currentView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
     </AppLayout>
   );
 };
