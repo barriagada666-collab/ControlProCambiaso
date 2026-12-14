@@ -57,7 +57,7 @@ export const Dashboard = () => {
            </div>
            <div className="flex gap-3 w-full lg:w-auto">
               <select 
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-bold outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-bold outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
                 value={sectionFilter || ''}
                 onChange={(e) => setSectionFilter(e.target.value || null)}
               >

@@ -18,7 +18,7 @@ export const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-gray-900 flex items-center justify-center p-4 font-sans bg-[url('https://www.transparenttextures.com/patterns/cubes.png')]">
+    <div className="min-h-screen bg-linear-to-br from-slate-100 via-indigo-50 to-slate-200 dark:from-gray-900 dark:via-gray-900 dark:to-gray-800 flex items-center justify-center p-4 font-sans">
        <Card className="w-full max-w-md overflow-hidden shadow-2xl border-0 animate-fadeIn">
           <div className="p-10 pb-8 text-center bg-white dark:bg-gray-800 relative">
              <h2 className="text-3xl font-black text-slate-800 dark:text-white tracking-tight">Bienvenido</h2>
@@ -32,7 +32,7 @@ export const LoginPage = () => {
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-sm">
+                   <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                       {isLoading === UserRole.ADMIN ? <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="upload" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">
@@ -49,7 +49,7 @@ export const LoginPage = () => {
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-sm">
+                   <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                        {isLoading === UserRole.SUPERVISOR ? <div className="w-5 h-5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="users" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">
@@ -66,7 +66,7 @@ export const LoginPage = () => {
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-sky-500 hover:shadow-xl hover:shadow-sky-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-sky-50 text-sky-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-sm">
+                   <div className="w-12 h-12 bg-sky-50 text-sky-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                        {isLoading === UserRole.VIEWER ? <div className="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="search" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">

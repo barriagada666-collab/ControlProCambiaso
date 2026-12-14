@@ -151,7 +151,7 @@ export const AttendanceCalendar = () => {
        </Card>
 
        <div className="flex-1 flex flex-col gap-4 overflow-y-auto">
-          <Card className="p-4 flex flex-col sm:flex-row justify-between items-center sticky top-0 z-10 shadow-sm bg-white dark:bg-gray-800 gap-4">
+          <Card className="p-4 flex flex-col sm:flex-row justify-between items-center sticky top-0 z-10 shadow-xs bg-white dark:bg-gray-800 gap-4">
              <div>
                  <h2 className="font-black text-xl dark:text-white flex items-center gap-2">
                      {selectedWorker ? selectedWorker.name : 'Seleccione...'}

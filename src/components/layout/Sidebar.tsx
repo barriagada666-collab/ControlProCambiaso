@@ -17,7 +17,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, currentView
   const allowedRoutes = APP_ROUTES.filter(r => r.roles.includes(userRole));
 
   return (
-    <aside className={`${isOpen ? 'w-72' : 'w-20'} bg-white dark:bg-gray-850 border-r border-slate-200 dark:border-gray-800 flex flex-col transition-all duration-300 ease-in-out z-20 shadow-sm hidden md:flex`}>
+    <aside className={`${isOpen ? 'w-72' : 'w-20'} bg-white dark:bg-gray-850 border-r border-slate-200 dark:border-gray-800 flex flex-col transition-all duration-300 ease-in-out z-20 shadow-xs hidden md:flex`}>
       <div className="p-6 flex items-center justify-center border-b border-slate-50 dark:border-gray-800">
           {isOpen ? <span className="font-black text-xl text-slate-800 dark:text-white">Asistencia<span className="text-indigo-600">Pro</span></span> : <div className="w-8 h-8 bg-indigo-600 rounded-lg"></div>}
       </div>

@@ -95,7 +95,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                             </div>
                           ) : alerts.map(a => (
                               <div key={a.id} className={`group p-3 rounded-xl text-xs border flex gap-3 transition-all ${a.type === 'danger' ? 'bg-red-50/50 border-red-100 text-red-800 hover:bg-red-50' : 'bg-blue-50/50 border-blue-100 text-blue-800 hover:bg-blue-50'}`}>
-                                  <div className={`w-1.5 self-stretch rounded-full flex-shrink-0 ${a.type === 'danger' ? 'bg-red-400' : 'bg-blue-400'}`}></div>
+                                  <div className={`w-1.5 self-stretch rounded-full shrink-0 ${a.type === 'danger' ? 'bg-red-400' : 'bg-blue-400'}`}></div>
                                   <div className="flex-1">
                                     <strong className="block mb-0.5 text-sm">{a.title}</strong>
                                     <p className="opacity-90 leading-relaxed">{a.message}</p>
@@ -132,7 +132,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                       </div>
                   </div>
                   <div className="relative">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold border-2 border-white dark:border-gray-700 shadow-md group-hover:scale-105 transition-transform duration-200 group-hover:shadow-indigo-500/30 overflow-hidden">
+                    <div className="w-10 h-10 rounded-full bg-linear-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold border-2 border-white dark:border-gray-700 shadow-md group-hover:scale-105 transition-transform duration-200 group-hover:shadow-indigo-500/30 overflow-hidden">
                         {user?.avatar ? (
                           <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
                         ) : (
@@ -149,7 +149,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                    <div className="fixed inset-0 z-10" onClick={() => setShowProfileMenu(false)}></div>
                    <div className="absolute right-0 mt-4 w-60 bg-white dark:bg-gray-800 rounded-2xl shadow-xl shadow-slate-200/50 dark:shadow-black/50 border border-slate-100 dark:border-gray-700 z-20 overflow-hidden animate-fadeIn origin-top-right transform">
                        <div className="p-5 border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/50 text-center">
-                           <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold text-2xl shadow-lg mx-auto mb-3 overflow-hidden border-2 border-white dark:border-gray-700">
+                           <div className="w-16 h-16 rounded-full bg-linear-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold text-2xl shadow-lg mx-auto mb-3 overflow-hidden border-2 border-white dark:border-gray-700">
                               {user?.avatar ? (
                                 <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
                               ) : (

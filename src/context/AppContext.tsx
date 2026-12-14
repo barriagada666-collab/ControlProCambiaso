@@ -1,5 +1,5 @@
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, useEffect } from 'react';
 import { User, UserRole, Worker, AttendanceData, AttendanceStatus } from '../types/domain';
 import { APP_CONFIG } from '../config/appConfig';
 import { formatDateKey } from '../utils/commonUtils';
@@ -25,6 +25,24 @@ interface AppState {
 
 const AppContext = createContext<AppState | undefined>(undefined);
 
+/** Lee un valor persistido en localStorage con fallback seguro. */
+const readStored = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+};
+
+const DEMO_WORKERS: Worker[] = [
+  { id: '1', name: 'Juan Pérez', rut: '12.345.678-9', section: 'Extrusión', jobTitle: 'Operador', hireDate: '2022-01-01', active: true, shift: 'Mañana' },
+  { id: '2', name: 'Maria Soto', rut: '98.765.432-1', section: 'Sellado', jobTitle: 'Supervisora', hireDate: '2021-05-10', active: true, shift: 'Tarde' },
+  { id: '3', name: 'Carlos Diaz', rut: '15.666.777-k', section: 'Alusa', jobTitle: 'Ayudante', hireDate: '2023-08-15', active: true, shift: 'Mañana' },
+  { id: '4', name: 'Ana Rojas', rut: '18.999.000-1', section: 'Bodega', jobTitle: 'Encargada', hireDate: '2020-03-20', active: true, shift: 'Tarde' },
+  { id: '5', name: 'Pedro Silva', rut: '11.222.333-4', section: 'Mantenimiento', jobTitle: 'Técnico', hireDate: '2019-11-11', active: true, shift: 'Mañana' },
+];
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // --- AUTH STATE ---
   const [user, setUser] = useState<User | null>(null);
@@ -37,20 +55,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // --- SECTIONS HOOK ---
   const { sections, addSection } = useSections();
 
-  // --- WORKER STATE (Mock Database) ---
-  const [workers, setWorkers] = useState<Worker[]>([
-    { id: '1', name: 'Juan Pérez', rut: '12.345.678-9', section: 'Extrusión', jobTitle: 'Operador', hireDate: '2022-01-01', active: true, shift: 'Mañana' },
-    { id: '2', name: 'Maria Soto', rut: '98.765.432-1', section: 'Sellado', jobTitle: 'Supervisora', hireDate: '2021-05-10', active: true, shift: 'Tarde' },
-    { id: '3', name: 'Carlos Diaz', rut: '15.666.777-k', section: 'Alusa', jobTitle: 'Ayudante', hireDate: '2023-08-15', active: true, shift: 'Mañana' },
-    { id: '4', name: 'Ana Rojas', rut: '18.999.000-1', section: 'Bodega', jobTitle: 'Encargada', hireDate: '2020-03-20', active: true, shift: 'Tarde' },
-    { id: '5', name: 'Pedro Silva', rut: '11.222.333-4', section: 'Mantenimiento', jobTitle: 'Técnico', hireDate: '2019-11-11', active: true, shift: 'Mañana' },
-  ]);
+  // --- WORKER STATE (persistido en localStorage) ---
+  const [workers, setWorkers] = useState<Worker[]>(() => readStored(APP_CONFIG.workersStorageKey, DEMO_WORKERS));
 
-  // --- ATTENDANCE STATE (Mock Database) ---
-  const [attendance, setAttendance] = useState<AttendanceData>({
+  // --- ATTENDANCE STATE (persistido en localStorage) ---
+  const [attendance, setAttendance] = useState<AttendanceData>(() => readStored(APP_CONFIG.attendanceStorageKey, {
     '1': { [formatDateKey(new Date())]: { dateKey: formatDateKey(new Date()), status: AttendanceStatus.PRESENT, updatedAt: Date.now() } },
     '2': { [formatDateKey(new Date())]: { dateKey: formatDateKey(new Date()), status: AttendanceStatus.LATE, updatedAt: Date.now() } }
-  });
+  }));
 
   // Effects
   useEffect(() => {
@@ -59,25 +71,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(APP_CONFIG.themeStorageKey, theme);
   }, [theme]);
 
-  // Actions
-  const login = (role: UserRole) => setUser({ username: 'user', name: role === UserRole.ADMIN ? 'Administrador' : (role === UserRole.SUPERVISOR ? 'Supervisor' : 'Visualizador'), role });
-  const logout = () => setUser(null);
-  const toggleTheme = () => setTheme(prev => prev === 'light' ? 'dark' : 'light');
+  // Persistencia de trabajadores y asistencia
+  useEffect(() => {
+    try { localStorage.setItem(APP_CONFIG.workersStorageKey, JSON.stringify(workers)); }
+    catch (error) { console.error('Error guardando trabajadores', error); }
+  }, [workers]);
 
-  const addWorkerFn = (w: Omit<Worker, 'id' | 'active'>) => {
+  useEffect(() => {
+    try { localStorage.setItem(APP_CONFIG.attendanceStorageKey, JSON.stringify(attendance)); }
+    catch (error) { console.error('Error guardando asistencia', error); }
+  }, [attendance]);
+
+  // Actions (estables entre renders)
+  const login = useCallback((role: UserRole) => setUser({ username: 'user', name: role === UserRole.ADMIN ? 'Administrador' : (role === UserRole.SUPERVISOR ? 'Supervisor' : 'Visualizador'), role }), []);
+  const logout = useCallback(() => setUser(null), []);
+  const toggleTheme = useCallback(() => setTheme(prev => prev === 'light' ? 'dark' : 'light'), []);
+
+  const addWorkerFn = useCallback((w: Omit<Worker, 'id' | 'active'>) => {
     const newWorker = { ...w, id: Math.random().toString(36).substr(2, 9), active: true };
     setWorkers(prev => [...prev, newWorker]);
-  };
+  }, []);
 
-  const updateWorker = (updated: Worker) => {
+  const updateWorker = useCallback((updated: Worker) => {
     setWorkers(prev => prev.map(w => w.id === updated.id ? updated : w));
-  };
+  }, []);
 
-  const toggleWorkerActive = (id: string) => {
+  const toggleWorkerActive = useCallback((id: string) => {
     setWorkers(prev => prev.map(w => w.id === id ? { ...w, active: !w.active } : w));
-  };
+  }, []);
 
-  const markAttendance = (workerId: string, dateKey: string, status: AttendanceStatus | null, comment?: string) => {
+  const markAttendance = useCallback((workerId: string, dateKey: string, status: AttendanceStatus | null, comment?: string) => {
     setAttendance(prev => {
       const workerRecord = { ...(prev[workerId] || {}) };
       if (status === null) {
@@ -87,24 +110,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return { ...prev, [workerId]: workerRecord };
     });
-  };
+  }, [user]);
 
-  const importWorkers = (data: Omit<Worker, 'id'>[]) => {
+  const importWorkers = useCallback((data: Omit<Worker, 'id'>[]) => {
     data.forEach(w => addSection(w.section));
-    const newWorkers = data.map(w => ({ 
-      ...w, 
-      id: Math.random().toString(36).substr(2, 9), 
+    const newWorkers = data.map(w => ({
+      ...w,
+      id: Math.random().toString(36).substr(2, 9),
       active: true,
-      shift: w.shift || 'Mañana' 
+      shift: w.shift || 'Mañana'
     }));
     setWorkers(prev => [...prev, ...newWorkers]);
-  };
+  }, [addSection]);
+
+  const value = useMemo<AppState>(() => ({
+    user, theme, workers, attendance, sections,
+    login, logout, toggleTheme, addWorker: addWorkerFn, updateWorker, toggleWorkerActive, markAttendance, importWorkers, addSection
+  }), [user, theme, workers, attendance, sections, login, logout, toggleTheme, addWorkerFn, updateWorker, toggleWorkerActive, markAttendance, importWorkers, addSection]);
 
   return (
-    <AppContext.Provider value={{ 
-      user, theme, workers, attendance, sections,
-      login, logout, toggleTheme, addWorker: addWorkerFn, updateWorker, toggleWorkerActive, markAttendance, importWorkers, addSection
-    }}>
+    <AppContext.Provider value={value}>
       {children}
     </AppContext.Provider>
   );

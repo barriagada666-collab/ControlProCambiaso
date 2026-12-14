@@ -15,6 +15,8 @@ export const APP_CONFIG = {
     workingDays: [1, 2, 3, 4, 5], // Lun-Vie
   },
   themeStorageKey: 'asistenciapro_theme_mode',
+  workersStorageKey: 'asistenciapro_workers_v1',
+  attendanceStorageKey: 'asistenciapro_attendance_v1',
 };
 
 /**

@@ -135,7 +135,7 @@ export const SupervisorPanel: React.FC<{ initialTab?: 'active' | 'archive' | 'im
       )}
 
       {/* Toolbar */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6 bg-white dark:bg-gray-800 p-4 rounded-3xl shadow-sm border border-slate-100 dark:border-gray-700">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6 bg-white dark:bg-gray-800 p-4 rounded-3xl shadow-xs border border-slate-100 dark:border-gray-700">
          <div className="flex p-1 bg-slate-100 dark:bg-gray-900/50 rounded-xl">
              <button onClick={() => setActiveTab('active')} className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'active' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}>Activos</button>
              <button onClick={() => setActiveTab('archive')} className={`px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 ${activeTab === 'archive' ? 'bg-white dark:bg-gray-700 shadow text-slate-800 dark:text-white' : 'text-slate-500'}`}>

@@ -12,15 +12,6 @@ export const generatePDFReport = (
     user: string
 ) => {
     const doc = new jsPDF();
-    
-    // Fix para autoTable en módulos ES6 estricto
-    // @ts-ignore
-    const applyPlugin = autoTable || (doc as any).autoTable; 
-    if (!applyPlugin) {
-        console.error("Librería autoTable no cargada correctamente.");
-        alert("Error interno: Librería PDF incompleta.");
-        return;
-    }
 
     const companyName = APP_CONFIG.brandName;
     const generatedDate = new Date().toLocaleString();
@@ -78,8 +69,7 @@ export const generatePDFReport = (
         ];
     });
 
-    // @ts-ignore
-    doc.autoTable({
+    autoTable(doc, {
         startY: isDayHoliday ? 70 : 65,
         head: [['RUT', 'Trabajador', 'Sección', 'Estado', 'Observaciones']],
         body: tableBody,

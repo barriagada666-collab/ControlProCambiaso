@@ -4,7 +4,7 @@ import React from 'react';
 // Standardized Icon Component (24px default)
 export const Icon = ({ name, className }: { name: string; className?: string }) => {
   const sizeClass = className?.includes('w-') ? '' : 'w-6 h-6';
-  const finalClass = `${sizeClass} flex-shrink-0 ${className || ''}`.trim();
+  const finalClass = `${sizeClass} shrink-0 ${className || ''}`.trim();
 
   const paths: Record<string, string> = {
     check: "M5 13l4 4L19 7",
@@ -67,7 +67,7 @@ export const Input = ({ label, error, icon, ...props }: any) => (
 );
 
 export const Card = ({ children, title, subtitle, className = '' }: any) => (
-  <div className={`bg-white dark:bg-gray-800 rounded-3xl shadow-sm border border-slate-100 dark:border-gray-700 ${className}`}>
+  <div className={`bg-white dark:bg-gray-800 rounded-3xl shadow-xs border border-slate-100 dark:border-gray-700 ${className}`}>
     {(title || subtitle) && (
       <div className="px-6 py-4 border-b border-slate-50 dark:border-gray-700">
         {title && <h3 className="font-bold text-lg text-slate-800 dark:text-white">{title}</h3>}
