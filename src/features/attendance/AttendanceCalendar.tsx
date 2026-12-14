@@ -5,6 +5,7 @@ import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { formatDateKey, isHoliday, isWeekend, parseDateKey } from '../../utils/dateUtils';
 import { AttendanceStatus, UserRole } from '../../types/domain';
 import { useToast } from '../../hooks/useToast';
+import { AttendanceGantt } from './AttendanceGantt';
 
 interface PendingConfirmation {
   isOpen: boolean;
@@ -20,6 +21,7 @@ export const AttendanceCalendar = () => {
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [month, setMonth] = useState(() => new Date());
+  const [view, setView] = useState<'calendar' | 'gantt'>('calendar');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -110,8 +112,9 @@ export const AttendanceCalendar = () => {
     }
 
     const category = STATUS_CONFIG[draftStatus].category;
-    if ((category === 'JUSTIFIED' || category === 'ABSENT' || category === 'LATE') && comment.trim().length < 5) {
-      setValidationError('Comentario obligatorio (mínimo 5 caracteres).');
+    // Ausente sin comentario = AS; con comentario = AC. Atraso y presente no lo exigen.
+    if (category === 'JUSTIFIED' && comment.trim().length < 5) {
+      setValidationError('Comentario obligatorio para licencias, permisos y vacaciones (mínimo 5 caracteres).');
       return;
     }
 
@@ -142,7 +145,7 @@ export const AttendanceCalendar = () => {
   const currentRecord = selectedWorker && selectedDate ? attendance[selectedWorker.id]?.[selectedDate] : undefined;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 h-[calc(100vh-140px)] relative animate-fadeIn">
+    <div className="flex flex-col gap-4 h-[calc(100vh-140px)] relative animate-fadeIn">
       {toast && <div className="absolute top-4 right-4 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
 
       {pendingConfirmation && (
@@ -156,6 +159,25 @@ export const AttendanceCalendar = () => {
         />
       )}
 
+      <div className="flex p-1 bg-slate-100 dark:bg-gray-900/50 rounded-xl self-start shrink-0">
+        <button
+          onClick={() => setView('calendar')}
+          className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'calendar' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+        >
+          Registro diario
+        </button>
+        <button
+          onClick={() => setView('gantt')}
+          className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'gantt' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+        >
+          Carta Gantt
+        </button>
+      </div>
+
+      {view === 'gantt' ? (
+        <AttendanceGantt />
+      ) : (
+      <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
       <Card className="w-full lg:w-80 flex flex-col overflow-hidden h-full border-none shadow-lg shrink-0">
         <div className="p-4 bg-slate-50 dark:bg-gray-900/50 font-bold text-slate-500 uppercase text-xs tracking-wider border-b dark:border-gray-700">
           Personal ({activeWorkers.length})
@@ -264,6 +286,8 @@ export const AttendanceCalendar = () => {
           })}
         </div>
       </div>
+      </div>
+      )}
 
       <BaseModal
         isOpen={isModalOpen}
@@ -326,7 +350,7 @@ export const AttendanceCalendar = () => {
             <textarea
               id="attendance-comment"
               className="w-full p-3 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none h-24"
-              placeholder="Motivo, número de licencia o comentario..."
+              placeholder="Observación: en Ausente marca AC; en Presente marca PP…"
               maxLength={APP_CONFIG.limits.maxCommentLength}
               value={comment}
               onChange={event => { setComment(event.target.value); setValidationError(null); }}

@@ -17,6 +17,10 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
 - **Asistencia**: calendario mensual con presente, ausente, atraso, licencia,
   vacaciones y permiso; comentarios obligatorios en casos justificados y
   confirmación al sobrescribir o borrar.
+- **Carta Gantt mensual**: trabajadores agrupados por sección con los días del
+  mes (día y número) y los tipos `AS` ausencia sin aviso, `AC` ausencia con
+  aviso, `V` vacaciones, `PP` presente con permiso, `AT` atrasado,
+  `PE` permiso especial y `L` licencia.
 - **Importación inteligente** de Excel/CSV:
   - Detecta la fila de encabezados aunque el archivo traiga títulos arriba.
   - Reconoce columnas de nombre, RUT, sección, fecha y tipo de ausencia.
@@ -65,6 +69,7 @@ src/
   config/             Configuración y reglas de negocio
   context/            Estado global, persistencia validada y notificaciones
   features/           Login, personal, asistencia, importación y dashboard
+    attendance/       Calendario, carta Gantt y utilidades de mapeo
     imports/          ImportsView (UI) + importParser (lógica pura)
   hooks/              useSections, useToast
   services/           Exportación PDF

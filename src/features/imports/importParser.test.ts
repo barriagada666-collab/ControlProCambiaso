@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Worker } from '../../types/domain';
+import { AttendanceStatus, Worker } from '../../types/domain';
 import {
-  NO_COLUMN, analyzeRows, guessMapping, matchWorker, parseCsv, parseExcelDate,
-  parseStatus, prepareSheet, suggestMode,
+  NO_COLUMN, analyzeRows, buildImportComment, guessMapping, matchWorker, parseCsv,
+  parseExcelDate, parseStatus, prepareSheet, suggestMode,
 } from './importParser';
 
 const worker = (overrides: Partial<Worker>): Worker => ({
@@ -94,6 +94,27 @@ describe('parseStatus', () => {
   it('devuelve null para valores desconocidos', () => {
     expect(parseStatus('')).toBeNull();
     expect(parseStatus('otra cosa')).toBeNull();
+  });
+
+  it('reconoce los códigos de la carta Gantt', () => {
+    expect(parseStatus('AS')).toBe('ABSENT');
+    expect(parseStatus('AC')).toBe('ABSENT');
+    expect(parseStatus('V')).toBe('VACATION');
+    expect(parseStatus('PP')).toBe('PRESENT');
+    expect(parseStatus('AT')).toBe('LATE');
+    expect(parseStatus('PE')).toBe('PERMIT');
+    expect(parseStatus('L')).toBe('LICENSE');
+  });
+});
+
+describe('buildImportComment', () => {
+  it('solo comenta cuando cambia el código Gantt o aporta contexto', () => {
+    expect(buildImportComment(AttendanceStatus.PRESENT, 'PP')).toBeDefined();
+    expect(buildImportComment(AttendanceStatus.PRESENT, 'Presente')).toBeUndefined();
+    expect(buildImportComment(AttendanceStatus.ABSENT, 'AS')).toBeUndefined();
+    expect(buildImportComment(AttendanceStatus.ABSENT, 'AC')).toBeDefined();
+    expect(buildImportComment(AttendanceStatus.ABSENT, 'ausencia con aviso')).toBeDefined();
+    expect(buildImportComment(AttendanceStatus.LICENSE, 'Licencia médica')).toBeDefined();
   });
 });
 

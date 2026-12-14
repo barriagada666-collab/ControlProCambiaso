@@ -281,6 +281,12 @@ export const parseStatus = (value: unknown): AttendanceStatus | null => {
   if (includesAny(text, ['licencia', 'medica', 'license', 'reposo', 'enfermo', 'enfermedad'])) return AttendanceStatus.LICENSE;
   if (includesAny(text, ['vacacion', 'vacation', 'feriado legal'])) return AttendanceStatus.VACATION;
   if (includesAny(text, ['permiso', 'permit', 'administrativo', 'personal', 'sin goce'])) return AttendanceStatus.PERMIT;
+  if (text.includes('ausencia')) return AttendanceStatus.ABSENT;
+  // Códigos de planilla (AS/AC/V/PP/AT/PE/L)
+  if (text === 'as' || text === 'ac') return AttendanceStatus.ABSENT;
+  if (text === 'pp') return AttendanceStatus.PRESENT;
+  if (text === 'at') return AttendanceStatus.LATE;
+  if (text === 'pe') return AttendanceStatus.PERMIT;
   // Códigos de una letra usados en planillas
   if (text === 'p' || text === 'x') return AttendanceStatus.PRESENT;
   if (text === 'a' || text === 'f') return AttendanceStatus.ABSENT;
@@ -301,6 +307,23 @@ export const STATUS_LABELS: Record<AttendanceStatus, string> = {
 };
 
 export const statusLabel = (status: AttendanceStatus): string => STATUS_LABELS[status] ?? status;
+
+/**
+ * Comentario a guardar al importar. Solo se agrega cuando aporta información:
+ * un Ausente con comentario se muestra como AC y un Presente con comentario como PP
+ * en la carta Gantt, así que no se inventa un comentario para AS.
+ */
+export const buildImportComment = (status: AttendanceStatus, rawStatus: string): string | undefined => {
+  const raw = normalize(rawStatus);
+  if (!raw) return undefined;
+  if (status === AttendanceStatus.PRESENT) {
+    return raw === 'pp' || raw.includes('permiso') ? `Importado: ${rawStatus}` : undefined;
+  }
+  if (status === AttendanceStatus.ABSENT) {
+    return raw === 'ac' || raw.includes('aviso') || raw.includes('justific') ? `Importado: ${rawStatus}` : undefined;
+  }
+  return `Importado: ${rawStatus}`;
+};
 
 // ---------------------------------------------------------------------------
 // Coincidencia de trabajadores

@@ -7,7 +7,7 @@ import { useToast } from '../../hooks/useToast';
 import {
   AttendanceImportRow, ColumnMapping, ImportField, ImportMode,
   NO_COLUMN, WorkerImportRow,
-  analyzeRows, dateColumnsOf, guessMapping, parseCsv, prepareSheet,
+  analyzeRows, buildImportComment, dateColumnsOf, guessMapping, parseCsv, prepareSheet,
   statusLabel, suggestMode,
 } from './importParser';
 
@@ -149,7 +149,7 @@ export const ImportsView = () => {
           row.workerId!,
           row.dateKey!,
           row.parsedStatus!,
-          `Importado: ${row.rawStatus || statusLabel(row.parsedStatus!)}`
+          buildImportComment(row.parsedStatus!, row.rawStatus)
         );
         if (ok) applied++;
       });
