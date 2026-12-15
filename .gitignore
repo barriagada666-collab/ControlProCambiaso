@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Entorno y datos locales de los servicios
+.env
+services/*/data
+coverage

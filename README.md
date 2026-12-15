@@ -35,6 +35,20 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
 - **Manejo de errores**: ErrorBoundary por vista, validación de almacenamiento y
   avisos al usuario.
 
+## Backend de microservicios
+
+La SPA se complementa con ocho servicios Fastify independientes (Identity,
+Workers, Attendance, Absences, Calendar, Import AI, Reports y Audit) detrás de
+un API Gateway, cada uno con su propia base PostgreSQL.
+
+- Arquitectura: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Instalación, respaldos y operación: [docs/OPERATIONS.md](docs/OPERATIONS.md)
+- Configuración: copia `.env.example` a `.env`
+
+```sh
+npm run typecheck:services   # tipos del backend
+npm run test:e2e            # flujo completo con servicios reales
+```
 ## Requisitos
 
 - Node.js `20.19+` o `22.12+` (requisito de Vite 8).

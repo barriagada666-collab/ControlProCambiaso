@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AttendanceStatus } from '../types/domain';
 import { sanitizeAttendance, sanitizeSections, sanitizeWorkers } from './appStorage';
 
 describe('appStorage: validación de datos persistidos', () => {
@@ -39,7 +40,7 @@ describe('appStorage: validación de datos persistidos', () => {
       w3: 'basura',
     });
     expect(Object.keys(result ?? {})).toEqual(['w1', 'w2']);
-    expect(result?.w1['2026-12-10'].status).toBe('PRESENT');
+    expect(result?.w1['2026-12-10'].status).toBe(AttendanceStatus.PRESENT);
     expect(result?.w1['2026-12-11']).toBeUndefined();
     expect(result?.w2['2026-12-10'].comment).toBeUndefined();
   });

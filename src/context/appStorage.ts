@@ -1,5 +1,7 @@
 import { APP_CONFIG } from '../config/appConfig';
-import { AttendanceData, AttendanceRecord, AttendanceStatus, Worker } from '../types/domain';
+import {
+  AttendanceData, AttendanceRecord, AttendanceStatus, JustificationStatus, Worker,
+} from '../types/domain';
 import { isValidDateKey } from '../utils/dateUtils';
 import { readJson, readString, writeJson, writeString } from '../utils/storage';
 
@@ -11,24 +13,70 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const str = (value: unknown, max = 120): string | undefined =>
+  typeof value === 'string' ? value.trim().slice(0, max) || undefined : undefined;
+
+const dateKey = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+
+const timeValue = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : undefined;
+
 const ATTENDANCE_STATUSES = new Set<string>(Object.values(AttendanceStatus));
+
+/** Migra los valores del modelo anterior a los códigos oficiales. */
+const migrateLegacyStatus = (status: string, comment?: string): AttendanceStatus | null => {
+  const legacy: Record<string, AttendanceStatus> = {
+    PRESENT: AttendanceStatus.PRESENT,
+    ABSENT: comment ? AttendanceStatus.ABSENT_WITH_NOTICE : AttendanceStatus.ABSENT,
+    LATE: AttendanceStatus.LATE,
+    LICENSE: AttendanceStatus.LICENSE,
+    VACATION: AttendanceStatus.VACATION,
+    PERMIT: AttendanceStatus.PERMIT,
+    P: AttendanceStatus.PRESENT,
+    PP: AttendanceStatus.PRESENT,
+    AS: AttendanceStatus.ABSENT,
+    AC: AttendanceStatus.ABSENT_WITH_NOTICE,
+    AT: AttendanceStatus.LATE,
+    PE: AttendanceStatus.PERMIT,
+    L: AttendanceStatus.LICENSE,
+    V: AttendanceStatus.VACATION,
+    LB: AttendanceStatus.FREE,
+    FE: AttendanceStatus.HOLIDAY,
+  };
+  if (legacy[status]) return legacy[status];
+  if (ATTENDANCE_STATUSES.has(status)) return status as AttendanceStatus;
+  return null;
+};
 
 const sanitizeWorker = (value: unknown): Worker | null => {
   if (!isRecord(value)) return null;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.name) || !isNonEmptyString(value.section)) return null;
   if (typeof value.rut !== 'string') return null;
+  const shift = value.shift === 'Tarde' || value.shift === 'Noche' || value.shift === 'Rotativo' ? value.shift : 'Mañana';
+  const contractTypes = ['Indefinido', 'Plazo fijo', 'Obra faena', 'Honorarios', 'Part-time'];
+  const laborStatuses = ['ACTIVO', 'INACTIVO', 'LICENCIA', 'FINIQUITO'];
   return {
     id: value.id.trim().slice(0, 64),
     name: value.name.trim().slice(0, 120),
     rut: value.rut.trim().slice(0, 20),
     section: value.section.trim().slice(0, 80),
-    jobTitle: typeof value.jobTitle === 'string' ? value.jobTitle.trim().slice(0, 80) : '',
-    hireDate: typeof value.hireDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.hireDate)
-      ? value.hireDate
-      : new Date().toISOString().slice(0, 10),
+    area: str(value.area, 80),
+    jobTitle: str(value.jobTitle, 80) ?? '',
+    hireDate: dateKey(value.hireDate) ?? new Date().toISOString().slice(0, 10),
+    email: str(value.email, 120),
     photo: typeof value.photo === 'string' && value.photo.startsWith('data:image/') ? value.photo : undefined,
     active: value.active !== false,
-    shift: value.shift === 'Tarde' ? 'Tarde' : 'Mañana',
+    shift,
+    contractType: contractTypes.includes(String(value.contractType)) ? (value.contractType as Worker['contractType']) : 'Indefinido',
+    workday: str(value.workday, 60) ?? 'Jornada completa',
+    shiftId: str(value.shiftId, 64),
+    supervisorId: str(value.supervisorId, 64),
+    laborStatus: laborStatuses.includes(String(value.laborStatus)) ? (value.laborStatus as Worker['laborStatus']) : (value.active === false ? 'INACTIVO' : 'ACTIVO'),
+    terminationDate: dateKey(value.terminationDate),
+    observations: str(value.observations, 500),
+    createdAt: str(value.createdAt, 40),
+    updatedAt: str(value.updatedAt, 40),
   };
 };
 
@@ -39,24 +87,37 @@ export const sanitizeWorkers = (value: unknown): Worker[] | null => {
   const result: Worker[] = [];
   for (const item of value) {
     const worker = sanitizeWorker(item);
-    if (!worker) continue;
-    if (seen.has(worker.id)) continue;
+    if (!worker || seen.has(worker.id)) continue;
     seen.add(worker.id);
     result.push(worker);
   }
   return result;
 };
 
-const sanitizeAttendanceRecord = (dateKey: string, value: unknown): AttendanceRecord | null => {
+const sanitizeAttendanceRecord = (dateKeyValue: string, value: unknown): AttendanceRecord | null => {
   if (!isRecord(value)) return null;
-  const status = value.status;
-  if (typeof status !== 'string' || !ATTENDANCE_STATUSES.has(status)) return null;
+  const comment = str(value.comment, APP_CONFIG.limits.maxCommentLength);
+  const status = typeof value.status === 'string' ? migrateLegacyStatus(value.status, comment) : null;
+  if (!status) return null;
+  const justificationStatuses: JustificationStatus[] = ['PENDIENTE', 'APROBADA', 'RECHAZADA', 'NO_APLICA'];
+  const justificationStatus = justificationStatuses.includes(value.justificationStatus as JustificationStatus)
+    ? (value.justificationStatus as JustificationStatus)
+    : undefined;
   return {
-    dateKey,
-    status: status as AttendanceStatus,
-    comment: typeof value.comment === 'string' ? value.comment.slice(0, 500) : undefined,
+    dateKey: dateKeyValue,
+    status,
+    comment,
+    scheduledStart: timeValue(value.scheduledStart),
+    scheduledEnd: timeValue(value.scheduledEnd),
+    actualStart: timeValue(value.actualStart),
+    actualEnd: timeValue(value.actualEnd),
+    lateMinutes: typeof value.lateMinutes === 'number' && value.lateMinutes >= 0 ? Math.round(value.lateMinutes) : undefined,
+    workedMinutes: typeof value.workedMinutes === 'number' && value.workedMinutes >= 0 ? Math.round(value.workedMinutes) : undefined,
+    justification: str(value.justification, 500),
+    justificationStatus,
+    justifiedBy: str(value.justifiedBy, 80),
     updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : Date.now(),
-    updatedBy: typeof value.updatedBy === 'string' ? value.updatedBy.slice(0, 80) : undefined,
+    updatedBy: str(value.updatedBy, 80),
   };
 };
 
@@ -67,10 +128,10 @@ export const sanitizeAttendance = (value: unknown): AttendanceData | null => {
   for (const [workerId, records] of Object.entries(value)) {
     if (!isRecord(records)) continue;
     const cleanRecords: Record<string, AttendanceRecord> = {};
-    for (const [dateKey, record] of Object.entries(records)) {
-      if (!isValidDateKey(dateKey)) continue;
-      const clean = sanitizeAttendanceRecord(dateKey, record);
-      if (clean) cleanRecords[dateKey] = clean;
+    for (const [key, record] of Object.entries(records)) {
+      if (!isValidDateKey(key)) continue;
+      const clean = sanitizeAttendanceRecord(key, record);
+      if (clean) cleanRecords[key] = clean;
     }
     if (Object.keys(cleanRecords).length > 0) result[workerId] = cleanRecords;
   }
@@ -110,8 +171,10 @@ export const loadSections = (fallback: string[]): string[] =>
 export const saveSections = (sections: string[]): boolean =>
   writeJson(APP_CONFIG.sectionsStorageKey, sections);
 
+
 export const loadTheme = (): Theme =>
   readString(APP_CONFIG.themeStorageKey, 'light') === 'dark' ? 'dark' : 'light';
 
 export const saveTheme = (theme: Theme): boolean =>
   writeString(APP_CONFIG.themeStorageKey, theme);
+

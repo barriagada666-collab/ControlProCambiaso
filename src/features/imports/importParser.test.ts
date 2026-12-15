@@ -82,13 +82,14 @@ describe('parseExcelDate', () => {
 
 describe('parseStatus', () => {
   it('reconoce sinónimos y códigos', () => {
-    expect(parseStatus('Presente')).toBe('PRESENT');
-    expect(parseStatus('Licencia médica')).toBe('LICENSE');
-    expect(parseStatus('vacaciones')).toBe('VACATION');
-    expect(parseStatus('Permiso administrativo')).toBe('PERMIT');
-    expect(parseStatus('Atraso')).toBe('LATE');
-    expect(parseStatus('F')).toBe('ABSENT');
-    expect(parseStatus('X')).toBe('PRESENT');
+    expect(parseStatus('Presente')).toBe(AttendanceStatus.PRESENT);
+    expect(parseStatus('Licencia médica')).toBe(AttendanceStatus.LICENSE);
+    expect(parseStatus('vacaciones')).toBe(AttendanceStatus.VACATION);
+    expect(parseStatus('Permiso administrativo')).toBe(AttendanceStatus.PERMIT);
+    expect(parseStatus('Atraso')).toBe(AttendanceStatus.LATE);
+    expect(parseStatus('Ausente con aviso')).toBe(AttendanceStatus.ABSENT_WITH_NOTICE);
+    expect(parseStatus('F')).toBe(AttendanceStatus.ABSENT);
+    expect(parseStatus('X')).toBe(AttendanceStatus.PRESENT);
   });
 
   it('devuelve null para valores desconocidos', () => {
@@ -97,13 +98,16 @@ describe('parseStatus', () => {
   });
 
   it('reconoce los códigos de la carta Gantt', () => {
-    expect(parseStatus('AS')).toBe('ABSENT');
-    expect(parseStatus('AC')).toBe('ABSENT');
-    expect(parseStatus('V')).toBe('VACATION');
-    expect(parseStatus('PP')).toBe('PRESENT');
-    expect(parseStatus('AT')).toBe('LATE');
-    expect(parseStatus('PE')).toBe('PERMIT');
-    expect(parseStatus('L')).toBe('LICENSE');
+    expect(parseStatus('AS')).toBe(AttendanceStatus.ABSENT);
+    expect(parseStatus('AC')).toBe(AttendanceStatus.ABSENT_WITH_NOTICE);
+    expect(parseStatus('V')).toBe(AttendanceStatus.VACATION);
+    expect(parseStatus('PP')).toBe(AttendanceStatus.PERMIT);
+    expect(parseStatus('AT')).toBe(AttendanceStatus.LATE);
+    expect(parseStatus('PE')).toBe(AttendanceStatus.PERMIT);
+    expect(parseStatus('L')).toBe(AttendanceStatus.LICENSE);
+    expect(parseStatus('LIB')).toBe(AttendanceStatus.FREE);
+    expect(parseStatus('L/M')).toBe(AttendanceStatus.LICENSE);
+    expect(parseStatus('C/P')).toBe(AttendanceStatus.PERMIT);
   });
 });
 

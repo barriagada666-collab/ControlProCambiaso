@@ -7,7 +7,7 @@ import { loadSections, sanitizeSections, saveSections } from '../context/appStor
  */
 export const useSections = () => {
   const [sections, setSections] = useState<string[]>(() =>
-    loadSections(APP_CONFIG.defaultSections)
+    loadSections([...APP_CONFIG.defaultSections])
   );
 
   useEffect(() => {
@@ -28,7 +28,7 @@ export const useSections = () => {
   }, []);
 
   const resetSections = useCallback(() => {
-    setSections(sanitizeSections(APP_CONFIG.defaultSections) ?? []);
+    setSections(sanitizeSections([...APP_CONFIG.defaultSections]) ?? []);
   }, []);
 
   return { sections, addSection, removeSection, resetSections };

@@ -79,7 +79,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const login = useCallback((role: UserRole) => {
     const name = role === UserRole.ADMIN ? 'Administrador' : role === UserRole.SUPERVISOR ? 'Supervisor' : 'Visualizador';
-    setUser({ username: 'user', name, role });
+    setUser({ id: role, username: 'user', name, role });
   }, []);
 
   const logout = useCallback(() => setUser(null), []);

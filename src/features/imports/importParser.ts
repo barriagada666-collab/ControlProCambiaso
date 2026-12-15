@@ -58,7 +58,7 @@ export const NO_COLUMN = -1;
 // Normalización y detección de columnas
 // ---------------------------------------------------------------------------
 
-export const normalize = (value: unknown): string =>
+const normalize = (value: unknown): string =>
   String(value ?? '')
     .toLowerCase()
     .normalize('NFD')
@@ -68,7 +68,7 @@ export const normalize = (value: unknown): string =>
 const includesAny = (haystack: string, words: string[]): boolean =>
   words.some(word => haystack.includes(word));
 
-export const HEADER_HINTS: Record<ImportField, string[]> = {
+const HEADER_HINTS: Record<ImportField, string[]> = {
   name: ['trabajador', 'nombre', 'empleado', 'funcionario', 'persona', 'colaborador', 'apellido'],
   rut: ['rut', 'run', 'dni', 'cedula', 'identificacion', 'documento'],
   section: ['seccion', 'area', 'departamento', 'unidad', 'gerencia', 'planta', 'faena', 'ubicacion'],
@@ -76,7 +76,7 @@ export const HEADER_HINTS: Record<ImportField, string[]> = {
   status: ['tipo', 'estado', 'ausencia', 'motivo', 'asistencia', 'novedad', 'evento', 'justificacion'],
 };
 
-export const guessColumn = (headers: string[], field: ImportField): number => {
+const guessColumn = (headers: string[], field: ImportField): number => {
   const normalized = headers.map(normalize);
   const words = HEADER_HINTS[field];
   const exact = normalized.findIndex(h => words.some(w => h === w));
@@ -93,7 +93,7 @@ export const guessMapping = (headers: string[]): ColumnMapping => ({
 });
 
 /** Busca la fila real de encabezados: los archivos suelen traer títulos arriba. */
-export const findHeaderRow = (rows: unknown[][]): number => {
+const findHeaderRow = (rows: unknown[][]): number => {
   const limit = Math.min(rows.length, 15);
   let best = 0;
   let bestScore = 0;
@@ -192,7 +192,7 @@ const MONTHS_ES: Record<string, number> = {
   dic: 11, diciembre: 11,
 };
 
-export const toKey = (date: Date): string => {
+const toKey = (date: Date): string => {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
@@ -276,34 +276,65 @@ export const parseStatus = (value: unknown): AttendanceStatus | null => {
   const text = normalize(value);
   if (!text) return null;
   if (includesAny(text, ['presente', 'asistio', 'present', 'ok', 'trabajado', 'normal'])) return AttendanceStatus.PRESENT;
-  if (includesAny(text, ['ausente', 'absent', 'inasistencia', 'falta', 'no asistio', 'no se present', 'suspend', 'suspension', 'retiro'])) return AttendanceStatus.ABSENT;
+  // "con aviso"/"justificado" antes de la ausencia genérica: "ausente con aviso" contiene "ausente"
+  if (includesAny(text, ['con aviso', 'justificad'])) return AttendanceStatus.ABSENT_WITH_NOTICE;
+  if (includesAny(text, ['ausente', 'absent', 'inasistencia', 'falta', 'no asistio', 'no se present', 'suspend', 'suspension', 'sin aviso'])) return AttendanceStatus.ABSENT;
   if (includesAny(text, ['atraso', 'tarde', 'late', 'retraso', 'tardanza'])) return AttendanceStatus.LATE;
+  if (includesAny(text, ['retiro', 'retira'])) return AttendanceStatus.PERMIT;
   if (includesAny(text, ['licencia', 'medica', 'license', 'reposo', 'enfermo', 'enfermedad'])) return AttendanceStatus.LICENSE;
-  if (includesAny(text, ['vacacion', 'vacation', 'feriado legal'])) return AttendanceStatus.VACATION;
+  if (includesAny(text, ['feriado', 'festivo', 'holiday'])) return AttendanceStatus.HOLIDAY;
+  if (includesAny(text, ['vacacion', 'vacation'])) return AttendanceStatus.VACATION;
   if (includesAny(text, ['permiso', 'permit', 'administrativo', 'personal', 'sin goce'])) return AttendanceStatus.PERMIT;
+  if (includesAny(text, ['libre', 'descanso', 'free'])) return AttendanceStatus.FREE;
   if (text.includes('ausencia')) return AttendanceStatus.ABSENT;
-  // Códigos de planilla (AS/AC/V/PP/AT/PE/L)
-  if (text === 'as' || text === 'ac') return AttendanceStatus.ABSENT;
-  if (text === 'pp') return AttendanceStatus.PRESENT;
-  if (text === 'at') return AttendanceStatus.LATE;
-  if (text === 'pe') return AttendanceStatus.PERMIT;
-  // Códigos de una letra usados en planillas
-  if (text === 'p' || text === 'x') return AttendanceStatus.PRESENT;
-  if (text === 'a' || text === 'f') return AttendanceStatus.ABSENT;
-  if (text === 't') return AttendanceStatus.LATE;
-  if (text === 'l') return AttendanceStatus.LICENSE;
-  if (text === 'v') return AttendanceStatus.VACATION;
-  if (text === 'pe') return AttendanceStatus.PERMIT;
-  return null;
+
+  // Códigos de planilla (SELLADO / EXTRUSIÓN / carta Gantt)
+  const code = text.replace(/[\s.]+/g, '');
+  switch (code) {
+    case 'as':
+    case 'a':
+    case 'f':
+      return AttendanceStatus.ABSENT;
+    case 'ac':
+      return AttendanceStatus.ABSENT_WITH_NOTICE;
+    case 'pp':
+    case 'pe':
+    case 'cp':
+    case 'c/p':
+    case 'p/p':
+      return AttendanceStatus.PERMIT;
+    case 'at':
+    case 't':
+      return AttendanceStatus.LATE;
+    case 'p':
+    case 'x':
+      return AttendanceStatus.PRESENT;
+    case 'l':
+    case 'lm':
+    case 'l/m':
+      return AttendanceStatus.LICENSE;
+    case 'lib':
+      return AttendanceStatus.FREE;
+    case 'fe':
+      return AttendanceStatus.HOLIDAY;
+    case 'v':
+    case 'vac':
+      return AttendanceStatus.VACATION;
+    default:
+      return null;
+  }
 };
 
-export const STATUS_LABELS: Record<AttendanceStatus, string> = {
+const STATUS_LABELS: Record<AttendanceStatus, string> = {
   [AttendanceStatus.PRESENT]: 'Presente',
+  [AttendanceStatus.ABSENT_WITH_NOTICE]: 'Ausente con aviso',
   [AttendanceStatus.ABSENT]: 'Ausente',
   [AttendanceStatus.LATE]: 'Atraso',
-  [AttendanceStatus.LICENSE]: 'Licencia',
-  [AttendanceStatus.VACATION]: 'Vacaciones',
   [AttendanceStatus.PERMIT]: 'Permiso',
+  [AttendanceStatus.LICENSE]: 'Licencia',
+  [AttendanceStatus.FREE]: 'Día libre',
+  [AttendanceStatus.HOLIDAY]: 'Feriado',
+  [AttendanceStatus.VACATION]: 'Vacaciones',
 };
 
 export const statusLabel = (status: AttendanceStatus): string => STATUS_LABELS[status] ?? status;

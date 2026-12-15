@@ -52,24 +52,10 @@ export const isHoliday = (dateKey: string): boolean => {
   return isDateHoliday(dateKey);
 };
 
-export const isWorkDay = (date: Date): boolean => {
-  const key = formatDateKey(date);
-  return !isWeekend(date) && !isHoliday(key);
-};
-
 export const validateYearRange = (date: Date): boolean => {
   if (Number.isNaN(date.getTime())) return false;
   const year = date.getFullYear();
   return year >= 1900 && year <= 2050;
-};
-
-export const getEffectiveWorkDaysInMonth = (year: number, month: number): number => {
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  let workDays = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
-    if (isWorkDay(new Date(year, month, d))) workDays++;
-  }
-  return workDays;
 };
 
 export const getLast7Days = (): Date[] => {

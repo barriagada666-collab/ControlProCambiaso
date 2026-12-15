@@ -25,6 +25,17 @@ export const calculateDailyOverview = (
   let absentCount = 0;
   let justifiedCount = 0;
   let lateCount = 0;
+  const statusCounts: Record<AttendanceStatus, number> = {
+    [AttendanceStatus.PRESENT]: 0,
+    [AttendanceStatus.ABSENT_WITH_NOTICE]: 0,
+    [AttendanceStatus.ABSENT]: 0,
+    [AttendanceStatus.LATE]: 0,
+    [AttendanceStatus.PERMIT]: 0,
+    [AttendanceStatus.LICENSE]: 0,
+    [AttendanceStatus.FREE]: 0,
+    [AttendanceStatus.HOLIDAY]: 0,
+    [AttendanceStatus.VACATION]: 0,
+  };
 
   const sectionMap: Record<string, { total: number; present: number }> = {};
   
@@ -54,6 +65,7 @@ export const calculateDailyOverview = (
     const record = attendance[w.id]?.[dateKey];
 
     if (record && record.status) {
+      statusCounts[record.status] = (statusCounts[record.status] ?? 0) + 1;
       const config = STATUS_CONFIG[record.status];
       if (config) {
         const { category, label } = config;
@@ -95,13 +107,25 @@ export const calculateDailyOverview = (
     }
   }
 
+  const registered = Object.values(statusCounts).reduce((sum, count) => sum + count, 0);
   const stats: KpiStats = {
     totalWorkers,
+    scheduledWorkers: totalWorkers,
     presentCount,
     absentCount,
     lateCount,
     workersOnLeave: justifiedCount,
-    attendanceRate
+    attendanceRate,
+    present: statusCounts[AttendanceStatus.PRESENT],
+    absentWithNotice: statusCounts[AttendanceStatus.ABSENT_WITH_NOTICE],
+    absentWithoutNotice: statusCounts[AttendanceStatus.ABSENT],
+    late: statusCounts[AttendanceStatus.LATE],
+    permit: statusCounts[AttendanceStatus.PERMIT],
+    license: statusCounts[AttendanceStatus.LICENSE],
+    free: statusCounts[AttendanceStatus.FREE],
+    holiday: statusCounts[AttendanceStatus.HOLIDAY],
+    vacation: statusCounts[AttendanceStatus.VACATION],
+    unregistered: Math.max(0, totalWorkers - registered),
   };
 
   // Transformar mapa a array y ordenar por tasa de asistencia

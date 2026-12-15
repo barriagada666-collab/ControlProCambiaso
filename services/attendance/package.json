@@ -1,0 +1,16 @@
+{
+  "name": "@controlpro/attendance-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Attendance Service: Asistencia y atrasos (attendance_db)",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@controlpro/platform": "*"
+  }
+}

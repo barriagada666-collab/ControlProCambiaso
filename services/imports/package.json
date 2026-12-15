@@ -1,0 +1,18 @@
+{
+  "name": "@controlpro/imports-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Import AI Service: Importaciones inteligentes y conflictos (imports_db)",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@controlpro/platform": "*",
+    "xlsx": "^0.18.5",
+    "pdf-parse": "^2.4.5"
+  }
+}

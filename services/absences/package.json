@@ -1,0 +1,16 @@
+{
+  "name": "@controlpro/absences-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Absences Service: Inasistencias, permisos y licencias (absences_db)",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@controlpro/platform": "*"
+  }
+}
