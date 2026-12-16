@@ -16,6 +16,12 @@ const AttendanceCalendar = React.lazy(() =>
 const Dashboard = React.lazy(() =>
   import('./features/dashboard/Dashboard').then(m => ({ default: m.Dashboard }))
 );
+const ReportsView = React.lazy(() =>
+  import('./features/reports/ReportsView').then(m => ({ default: m.ReportsView }))
+);
+const CatalogView = React.lazy(() =>
+  import('./features/catalog/CatalogView').then(m => ({ default: m.CatalogView }))
+);
 const DataCrudView = React.lazy(() =>
   import('./features/crud/DataCrudView').then(m => ({ default: m.DataCrudView }))
 );
@@ -43,9 +49,11 @@ const AppContent = () => {
       <ErrorBoundary resetKey={effectiveView}>
         <Suspense fallback={<ViewLoader />}>
           {effectiveView === 'dashboard' && <Dashboard />}
+          {effectiveView === 'reports' && <ReportsView />}
           {effectiveView === 'workers' && <SupervisorPanel key="workers" />}
           {effectiveView === 'attendance' && <AttendanceCalendar />}
           {effectiveView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
+          {effectiveView === 'catalog' && <CatalogView />}
           {effectiveView === 'crud' && <DataCrudView />}
           {effectiveView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
         </Suspense>

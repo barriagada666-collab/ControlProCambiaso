@@ -64,19 +64,29 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`.
 | POST | `/api/sections` | Admin, Supervisor | Crear sección |
 | PATCH | `/api/sections/:id` | Admin, Supervisor | Renombrar sección (cascada en trabajadores) |
 | DELETE | `/api/sections/:id` | Admin | Eliminar si no está en uso |
-| GET | `/api/attendance?from=&to=&workerId=` | todos | Registros por rango |
+| GET | `/api/attendance?from=&to=&workerId=` | todos | Registros por rango (incluye tipo, sección, motivo y doc.) |
+| GET | `/api/attendance/history?workerId=&dateKey=&limit=` | todos | Bitácora de cambios en asistencia |
 | GET | `/api/attendance/summary?date=` | todos | KPIs del día |
 | PUT | `/api/attendance/bulk` | Admin, Supervisor | Registro masivo transaccional (hasta 5.000) |
 | DELETE | `/api/attendance/bulk` | Admin, Supervisor | Borrado masivo transaccional (hasta 2.000) |
-| PUT | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Crear/actualizar marca |
-| DELETE | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Borrar marca |
+| PUT | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Crear/actualizar marca (registra historial) |
+| DELETE | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Borrar marca (registra historial) |
+| GET | `/api/catalog?active=` | todos | Catálogo administrable de novedades |
+| POST | `/api/catalog` | Admin, Supervisor | Crear tipo de novedad |
+| PATCH | `/api/catalog/:id` | Admin, Supervisor | Actualizar tipo de novedad |
+| POST | `/api/catalog/:id/toggle` | Admin, Supervisor | Activar/desactivar novedad |
+| GET | `/api/imports` | todos | Auditoría e historial de lotes importados |
+| POST | `/api/imports/commit` | Admin, Supervisor | Importación transaccional con snapshot de rollback |
+| POST | `/api/imports/:id/rollback` | Admin | Revertir lote importado en transacción |
+| GET | `/api/backup/export` | Admin | Exportar respaldo completo JSON |
+| POST | `/api/backup/restore` | Admin | Restaurar respaldo JSON en transacción |
 
 Errores: `{ "error": "mensaje", "details": ... }` con códigos 400, 401, 403, 404, 409, 429 y 500.
 
 ## Base de datos
 
 - Esquema: `src/db/schema.ts` (Drizzle).
-- Migraciones SQL: `drizzle/` (`0000_fixed_paibok.sql`, `0001_integrity_and_indexes.sql`).
+- Migraciones SQL: `drizzle/` (`0000_fixed_paibok.sql`, `0001_integrity_and_indexes.sql`, `0002_catalog_audit_outlook.sql`).
 - Se aplican con un runner transaccional e idempotente (`pg_advisory_lock`) y se registran en `_migrations`.
 
 ## Pruebas

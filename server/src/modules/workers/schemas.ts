@@ -22,6 +22,7 @@ export const createWorkerSchema = z.object({
   rut: rutSchema,
   name: z.string().trim().min(4, 'Mínimo 4 caracteres.').max(120),
   section: z.string().trim().min(1, 'La sección es obligatoria.').max(80),
+  department: z.string().trim().max(80).default(''),
   jobTitle: z.string().trim().max(80).default(''),
   hireDate: hireDateSchema,
   photo: photoSchema.optional(),
@@ -40,10 +41,11 @@ export const bulkCreateWorkersSchema = z.object({
 export const bulkUpdateWorkersSchema = z.object({
   ids: z.array(z.string().uuid('Id inválido.')).min(1).max(500),
   section: z.string().trim().min(1).max(80).optional(),
+  department: z.string().trim().max(80).optional(),
   shift: z.enum(['Mañana', 'Tarde']).optional(),
   active: z.boolean().optional(),
 }).strict().refine(
-  data => data.section !== undefined || data.shift !== undefined || data.active !== undefined,
+  data => data.section !== undefined || data.department !== undefined || data.shift !== undefined || data.active !== undefined,
   { message: 'Debes indicar al menos un campo a actualizar.' }
 );
 
@@ -54,6 +56,7 @@ export const workerIdParamsSchema = z.object({
 export const listWorkersQuerySchema = z.object({
   active: z.enum(['true', 'false']).optional(),
   section: z.string().trim().max(80).optional(),
+  department: z.string().trim().max(80).optional(),
   search: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(20),

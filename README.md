@@ -12,17 +12,20 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
 ## Características
 
 - **Roles**: Administrador, Supervisor y Visualizador, con rutas y acciones por permiso.
-- **Dashboard y analítica diaria**: KPIs de dotación, asistencia/puntualidad, atrasos, ausencias (incluyendo desglose `AS` sin aviso), cola de **Sin Registro Hoy** y exportación a PDF y CSV.
-- **Personal**: alta, edición, archivado/restauración, búsqueda sin acentos, foto comprimida antes de guardarse.
-- **Asistencia y Carta Gantt interactiva**:
-  - Calendario mensual, vista de **Pase de lista (Lote)** con selección múltiple y registro rápido (`P`, `AT`, `AS`, `L`, `V`, `PE`), y registro por **rango de fechas** (opcional omitir fines de semana/feriados).
-  - **Carta Gantt mensual** interactiva (celdas editables por clic), resumen mensual por trabajador (`P`, `AT`, `AUS`, `JUS`) y exportación CSV.
-  - Comentarios obligatorios en casos justificados y confirmación al sobrescribir o borrar.
-- **Importación inteligente y editor de no importados** (`.xlsx` multi-hoja y `.csv` UTF-8/Windows-1252):
-  - Detecta la fila de encabezados, período (mes/año en títulos o nombre de hoja) y sección sugerida.
-  - Soporta columnas de trabajador extendidas (Cargo, Turno, Fecha ingreso), RUT/Código, formato largo y ancho (`1..31`), y códigos de planilla (`PP`/`P/P`, `AS`, `AC`, `AT`/`A/T`, `PE`/`C/P`, `L`/`L/M`, `V`, `C/T`, `PC`, omitiendo días `LIB`).
-  - **Edición en línea** de filas inválidas, creación rápida de trabajadores faltantes con revalidación automática y bandeja persistente **Registros no importados** para corregir y reintentar sin perder datos.
-- **Menú CRUD integral (`Gestión CRUD`)**: administración centralizada de Trabajadores (CRUD + cambios masivos de sección/turno/estado + borrado definitivo Admin + carga demo), Secciones (crear, renombrar con cascada y eliminar), Asistencias (CRUD, filtro por rango, borrado masivo y CSV) y cola de No importados.
+- **Dashboard y Módulo Gerencial `Informes`**:
+  - KPIs de dotación, asistencia/puntualidad, inasistencias (`%` y conteos), licencias, permisos, vacaciones, atrasos y variación por período.
+  - Filtros combinables en tiempo real (año, mes, rango de fechas, día puntual, trabajador, RUT, sección, departamento, tipo de novedad, justificación y responsable).
+  - Gráficos interactivos SVG (evolución mensual por líneas, comparativa de secciones en barras, distribución circular/donut por novedad, rankings de inasistencia) con navegación directa al detalle (*drill-down*) y exportación a **Excel (`.xlsx` multi-hoja), CSV, PDF e Impresión**.
+- **Catálogo Administrable de Novedades (`Novedades`)**: creación, edición y activación/desactivación de novedades configurables (`Presente`, `Inasistencia`, `Inasistencia justificada`, `Licencia médica`, `Permiso administrativo`, `Vacaciones`, `Atraso`, `Permiso sin goce`, `Comisión de servicio`, `Capacitación`, `Suspensión`, `Otro` y personalizadas) con colores y siglas propias.
+- **Asistencia, Carta Gantt Mensual y Modal Diario**:
+  - **Carta Gantt mensual interactiva**: navegación por mes/año, agrupación por sección o departamento, filtros combinados, totales diarios y mensuales, y exportación `.xlsx`/`.csv`.
+  - **Modal de registro diario**: carga automática de datos del trabajador y sección desde BD (con cambio manual), catálogo completo de novedades, **motivo**, **documento justificativo**, **usuario responsable**, confirmación previa al guardar/modificar y pestaña de **Historial de cambios**.
+  - **Pase de lista (Lote)** y registro por **rango de fechas** (opcional omitir fines de semana/feriados).
+- **Importador Inteligente Outlook & Multi-Formato (`Importar`)**:
+  - **Modalidad A (Pegado directo desde Outlook)**: extrae fechas, rangos, nombres, RUT en formatos variados, retiros con horario, licencias (`L/M`), atrasos y permisos; detecta duplicados, conflictos contra BD, registros incompletos y anomalías de fecha proponiendo correcciones sin tocar la BD sin confirmación humana.
+  - **Modalidad B (Archivos)**: soporta `.xlsx`, `.xls` (BIFF8 y HTML/XML), `.csv`, `.pdf`, `.docx`, `.txt`, `.eml` y `.msg` incluyendo extracción de archivos adjuntos de correos.
+  - Transacciones atómicas con **Auditoría de Lotes** y **Rollback** por Administrador, más cola persistente **Registros no importados**.
+- **Menú CRUD integral (`Gestión CRUD`)**: administración de Trabajadores (incluyendo departamento y cambios masivos), Secciones (con cascada), Asistencias, No importados y **Respaldo / Recuperación JSON** + bitácora global.
 - **Persistencia dual (API PostgreSQL / Local)**:
   - Cuando la API en `server/` está disponible (proxy `/api` en Vite o Caddy), autentica con JWT y persiste en PostgreSQL de forma transaccional (incluidos lotes masivos).
   - Si se ejecuta sin backend, funciona automáticamente con `localStorage` validado.

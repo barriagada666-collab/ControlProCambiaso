@@ -4,7 +4,7 @@ import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { addDays, formatDateKey, isHoliday, isWeekend, parseDateKey } from '../../utils/dateUtils';
 import { countConsecutiveAbsences } from '../../utils/statsUtils';
-import { AttendanceStatus, UserRole } from '../../types/domain';
+import { AttendanceStatus, UserRole, type AttendanceHistoryEntry } from '../../types/domain';
 import { useToast } from '../../hooks/useToast';
 import { AttendanceGantt } from './AttendanceGantt';
 
@@ -47,13 +47,13 @@ const QUICK_PILLS: { status: AttendanceStatus; code: string; label: string }[] =
 ];
 
 export const AttendanceCalendar = () => {
-  const { workers, attendance, sections, markAttendance, bulkMarkAttendance, bulkDeleteAttendance, user } = useApp();
+  const { workers, attendance, sections, catalog, markAttendance, bulkMarkAttendance, bulkDeleteAttendance, loadAttendanceHistory, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [workerSearch, setWorkerSearch] = useState('');
   const [month, setMonth] = useState(() => new Date());
-  const [view, setView] = useState<'calendar' | 'rollcall' | 'gantt'>('calendar');
+  const [view, setView] = useState<'gantt' | 'calendar' | 'rollcall'>('gantt');
 
   // Estado del Pase de Lista Diario
   const [rollCallDate, setRollCallDate] = useState(() => formatDateKey(new Date()));
@@ -65,8 +65,9 @@ export const AttendanceCalendar = () => {
   const [batchComment, setBatchComment] = useState('');
   const [isRollCallSaving, setIsRollCallSaving] = useState(false);
 
-  // Estado del Modal de Asistencia (individual + rango)
+  // Estado del Modal de Asistencia (individual + rango + catálogo + historial)
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<'form' | 'history'>('form');
   const [isSaving, setIsSaving] = useState(false);
   const [modalWorkerId, setModalWorkerId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -74,6 +75,12 @@ export const AttendanceCalendar = () => {
   const [rangeEndDate, setRangeEndDate] = useState('');
   const [skipOffDays, setSkipOffDays] = useState(true);
   const [draftStatus, setDraftStatus] = useState<AttendanceStatus | null>(null);
+  const [modalTypeCode, setModalTypeCode] = useState<string>('PRESENT');
+  const [modalSection, setModalSection] = useState<string>('');
+  const [modalReason, setModalReason] = useState<string>('');
+  const [modalDocumentRef, setModalDocumentRef] = useState<string>('');
+  const [cellHistory, setCellHistory] = useState<AttendanceHistoryEntry[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [comment, setComment] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
@@ -159,26 +166,56 @@ export const AttendanceCalendar = () => {
     return null;
   }, [modalWorker, selectedDate, draftStatus, attendance, useRange]);
 
+  const activeCatalog = useMemo(
+    () => catalog.filter(c => c.active).sort((a, b) => a.sortOrder - b.sortOrder),
+    [catalog]
+  );
+  const selectedCatalogItem = useMemo(
+    () => catalog.find(c => c.code === modalTypeCode) ?? activeCatalog.find(c => c.baseStatus === draftStatus),
+    [catalog, activeCatalog, modalTypeCode, draftStatus]
+  );
+
   const openModal = (dateKey: string, targetWorkerId?: string) => {
     const workerId = targetWorkerId ?? selectedWorker?.id;
     const targetWorker = activeWorkers.find(w => w.id === workerId);
     if (!canEdit || !targetWorker) return;
     const record = attendance[targetWorker.id]?.[dateKey];
+    const resolvedType = record?.typeCode
+      ?? (record?.status === AttendanceStatus.ABSENT && record?.comment?.trim() ? 'ABSENT_JUSTIFIED' : record?.status)
+      ?? 'PRESENT';
+
     setModalWorkerId(targetWorker.id);
     setSelectedDate(dateKey);
     setRangeEndDate(dateKey);
     setUseRange(false);
     setSkipOffDays(true);
+    setModalTab('form');
     setDraftStatus(record?.status ?? null);
+    setModalTypeCode(resolvedType);
+    setModalSection(record?.section || targetWorker.section);
+    setModalReason(record?.reason ?? '');
+    setModalDocumentRef(record?.documentRef ?? '');
     setComment(record?.comment ?? '');
     setValidationError(null);
     setIsModalOpen(true);
+
+    setIsLoadingHistory(true);
+    void loadAttendanceHistory({ workerId: targetWorker.id, dateKey, limit: 25 })
+      .then(entries => setCellHistory(entries))
+      .finally(() => setIsLoadingHistory(false));
   };
 
   const executeSave = async (status: AttendanceStatus | null, text: string) => {
     if (!modalWorker || !selectedDate || isSaving) return;
     setIsSaving(true);
     try {
+      const extras = {
+        typeCode: modalTypeCode,
+        section: modalSection || modalWorker.section,
+        reason: modalReason.trim() || undefined,
+        documentRef: modalDocumentRef.trim() || undefined,
+        source: 'MANUAL',
+      };
       if (useRange && status !== null) {
         const rangeKeys = expandDateRange(selectedDate, rangeEndDate, skipOffDays);
         if (rangeKeys.length === 0) {
@@ -190,7 +227,11 @@ export const AttendanceCalendar = () => {
             workerId: modalWorker.id,
             dateKey,
             status,
+            typeCode: extras.typeCode,
+            section: extras.section,
+            reason: extras.reason,
             comment: text,
+            documentRef: extras.documentRef,
           }))
         );
         if (applied === 0) {
@@ -199,7 +240,7 @@ export const AttendanceCalendar = () => {
         }
         showToast(`Se aplicó el estado a ${applied} día(s)`, 'success');
       } else {
-        const ok = await markAttendance(modalWorker.id, selectedDate, status, text);
+        const ok = await markAttendance(modalWorker.id, selectedDate, status, text, extras);
         if (!ok) {
           setValidationError('No se pudo guardar el registro. Revisa los datos o la conexión.');
           return;
@@ -219,7 +260,7 @@ export const AttendanceCalendar = () => {
 
     if (draftStatus === null) {
       if (!current) {
-        setValidationError('Selecciona un estado para guardar.');
+        setValidationError('Selecciona un tipo de novedad para guardar.');
         return;
       }
       setPendingConfirmation({
@@ -237,23 +278,26 @@ export const AttendanceCalendar = () => {
       return;
     }
 
-    const category = STATUS_CONFIG[draftStatus].category;
-    if (category === 'JUSTIFIED' && comment.trim().length < 5) {
-      setValidationError('Comentario obligatorio para licencias, permisos y vacaciones (mínimo 5 caracteres).');
+    if (selectedCatalogItem?.requiresReason && modalReason.trim().length < 3 && comment.trim().length < 5) {
+      setValidationError(`El tipo "${selectedCatalogItem.name}" requiere indicar un motivo (mín. 3 caracteres) u observación.`);
       return;
     }
 
-    if (!useRange && current && current.status !== draftStatus) {
-      setPendingConfirmation({
-        isOpen: true,
-        title: 'Sobreescribir registro',
-        message: `Ya existe "${STATUS_CONFIG[current.status].label}". ¿Reemplazar por "${STATUS_CONFIG[draftStatus].label}"?`,
-        type: 'warning',
-        action: () => executeSave(draftStatus, comment),
-      });
+    if (selectedCatalogItem?.requiresDocument && !modalDocumentRef.trim() && comment.trim().length < 5) {
+      setValidationError(`El tipo "${selectedCatalogItem.name}" requiere referencia de documento justificativo (ej. folio licencia/certificado).`);
       return;
     }
-    void executeSave(draftStatus, comment);
+
+    const typeLabel = selectedCatalogItem?.name ?? STATUS_CONFIG[draftStatus].label;
+    setPendingConfirmation({
+      isOpen: true,
+      title: current ? 'Confirmar modificación de registro' : 'Confirmar registro diario',
+      message: current
+        ? `¿Confirmas actualizar el ${selectedDate} de ${modalWorker.name} (sección ${modalSection}) a "${typeLabel}"?`
+        : `¿Confirmas registrar "${typeLabel}" el ${selectedDate} para ${modalWorker.name} (sección ${modalSection})?`,
+      type: current ? 'warning' : 'info',
+      action: () => executeSave(draftStatus, comment),
+    });
   };
 
   const handleQuickMark = async (workerId: string, status: AttendanceStatus) => {
@@ -356,6 +400,12 @@ export const AttendanceCalendar = () => {
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex p-1 bg-slate-100 dark:bg-gray-900/50 rounded-xl">
           <button
+            onClick={() => setView('gantt')}
+            className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'gantt' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+          >
+            Carta Gantt
+          </button>
+          <button
             onClick={() => setView('calendar')}
             className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'calendar' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
           >
@@ -366,12 +416,6 @@ export const AttendanceCalendar = () => {
             className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'rollcall' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
           >
             Pase de lista (Lote)
-          </button>
-          <button
-            onClick={() => setView('gantt')}
-            className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'gantt' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
-          >
-            Carta Gantt
           </button>
         </div>
       </div>
@@ -696,100 +740,226 @@ export const AttendanceCalendar = () => {
       <BaseModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={`Registro: ${modalWorker?.name ?? ''} · ${selectedDate ?? ''}`}
+        title={`Registro diario: ${modalWorker?.name ?? ''} · ${selectedDate ?? ''}`}
         footer={
-          <div className="flex justify-between w-full">
-            <Button
-              variant="danger"
-              onClick={() => {
-                if (!currentRecord) return;
-                setValidationError(null);
-                setPendingConfirmation({
-                  isOpen: true,
-                  title: 'Eliminar registro',
-                  message: `¿Borrar el registro del ${selectedDate} para ${modalWorker?.name}?`,
-                  type: 'danger',
-                  action: () => executeSave(null, ''),
-                });
-              }}
-              disabled={!currentRecord || isSaving || useRange}
-            >
-              Borrar
-            </Button>
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => setIsModalOpen(false)} disabled={isSaving}>Cancelar</Button>
-              <Button onClick={handleSaveAttempt} icon="check" isLoading={isSaving}>Guardar</Button>
+          modalTab === 'form' ? (
+            <div className="flex justify-between w-full">
+              <Button
+                variant="danger"
+                onClick={() => {
+                  if (!currentRecord) return;
+                  setValidationError(null);
+                  setPendingConfirmation({
+                    isOpen: true,
+                    title: 'Eliminar registro',
+                    message: `¿Borrar el registro del ${selectedDate} para ${modalWorker?.name}?`,
+                    type: 'danger',
+                    action: () => executeSave(null, ''),
+                  });
+                }}
+                disabled={!currentRecord || isSaving || useRange}
+              >
+                Borrar
+              </Button>
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={() => setIsModalOpen(false)} disabled={isSaving}>Cancelar</Button>
+                <Button onClick={handleSaveAttempt} icon="check" isLoading={isSaving}>Guardar</Button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex justify-end w-full">
+              <Button variant="secondary" onClick={() => setIsModalOpen(false)}>Cerrar</Button>
+            </div>
+          )
         }
       >
         <div className="space-y-4">
-          {validationWarning && <div className="p-3 bg-amber-50 text-amber-800 text-xs font-bold rounded-xl border border-amber-200 animate-pulse">{validationWarning}</div>}
-          {validationError && <div className="p-3 bg-red-50 text-red-600 text-xs font-bold rounded-xl border border-red-200">{validationError}</div>}
-
-          <div className="grid grid-cols-2 gap-3">
-            {Object.values(AttendanceStatus).map(status => {
-              const config = STATUS_CONFIG[status];
-              return (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => { setDraftStatus(status); setValidationError(null); }}
-                  aria-pressed={draftStatus === status}
-                  className={`p-3 rounded-xl border-2 flex flex-col items-center gap-2 transition-all ${draftStatus === status ? `${config.style.bg} ${config.style.border} ring-2 ring-indigo-500` : 'border-slate-100 dark:border-gray-700 hover:bg-slate-50 dark:hover:bg-gray-700'}`}
-                >
-                  <div className={`w-3 h-3 rounded-full ${config.style.indicator}`} />
-                  <span className="font-bold text-xs dark:text-gray-300">{config.label}</span>
-                </button>
-              );
-            })}
+          {/* Sub-tabs: Formulario / Historial de cambios */}
+          <div className="flex justify-between items-center gap-2 border-b border-slate-100 dark:border-gray-700 pb-2">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setModalTab('form')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'form' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-gray-700 dark:text-gray-300'}`}
+              >
+                Registro y Novedad
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab('history')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'history' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-gray-700 dark:text-gray-300'}`}
+              >
+                Historial de cambios ({cellHistory.length})
+              </button>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-400">
+              Responsable: <strong className="text-slate-600 dark:text-gray-200">{user?.name} ({user?.username})</strong>
+            </span>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-gray-900/50 border border-slate-200 dark:border-gray-700 space-y-2">
-            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-gray-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useRange}
-                onChange={e => setUseRange(e.target.checked)}
-              />
-              Aplicar a un rango de fechas (vacaciones, licencias, permisos)
-            </label>
-            {useRange && (
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
-                  Hasta:
-                  <input
-                    type="date"
-                    min={selectedDate ?? undefined}
-                    value={rangeEndDate}
-                    onChange={e => setRangeEndDate(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white text-xs"
-                  />
-                </label>
-                <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 cursor-pointer">
+          {modalTab === 'history' ? (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {isLoadingHistory ? (
+                <p className="text-xs text-slate-400 text-center py-6">Cargando historial…</p>
+              ) : cellHistory.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">Sin movimientos registrados para esta fecha.</p>
+              ) : (
+                cellHistory.map(h => (
+                  <div key={h.id} className="p-3 rounded-xl border border-slate-100 dark:border-gray-700 bg-slate-50/70 dark:bg-gray-900/40 text-xs space-y-1">
+                    <div className="flex justify-between items-center">
+                      <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">{h.action} · {h.source}</Badge>
+                      <span className="text-[11px] text-slate-400">{new Date(h.changedAt).toLocaleString('es-CL')}</span>
+                    </div>
+                    <div className="text-slate-700 dark:text-gray-200">
+                      {h.previousTypeCode || h.previousStatus ? `${h.previousTypeCode ?? h.previousStatus} → ` : ''}
+                      <strong>{h.newTypeCode ?? h.newStatus ?? 'ELIMINADO'}</strong>
+                      {h.section ? ` · Sección: ${h.section}` : ''}
+                    </div>
+                    {(h.newReason || h.newComment || h.newDocumentRef) && (
+                      <div className="text-[11px] text-slate-500">
+                        {h.newReason ? `Motivo: ${h.newReason} ` : ''}
+                        {h.newComment ? `Obs: ${h.newComment} ` : ''}
+                        {h.newDocumentRef ? `Doc: ${h.newDocumentRef}` : ''}
+                      </div>
+                    )}
+                    <div className="text-[10px] text-slate-400">Por: {h.changedBy ?? 'sistema'}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Datos del trabajador auto-cargados */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-gray-900/50 border border-slate-200 dark:border-gray-700 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Trabajador</span>
+                  <span className="font-bold dark:text-white">{modalWorker?.name}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">RUT / ID</span>
+                  <span className="font-mono font-semibold dark:text-gray-200">{modalWorker?.rut}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Sección ({modalSection === modalWorker?.section ? 'BD auto' : 'manual'})</span>
+                  <select
+                    aria-label="Sección del registro"
+                    value={modalSection}
+                    onChange={e => setModalSection(e.target.value)}
+                    className="w-full mt-0.5 px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white text-xs font-semibold"
+                  >
+                    {sections.map(sec => <option key={sec} value={sec}>{sec}</option>)}
+                    {modalSection && !sections.includes(modalSection) && <option value={modalSection}>{modalSection}</option>}
+                  </select>
+                </div>
+              </div>
+
+              {validationWarning && <div className="p-3 bg-amber-50 text-amber-800 text-xs font-bold rounded-xl border border-amber-200 animate-pulse">{validationWarning}</div>}
+              {validationError && <div className="p-3 bg-red-50 text-red-600 text-xs font-bold rounded-xl border border-red-200">{validationError}</div>}
+
+              {/* Catálogo dinámico de novedades */}
+              <div>
+                <span className="text-[11px] font-bold uppercase text-slate-500 mb-2 block">Tipo de asistencia o inasistencia</span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                  {activeCatalog.map(item => {
+                    const selected = modalTypeCode === item.code && draftStatus !== null;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => {
+                          setModalTypeCode(item.code);
+                          setDraftStatus(item.baseStatus);
+                          setValidationError(null);
+                        }}
+                        aria-pressed={selected}
+                        className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2 transition-all ${selected ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-900/30 ring-2 ring-indigo-500/40' : 'border-slate-100 dark:border-gray-700 hover:bg-slate-50 dark:hover:bg-gray-700'}`}
+                      >
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-black text-white shrink-0" style={{ backgroundColor: item.color }}>
+                          {item.shortCode}
+                        </span>
+                        <span className="font-bold text-xs dark:text-gray-200 leading-tight">{item.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-gray-900/50 border border-slate-200 dark:border-gray-700 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-gray-200 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={skipOffDays}
-                    onChange={e => setSkipOffDays(e.target.checked)}
+                    checked={useRange}
+                    onChange={e => setUseRange(e.target.checked)}
                   />
-                  Omitir fines de semana y feriados
+                  Aplicar a un rango de fechas (vacaciones, licencias, permisos)
                 </label>
+                {useRange && (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                      Hasta:
+                      <input
+                        type="date"
+                        min={selectedDate ?? undefined}
+                        value={rangeEndDate}
+                        onChange={e => setRangeEndDate(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white text-xs"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={skipOffDays}
+                        onChange={e => setSkipOffDays(e.target.checked)}
+                      />
+                      Omitir fines de semana y feriados
+                    </label>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <div className="pt-1">
-            <label htmlFor="attendance-comment" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">Observación</label>
-            <textarea
-              id="attendance-comment"
-              className="w-full p-3 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none h-24"
-              placeholder="Observación: en Ausente marca AC; en Presente marca PP…"
-              maxLength={APP_CONFIG.limits.maxCommentLength}
-              value={comment}
-              onChange={event => { setComment(event.target.value); setValidationError(null); }}
-            />
-            <p className="text-[10px] text-slate-400 text-right">{comment.length}/{APP_CONFIG.limits.maxCommentLength}</p>
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="attendance-reason" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">
+                    Motivo {selectedCatalogItem?.requiresReason && <span className="text-red-500">*</span>}
+                  </label>
+                  <input
+                    id="attendance-reason"
+                    type="text"
+                    value={modalReason}
+                    onChange={e => { setModalReason(e.target.value); setValidationError(null); }}
+                    placeholder="Ej. Control médico, permiso sindical, turno..."
+                    className="w-full px-3 py-2 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="attendance-doc" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">
+                    Documento justificativo {selectedCatalogItem?.requiresDocument && <span className="text-red-500">*</span>}
+                  </label>
+                  <input
+                    id="attendance-doc"
+                    type="text"
+                    value={modalDocumentRef}
+                    onChange={e => { setModalDocumentRef(e.target.value); setValidationError(null); }}
+                    placeholder="Ej. Folio IST #4821, Lic. Médica..."
+                    className="w-full px-3 py-2 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="attendance-comment" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">Observaciones</label>
+                <textarea
+                  id="attendance-comment"
+                  className="w-full p-3 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none resize-none h-20"
+                  placeholder="Detalle adicional (horario de retiro/atraso, autorización, etc.)…"
+                  maxLength={APP_CONFIG.limits.maxCommentLength}
+                  value={comment}
+                  onChange={event => { setComment(event.target.value); setValidationError(null); }}
+                />
+                <p className="text-[10px] text-slate-400 text-right">{comment.length}/{APP_CONFIG.limits.maxCommentLength}</p>
+              </div>
+            </>
+          )}
         </div>
       </BaseModal>
     </div>

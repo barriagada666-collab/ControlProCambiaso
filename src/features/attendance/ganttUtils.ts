@@ -1,4 +1,4 @@
-import { AttendanceRecord, AttendanceStatus, Worker } from '../../types/domain';
+import { AttendanceCatalogItem, AttendanceRecord, AttendanceStatus, Worker } from '../../types/domain';
 
 /** Códigos de la carta Gantt. */
 export type GanttCode = 'AS' | 'AC' | 'V' | 'PP' | 'AT' | 'PE' | 'L';
@@ -76,4 +76,98 @@ export const groupWorkersBySection = (workers: Worker[], sectionFilter = ''): Se
       section,
       workers: [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')),
     }));
+};
+
+export interface GanttFilterOptions {
+  groupBy?: 'section' | 'department';
+  sectionFilter?: string;
+  departmentFilter?: string;
+  search?: string;
+  allowedWorkerIds?: Set<string>;
+}
+
+const normTxt = (v: string): string =>
+  v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+/** Agrupa trabajadores activos por sección o departamento con búsqueda y filtros. */
+export const groupWorkersAdvanced = (workers: Worker[], opts: GanttFilterOptions = {}): SectionGroup[] => {
+  const { groupBy = 'section', sectionFilter = '', departmentFilter = '', search = '', allowedWorkerIds } = opts;
+  const term = normTxt(search);
+  const map = new Map<string, Worker[]>();
+
+  for (const worker of workers) {
+    if (!worker.active) continue;
+    if (sectionFilter && worker.section !== sectionFilter) continue;
+    if (departmentFilter && (worker.department || 'Sin departamento') !== departmentFilter) continue;
+    if (allowedWorkerIds && !allowedWorkerIds.has(worker.id)) continue;
+    if (term) {
+      const hit = normTxt(worker.name).includes(term)
+        || worker.rut.toLowerCase().includes(term)
+        || normTxt(worker.section).includes(term)
+        || normTxt(worker.department ?? '').includes(term);
+      if (!hit) continue;
+    }
+    const key = groupBy === 'department'
+      ? (worker.department?.trim() || 'Sin departamento')
+      : (worker.section?.trim() || 'Sin sección');
+    const list = map.get(key);
+    if (list) list.push(worker);
+    else map.set(key, [worker]);
+  }
+
+  return [...map.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, 'es'))
+    .map(([section, list]) => ({
+      section,
+      workers: [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    }));
+};
+
+export interface GanttCellVisual {
+  shortCode: string;
+  label: string;
+  typeCode: string;
+  className?: string;
+  customColor?: string;
+}
+
+export const resolveGanttCellVisual = (
+  record: AttendanceRecord | undefined | null,
+  catalogByCode: Map<string, AttendanceCatalogItem>
+): GanttCellVisual | null => {
+  if (!record) return null;
+  const legacyMark = resolveGanttMark(record);
+  const resolvedCode = record.typeCode
+    ?? (record.status === AttendanceStatus.ABSENT && record.comment?.trim() ? 'ABSENT_JUSTIFIED' : record.status);
+  const cat = catalogByCode.get(resolvedCode);
+
+  if (cat && !['PRESENT', 'ABSENT', 'ABSENT_JUSTIFIED', 'LATE', 'VACATION', 'LICENSE', 'PERMIT'].includes(cat.code)) {
+    return {
+      shortCode: cat.shortCode,
+      label: cat.name,
+      typeCode: cat.code,
+      customColor: cat.color,
+    };
+  }
+
+  if (legacyMark) {
+    const cfg = GANTT_TYPES[legacyMark];
+    return {
+      shortCode: legacyMark === 'P' ? '✓' : legacyMark,
+      label: cat?.name ?? cfg.label,
+      typeCode: cat?.code ?? resolvedCode,
+      className: cfg.cell,
+    };
+  }
+
+  if (cat) {
+    return {
+      shortCode: cat.shortCode,
+      label: cat.name,
+      typeCode: cat.code,
+      customColor: cat.color,
+    };
+  }
+
+  return null;
 };

@@ -25,12 +25,14 @@ export const listWorkers = async (db: DbExecutor, query: ListWorkersQuery): Prom
   const conditions: SQL[] = [];
   if (query.active !== undefined) conditions.push(eq(workers.active, query.active === 'true'));
   if (query.section) conditions.push(sql`lower(${workers.section}) = lower(${query.section})`);
+  if (query.department) conditions.push(sql`lower(${workers.department}) = lower(${query.department})`);
   if (query.search) {
     const term = `%${escapeLike(normalizeForSearch(query.search))}%`;
     const searchCondition = or(
       sql`translate(lower(${workers.name}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`,
       sql`lower(${workers.rut}) LIKE ${term} ESCAPE '\\'`,
-      sql`translate(lower(${workers.section}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`
+      sql`translate(lower(${workers.section}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`,
+      sql`translate(lower(${workers.department}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`
     );
     if (searchCondition) conditions.push(searchCondition);
   }
@@ -108,7 +110,7 @@ export const setWorkerActive = async (db: DbExecutor, id: string, active: boolea
 export const bulkUpdateWorkers = async (
   db: DbExecutor,
   ids: string[],
-  patch: Partial<Pick<NewWorkerRow, 'section' | 'shift' | 'active'>>
+  patch: Partial<Pick<NewWorkerRow, 'section' | 'department' | 'shift' | 'active'>>
 ): Promise<WorkerRow[]> => {
   if (ids.length === 0) return [];
   return db

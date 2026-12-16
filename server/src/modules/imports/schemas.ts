@@ -1,0 +1,51 @@
+import { z } from 'zod';
+import { ATTENDANCE_STATUSES } from '../../domain/attendance';
+import { isValidDateKey } from '../../domain/dates';
+import { createWorkerSchema } from '../workers/schemas';
+
+const dateKeySchema = z.string().refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).');
+const typeCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{1,30}$/, 'Código de novedad inválido.');
+
+export const SOURCE_TYPES = [
+  'OUTLOOK_TEXT',
+  'FILE_XLSX',
+  'FILE_XLS',
+  'FILE_CSV',
+  'FILE_PDF',
+  'FILE_DOCX',
+  'FILE_TXT',
+  'FILE_EML',
+  'FILE_MSG',
+] as const;
+
+export const importBatchIdParamsSchema = z.object({
+  id: z.string().uuid('Id de lote inválido.'),
+});
+
+export const commitImportSchema = z.object({
+  sourceType: z.enum(SOURCE_TYPES),
+  sourceName: z.string().trim().min(1).max(200),
+  rawExcerpt: z.string().max(4000).optional(),
+  rejectedCount: z.coerce.number().int().min(0).default(0),
+  modifiedCount: z.coerce.number().int().min(0).default(0),
+  newWorkers: z.array(createWorkerSchema).max(500).default([]),
+  records: z.array(
+    z.object({
+      workerId: z.string().uuid('Id de trabajador inválido.').optional(),
+      workerRut: z.string().trim().max(20).optional(),
+      dateKey: dateKeySchema,
+      status: z.enum(ATTENDANCE_STATUSES).optional(),
+      typeCode: typeCodeSchema.optional(),
+      section: z.string().trim().max(80).optional(),
+      reason: z.string().trim().max(300).optional(),
+      comment: z.string().trim().max(500).optional(),
+      documentRef: z.string().trim().max(250).optional(),
+    }).strict().refine(
+      r => (r.workerId !== undefined || !!r.workerRut) && (r.status !== undefined || r.typeCode !== undefined),
+      { message: 'Cada registro requiere trabajador (ID o RUT) y novedad (status o typeCode).' }
+    )
+  ).max(5000),
+}).strict().refine(
+  data => data.newWorkers.length > 0 || data.records.length > 0,
+  { message: 'Debes confirmar al menos un trabajador o registro de asistencia para importar.' }
+);

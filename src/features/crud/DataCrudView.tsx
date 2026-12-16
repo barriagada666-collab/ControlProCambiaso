@@ -9,7 +9,7 @@ import { fileToCompressedDataUrl } from '../../utils/imageUtils';
 import { useToast } from '../../hooks/useToast';
 import { ImportsView } from '../imports/ImportsView';
 
-type CrudTab = 'workers' | 'sections' | 'attendance' | 'unimported';
+type CrudTab = 'workers' | 'sections' | 'attendance' | 'unimported' | 'backup';
 
 interface PendingConfirmation {
   isOpen: boolean;
@@ -61,6 +61,10 @@ export const DataCrudView = () => {
     markAttendance,
     bulkMarkAttendance,
     bulkDeleteAttendance,
+    loadAttendanceHistory,
+    attendanceHistory,
+    exportSystemBackup,
+    restoreSystemBackup,
     loadDemoData,
   } = useApp();
   const { toast, showToast, hideToast } = useToast();
@@ -137,6 +141,7 @@ export const DataCrudView = () => {
       return (
         normalizeSearch(w.name).includes(term) ||
         normalizeSearch(w.section).includes(term) ||
+        normalizeSearch(w.department ?? '').includes(term) ||
         normalizeSearch(w.jobTitle).includes(term) ||
         (rutTerm.length > 0 && cleanRut(w.rut).includes(rutTerm))
       );
@@ -255,6 +260,7 @@ export const DataCrudView = () => {
         name,
         rut: formatRut(rut),
         section,
+        department: (editingWorker.department ?? '').trim().slice(0, 80),
         jobTitle: (editingWorker.jobTitle ?? '').trim().slice(0, 80),
         hireDate: hireDateStr,
         photo: editingWorker.photo,
@@ -267,6 +273,7 @@ export const DataCrudView = () => {
             name: payload.name,
             rut: payload.rut,
             section: payload.section,
+            department: payload.department,
             jobTitle: payload.jobTitle,
             hireDate: payload.hireDate,
             photo: payload.photo,
@@ -498,6 +505,12 @@ export const DataCrudView = () => {
               )}
             </button>
           )}
+          <button
+            onClick={() => { setTab('backup'); void loadAttendanceHistory({ limit: 100 }); }}
+            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all ${tab === 'backup' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+          >
+            Respaldo y Bitácora
+          </button>
         </div>
       </div>
 
@@ -950,6 +963,118 @@ export const DataCrudView = () => {
       {/* TAB 4: NO IMPORTADOS */}
       {tab === 'unimported' && isAdmin && <ImportsView />}
 
+      {/* TAB 5: RESPALDO Y BITÁCORA DE AUDITORÍA */}
+      {tab === 'backup' && (
+        <div className="space-y-4">
+          {isAdmin && (
+            <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold dark:text-white">Copia de seguridad y recuperación (JSON)</h3>
+                <p className="text-xs text-slate-500">
+                  Exporta e importa de forma transaccional secciones, catálogo de novedades, trabajadores y asistencias sin exponer credenciales.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  icon="download"
+                  onClick={async () => {
+                    const data = await exportSystemBackup();
+                    if (!data) { showToast('No se pudo exportar el respaldo.', 'error'); return; }
+                    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `Respaldo_ControlPro_${formatDateKey(new Date())}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast('Respaldo descargado correctamente.', 'success');
+                  }}
+                >
+                  Descargar respaldo JSON
+                </Button>
+                <label className="cursor-pointer">
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={async e => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const text = await file.text();
+                        const parsed = JSON.parse(text) as unknown;
+                        setConfirmState({
+                          isOpen: true,
+                          title: 'Restaurar respaldo del sistema',
+                          message: `¿Confirmas restaurar datos desde "${file.name}" en una transacción segura?`,
+                          type: 'warning',
+                          action: async () => {
+                            const outcome = await restoreSystemBackup(parsed);
+                            if (outcome) {
+                              showToast(`Restaurados: ${outcome.restoredWorkers} trab. y ${outcome.restoredAttendance} marcas`, 'success');
+                            } else {
+                              showToast('No se pudo restaurar el respaldo.', 'error');
+                            }
+                            setConfirmState(null);
+                          },
+                        });
+                      } catch {
+                        showToast('Archivo JSON inválido.', 'error');
+                      }
+                    }}
+                  />
+                  <span className="inline-flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold bg-white text-slate-700 border-2 border-slate-200 hover:border-indigo-500 dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
+                    Restaurar desde JSON
+                  </span>
+                </label>
+              </div>
+            </Card>
+          )}
+
+          <Card className="overflow-hidden">
+            <div className="p-4 border-b border-slate-100 dark:border-gray-700 flex items-center justify-between">
+              <h3 className="font-bold dark:text-white">Trazabilidad de cambios recientes ({attendanceHistory.length})</h3>
+              <Button size="sm" variant="secondary" icon="refresh" onClick={() => void loadAttendanceHistory({ limit: 100 })}>Actualizar</Button>
+            </div>
+            <div className="overflow-x-auto max-h-96">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 sticky top-0 z-10">
+                  <tr>
+                    <th className="p-3">Fecha / Hora</th>
+                    <th className="p-3">Usuario</th>
+                    <th className="p-3">Acción / Origen</th>
+                    <th className="p-3">Trabajador</th>
+                    <th className="p-3">Día</th>
+                    <th className="p-3">Cambio</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
+                  {attendanceHistory.map(h => (
+                    <tr key={h.id}>
+                      <td className="p-2.5 text-slate-500 whitespace-nowrap">{new Date(h.changedAt).toLocaleString('es-CL')}</td>
+                      <td className="p-2.5 font-bold dark:text-gray-200">{h.changedBy ?? 'sistema'}</td>
+                      <td className="p-2.5"><Badge className="bg-indigo-100 text-indigo-700">{h.action} · {h.source}</Badge></td>
+                      <td className="p-2.5 dark:text-white">{h.workerName} <span className="text-slate-400 font-mono">({h.workerRut})</span></td>
+                      <td className="p-2.5 font-mono">{h.dateKey}</td>
+                      <td className="p-2.5 text-slate-600 dark:text-gray-300">
+                        {h.previousTypeCode || h.previousStatus ? `${h.previousTypeCode ?? h.previousStatus} → ` : ''}
+                        <strong>{h.newTypeCode ?? h.newStatus ?? 'ELIMINADO'}</strong>
+                        {h.newReason ? ` (${h.newReason})` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                  {attendanceHistory.length === 0 && (
+                    <tr><td colSpan={6} className="p-8 text-center text-slate-400">Sin movimientos registrados aún.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
+
       {/* MODAL TRABAJADOR */}
       <BaseModal
         isOpen={workerModalOpen}
@@ -1025,6 +1150,12 @@ export const DataCrudView = () => {
               label="Cargo"
               value={editingWorker.jobTitle ?? ''}
               onChange={e => setEditingWorker(prev => ({ ...prev, jobTitle: e.target.value }))}
+            />
+            <Input
+              label="Departamento / Área (opcional)"
+              value={editingWorker.department ?? ''}
+              onChange={e => setEditingWorker(prev => ({ ...prev, department: e.target.value }))}
+              placeholder="Ej. Producción Planta 1"
             />
             <div>
               <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Turno</label>

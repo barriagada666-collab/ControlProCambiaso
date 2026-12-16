@@ -7,6 +7,9 @@ import type { AppDb } from './db/client';
 import { registerAuth } from './plugins/auth';
 import { registerErrorHandler } from './plugins/errors';
 import { registerAttendanceRoutes } from './modules/attendance/routes';
+import { registerBackupRoutes } from './modules/backup/routes';
+import { registerCatalogRoutes } from './modules/catalog/routes';
+import { registerImportRoutes } from './modules/imports/routes';
 import { registerSectionRoutes } from './modules/sections/routes';
 import { registerWorkerRoutes } from './modules/workers/routes';
 
@@ -77,7 +80,10 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
 
   registerWorkerRoutes(app, db);
   registerSectionRoutes(app, db);
+  registerCatalogRoutes(app, db);
   registerAttendanceRoutes(app, db);
+  registerImportRoutes(app, db);
+  registerBackupRoutes(app, db);
 
   return app;
 };

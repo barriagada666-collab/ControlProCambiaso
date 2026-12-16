@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_ATTENDANCE_CATALOG } from '../../config/appConfig';
+import { AttendanceData, AttendanceStatus, Worker } from '../../types/domain';
+import { parseOutlookTextWithAI, revalidateSmartRows } from './outlookAiParser';
+
+const makeWorker = (id: string, name: string, rut: string, section = 'Sellado'): Worker => ({
+  id,
+  name,
+  rut,
+  section,
+  department: 'Planta 1',
+  jobTitle: 'Operador',
+  hireDate: '2022-01-01',
+  active: true,
+  shift: 'Mañana',
+});
+
+const workers: Worker[] = [
+  makeWorker('w1', 'Jonathan Fernández', '18.031.944-1'),
+  makeWorker('w2', 'José Vega', '8.859.468-1'),
+  makeWorker('w3', 'Luis Apablaza', '10.445.448-8'),
+  makeWorker('w4', 'Sergio Astorga', '15.079.703-9'),
+  makeWorker('w5', 'Carlos Perez', '8.985.782-1'),
+  makeWorker('w6', 'Exequiel Jaramillo', '19.773.583-K'),
+  makeWorker('w7', 'Henry Urzua', '14.337.485-8'),
+  makeWorker('w8', 'Dylan Jorquera', '19.728.693-8'),
+  makeWorker('w9', 'Luis Zúñiga', '8.688.984-6'),
+  makeWorker('w10', 'Felipe Astorga', '19.397.092-3'),
+  makeWorker('w11', 'Sebastián Fajardo', '20.724.833-9'),
+  makeWorker('w12', 'Oscar Villarroel', '17.326.875-0'),
+  makeWorker('w13', 'Raúl Duran', '18.037.603-8'),
+  makeWorker('w14', 'Luis Norambuena', '18.308.315-5'),
+];
+
+describe('outlookAiParser', () => {
+  it('interpreta correo real de Outlook (Noviembre), retiros, L/M, S/Aviso, atrasos e IST', () => {
+    const email = `
+Boris buenas tardes
+Asistencia sellado noviembre 2026.
+
+02-11-2026
+Jonathan Fernández       RUT: 18.031.944-1     L / M
+Luis Apablaza   RUT: 10.445.448-8     S / Aviso
+Sergio Astorga    RUT: 15.079.703-9     Se retira a las 07:46 horas
+
+19-11-2026
+Exequiel Jaramillo   RUT: 19.773.583-k     Ingresa a las 08:35 horas
+
+27-11-2026
+Henry Urzua                  Rut: 14.337.485-8     Se retira a las 12:00 horas IST
+Dylan Jorquera            Rut: 19.728.693-8     Se retira a
+`;
+    const res = parseOutlookTextWithAI(email, workers, {}, DEFAULT_ATTENDANCE_CATALOG, {
+      knownSections: ['Sellado', 'Extrusión'],
+    });
+
+    expect(res.detectedSection).toBe('Sellado');
+    expect(res.dominantPeriod).toEqual({ year: 2026, month: 11 });
+    expect(res.rows).toHaveLength(6);
+
+    const [jonathan, luis, sergio, exequiel, henry, dylan] = res.rows;
+    expect(jonathan).toMatchObject({ dateKey: '2026-11-02', typeCode: 'LICENSE', status: AttendanceStatus.LICENSE, classification: 'VALID' });
+    expect(luis).toMatchObject({ dateKey: '2026-11-02', typeCode: 'ABSENT', status: AttendanceStatus.ABSENT, classification: 'VALID' });
+    expect(sergio).toMatchObject({ dateKey: '2026-11-02', typeCode: 'PRESENT', status: AttendanceStatus.PRESENT, classification: 'VALID' });
+    expect(sergio.comment).toContain('07:46');
+    expect(exequiel).toMatchObject({ dateKey: '2026-11-19', typeCode: 'LATE', status: AttendanceStatus.LATE, classification: 'VALID' });
+    expect(henry).toMatchObject({ dateKey: '2026-11-27', typeCode: 'PERMIT', status: AttendanceStatus.PERMIT, documentRef: 'IST', classification: 'VALID' });
+    expect(dylan.classification).toBe('INCOMPLETE');
+    expect(dylan.issues.some(i => i.includes('incompleto'))).toBe(true);
+  });
+
+  it('detecta conflictos de RUT, repara formatos rotos, divide líneas pegadas, maneja mojibake y detecta duplicados', () => {
+    const tricky = `
+21-10-2026
+Oscar Villarroel            Rut: 17.326.875-0; El día 22 – 10-2026 falta al turno sin aviso
+Sebastián Fajargo       RUT: 20.724.8339     Vacaciones
+Luis Aplablaza                  RUT: 10.445.44-8-8    S / Aviso
+
+27-07-2026
+Luis Apablaza    RUT:  10.445.448-8    Ausente Felipe Astorga     RUT:  19.397.092-3     Ausente
+
+13-08-2026
+Raúl Duran            RUT:     18.037.603-8     L/M
+Raúl Duran            RUT:     18.037.603-8     L/M
+
+09/03/26
+Luis Z??iga Rut: 8.688.984-6     L/M
+
+05-11-2026
+Sergio Astorga    RUT: 19.079-703-9      Se retira a las 14:00 horas
+`;
+    const res = parseOutlookTextWithAI(tricky, workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+
+    const oscar = res.rows.find(r => r.workerId === 'w12');
+    expect(oscar?.dateKey).toBe('2026-10-22'); // Override inline "El día 22 – 10-2026"
+    expect(oscar?.typeCode).toBe('ABSENT');
+
+    const seb = res.rows.find(r => r.workerId === 'w11');
+    expect(seb?.rut).toBe('20.724.833-9'); // Reparado de "20.724.8339" + matched por apellido fuzzy "Fajargo"
+
+    const felipe = res.rows.find(r => r.workerId === 'w10');
+    expect(felipe?.dateKey).toBe('2026-07-27'); // Dividido desde línea concatenada con Luis Apablaza
+
+    const raulRows = res.rows.filter(r => r.workerId === 'w13' && r.dateKey === '2026-08-13');
+    expect(raulRows).toHaveLength(2);
+    expect(raulRows[1].classification).toBe('DUPLICATE');
+
+    const zuniga = res.rows.find(r => r.workerId === 'w9');
+    expect(zuniga?.typeCode).toBe('LICENSE'); // Match pese a mojibake "Z??iga"
+
+    const sergioBadRut = res.rows.find(r => r.workerId === 'w4');
+    expect(sergioBadRut?.classification).toBe('CONFLICT'); // RUT en texto difiere de BD
+    expect(sergioBadRut?.suggestions.rut).toBe('15.079.703-9');
+  });
+
+  it('detecta conflictos contra base de datos existente, rangos de fecha y anomalías de mes', () => {
+    const existing: AttendanceData = {
+      w1: {
+        '2026-04-06': { dateKey: '2026-04-06', status: AttendanceStatus.PRESENT, typeCode: 'PRESENT', updatedAt: Date.now() },
+      },
+    };
+    const email = `
+Asistencia mes de Abril.
+06/04/26
+Jonathan Fernández  RUT: 18.031.944-1  Ausente
+07/04/26
+José Vega  RUT: 8.859.468-1  Vacaciones
+08/04/26
+Luis Apablaza RUT: 10.445.448-8 L/M
+09/04/26
+Carlos Perez RUT: 8.985.782-1 L/M
+10/04/26
+Felipe Astorga RUT: 19.397.092-3 L/M
+07/06/26
+Dylan Jorquera RUT: 19.728.693-8 Ausente
+`;
+    const res = parseOutlookTextWithAI(email, workers, existing, DEFAULT_ATTENDANCE_CATALOG);
+    const conflict = res.rows.find(r => r.workerId === 'w1');
+    expect(conflict?.classification).toBe('CONFLICT');
+    expect(conflict?.existingConflict?.status).toBe(AttendanceStatus.PRESENT);
+
+    const outOfPeriod = res.rows.find(r => r.workerId === 'w8');
+    expect(outOfPeriod?.classification).toBe('REQUIRES_REVIEW');
+    expect(outOfPeriod?.suggestions.dateKey).toBe('2026-04-07');
+
+    // Rangos de fechas expandidos
+    const ranged = parseOutlookTextWithAI('del 01-11-2026 al 03-11-2026\nJonathan Fernández RUT: 18.031.944-1 Vacaciones', workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+    expect(ranged.rows.map(r => r.dateKey)).toEqual(['2026-11-01', '2026-11-02', '2026-11-03']);
+
+    // Revalidación cuando una fila incompleta tiene RUT válido sin editar vs tras edición manual
+    const incompleteEmail = '02-11-2026\nDylan Jorquera RUT: 19.728.693-8 Se retira a';
+    const incParsed = parseOutlookTextWithAI(incompleteEmail, workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+    const incReval = revalidateSmartRows(incParsed.rows, workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+    expect(incReval.rows[0].classification).toBe('INCOMPLETE');
+
+    const fixedReval = revalidateSmartRows(
+      [{ ...incParsed.rows[0], typeCode: 'PRESENT', status: AttendanceStatus.PRESENT, reason: 'Retiro autorizado', comment: '15:00 hrs', modified: true }],
+      workers,
+      {},
+      DEFAULT_ATTENDANCE_CATALOG
+    );
+    expect(fixedReval.rows[0].classification).toBe('VALID');
+
+    // Revalidación cuando un nuevo trabajador es marcado para creación
+    const unknownText = '02-11-2026\nNuevo Trabajador RUT: 11.222.333-9 Licencia';
+    const unknownRes = parseOutlookTextWithAI(unknownText, workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+    expect(unknownRes.rows[0].classification).toBe('NEW');
+    const reval = revalidateSmartRows(
+      [{ ...unknownRes.rows[0], createNewWorker: true, accepted: true }],
+      workers,
+      {},
+      DEFAULT_ATTENDANCE_CATALOG
+    );
+    expect(reval.rows[0].classification).toBe('NEW');
+    expect(reval.rows[0].proposedAction).toContain('Crear trabajador');
+  });
+});

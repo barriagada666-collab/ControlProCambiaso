@@ -117,3 +117,79 @@ export const generatePDFReport = async (
     const safeCompany = companyName.replace(/[^\w-]+/g, '');
     doc.save(`Reporte_${dateKey}_${safeCompany}.pdf`);
 };
+
+export interface GerencialPdfInput {
+    title: string;
+    subtitle: string;
+    user: string;
+    kpis: { label: string; value: string }[];
+    rows: {
+        dateKey: string;
+        workerRut: string;
+        workerName: string;
+        section: string;
+        typeName: string;
+        reason: string;
+        comment: string;
+        updatedBy: string;
+    }[];
+    fileName?: string;
+}
+
+export const generateGerencialPdfReport = async (input: GerencialPdfInput): Promise<void> => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+    ]);
+    const doc = new jsPDF({ orientation: 'landscape' });
+    const companyName = APP_CONFIG.brandName;
+    const generatedDate = new Date().toLocaleString('es-CL');
+
+    doc.setFillColor(67, 56, 202);
+    doc.rect(0, 0, 297, 26, 'F');
+    doc.setFontSize(18);
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${companyName} — ${input.title}`, 14, 17);
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Generado: ${generatedDate} | Usuario: ${input.user}`, 283, 17, { align: 'right' });
+
+    doc.setTextColor(31, 41, 55);
+    doc.setFontSize(10);
+    doc.text(input.subtitle, 14, 34);
+
+    // Franja KPI
+    const kpiLine = input.kpis.map(k => `${k.label}: ${k.value}`).join('   |   ');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text(kpiLine, 14, 41);
+
+    autoTable(doc, {
+        startY: 47,
+        head: [['Fecha', 'RUT', 'Trabajador', 'Sección', 'Novedad', 'Motivo', 'Observaciones', 'Responsable']],
+        body: input.rows.slice(0, 1500).map(r => [
+            r.dateKey,
+            r.workerRut,
+            r.workerName,
+            r.section,
+            r.typeName,
+            r.reason || '-',
+            r.comment || '-',
+            r.updatedBy || '-',
+        ]),
+        theme: 'grid',
+        headStyles: { fillColor: [67, 56, 202], textColor: 255, fontStyle: 'bold' },
+        styles: { fontSize: 8, cellPadding: 2.2 },
+    });
+
+    const pageCount = doc.getNumberOfPages();
+    for (let i = 1; i <= pageCount; i++) {
+        doc.setPage(i);
+        doc.setFontSize(8);
+        doc.setTextColor(156, 163, 175);
+        doc.text(`Página ${i} de ${pageCount} - ${companyName}`, 148, 204, { align: 'center' });
+    }
+
+    doc.save(input.fileName ?? `Informe_Gerencial_${formatDateKey(new Date())}.pdf`);
+};

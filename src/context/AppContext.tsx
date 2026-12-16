@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { AttendanceData, AttendanceStatus, SectionItem, User, UserRole, Worker } from '../types/domain';
-import { APP_CONFIG } from '../config/appConfig';
+import {
+  AttendanceCatalogItem, AttendanceData, AttendanceHistoryEntry, AttendanceStatus,
+  ImportBatchAudit, SectionItem, User, UserRole, Worker,
+} from '../types/domain';
+import { APP_CONFIG, DEFAULT_ATTENDANCE_CATALOG } from '../config/appConfig';
 import { formatDateKey, isValidDateKey } from '../utils/dateUtils';
 import { cleanRut } from '../utils/rutUtils';
 import { logEvent } from '../utils/logger';
@@ -8,21 +11,31 @@ import { useSections } from '../hooks/useSections';
 import type { ImportRow } from '../features/imports/importParser';
 import {
   ApiClientError,
+  type AttendanceWriteExtras,
   bulkCreateWorkersApi,
   bulkDeleteAttendanceApi,
   bulkUpdateWorkersApi,
   bulkUpsertAttendanceApi,
   checkBackendHealth,
+  commitImportBatchApi,
+  type CommitImportPayload,
+  createCatalogApi,
   createSectionApi,
   createWorkerApi,
   deleteAttendanceApi,
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
+  exportBackupApi,
+  fetchAttendanceHistoryApi,
   fetchInitialBackendData,
   fetchSectionsApi,
   renameSectionApi,
+  restoreBackupApi,
+  rollbackImportBatchApi,
+  toggleCatalogApi,
   toggleWorkerActiveApi,
+  updateCatalogApi,
   updateWorkerApi,
   upsertAttendanceApi,
 } from '../services/apiClient';
@@ -30,11 +43,17 @@ import {
   clearAuthSession,
   loadAttendance,
   loadAuthSession,
+  loadCatalog,
+  loadHistory,
+  loadImportAudit,
   loadSections,
   loadTheme,
   loadWorkers,
   saveAttendance,
   saveAuthSession,
+  saveCatalog,
+  saveHistory,
+  saveImportAudit,
   saveTheme,
   saveWorkers,
   Theme,
@@ -52,7 +71,11 @@ export interface BulkAttendanceItem {
   workerId: string;
   dateKey: string;
   status: AttendanceStatus;
+  typeCode?: string;
+  section?: string;
+  reason?: string;
   comment?: string;
+  documentRef?: string;
 }
 
 export interface BulkAttendanceDeleteItem {
@@ -69,6 +92,9 @@ interface AppState {
   attendance: AttendanceData;
   sections: string[];
   sectionItems: SectionItem[];
+  catalog: AttendanceCatalogItem[];
+  attendanceHistory: AttendanceHistoryEntry[];
+  importBatches: ImportBatchAudit[];
   unimportedRows: ImportRow[];
   storageError: string | null;
   login: (role: UserRole, options?: { forceLocal?: boolean }) => Promise<LoginOutcome>;
@@ -78,15 +104,29 @@ interface AppState {
   addWorker: (w: Omit<Worker, 'id' | 'active'>) => Promise<boolean>;
   updateWorker: (w: Worker) => Promise<boolean>;
   deleteWorker: (id: string) => Promise<boolean>;
-  bulkUpdateWorkers: (ids: string[], patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }) => Promise<number>;
+  bulkUpdateWorkers: (ids: string[], patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }) => Promise<number>;
   toggleWorkerActive: (id: string) => Promise<boolean>;
-  markAttendance: (workerId: string, dateKey: string, status: AttendanceStatus | null, comment?: string) => Promise<boolean>;
-  bulkMarkAttendance: (items: BulkAttendanceItem[]) => Promise<number>;
+  markAttendance: (
+    workerId: string,
+    dateKey: string,
+    status: AttendanceStatus | null,
+    comment?: string,
+    extras?: AttendanceWriteExtras
+  ) => Promise<boolean>;
+  bulkMarkAttendance: (items: BulkAttendanceItem[], source?: string) => Promise<number>;
   bulkDeleteAttendance: (items: BulkAttendanceDeleteItem[]) => Promise<number>;
   importWorkers: (data: Omit<Worker, 'id'>[]) => Promise<number>;
   addSection: (name: string) => Promise<boolean>;
   renameSection: (currentName: string, nextName: string) => Promise<boolean>;
   deleteSection: (name: string) => Promise<boolean>;
+  addCatalogItem: (item: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>) => Promise<boolean>;
+  updateCatalogItem: (id: string, patch: Partial<Omit<AttendanceCatalogItem, 'id' | 'code' | 'isSystem'>>) => Promise<boolean>;
+  toggleCatalogItem: (id: string) => Promise<boolean>;
+  loadAttendanceHistory: (params?: { workerId?: string; dateKey?: string; from?: string; to?: string; limit?: number }) => Promise<AttendanceHistoryEntry[]>;
+  commitSmartImport: (payload: CommitImportPayload) => Promise<ImportBatchAudit | null>;
+  rollbackImportBatch: (batchId: string) => Promise<boolean>;
+  exportSystemBackup: () => Promise<Record<string, unknown> | null>;
+  restoreSystemBackup: (payload: unknown) => Promise<{ restoredWorkers: number; restoredAttendance: number; restoredCatalog: number } | null>;
   loadDemoData: () => Promise<number>;
   setUnimportedRows: (rows: ImportRow[] | ((prev: ImportRow[]) => ImportRow[])) => void;
   clearUnimportedRows: () => void;
@@ -161,6 +201,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [storageError, setStorageError] = useState<string | null>(null);
   const { sections, addSection: addLocalSection, replaceSections } = useSections(backendMode === 'local');
   const [apiSections, setApiSections] = useState<SectionItem[]>([]);
+  const [catalog, setCatalog] = useState<AttendanceCatalogItem[]>(() => loadCatalog());
+  const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryEntry[]>(() => loadHistory());
+  const [importBatches, setImportBatches] = useState<ImportBatchAudit[]>(() => loadImportAudit());
   const [unimportedRows, setUnimportedRows] = useState<ImportRow[]>([]);
 
   const [workers, setWorkers] = useState<Worker[]>(() => loadWorkers(DEMO_WORKERS));
@@ -190,6 +233,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [attendance, backendMode]);
 
+  useEffect(() => {
+    if (backendMode !== 'local') return;
+    saveCatalog(catalog);
+  }, [catalog, backendMode]);
+
+  useEffect(() => {
+    if (backendMode !== 'local') return;
+    saveHistory(attendanceHistory);
+  }, [attendanceHistory, backendMode]);
+
+  useEffect(() => {
+    if (backendMode !== 'local') return;
+    saveImportAudit(importBatches);
+  }, [importBatches, backendMode]);
+
   // Restaurar sesión API existente al recargar la pestaña.
   useEffect(() => {
     if (!initialSession || initialSession.mode !== 'api' || !initialSession.token) return;
@@ -200,7 +258,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setWorkers(data.workers);
         setApiSections(data.sectionItems);
         replaceSections(data.sections);
+        setCatalog(data.catalog.length > 0 ? data.catalog : DEFAULT_ATTENDANCE_CATALOG);
         setAttendance(data.attendance);
+        setImportBatches(data.importBatches);
         setUser(initialSession.user);
       })
       .catch(error => {
@@ -253,7 +313,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setWorkers(data.workers);
       setApiSections(data.sectionItems);
       replaceSections(data.sections);
+      setCatalog(data.catalog.length > 0 ? data.catalog : DEFAULT_ATTENDANCE_CATALOG);
       setAttendance(data.attendance);
+      setImportBatches(data.importBatches);
       setUser(nextUser);
       setStorageError(null);
       saveAuthSession({ user: nextUser, token, mode: 'api' });
@@ -282,7 +344,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setWorkers(data.workers);
           setApiSections(data.sectionItems);
           replaceSections(data.sections);
+          setCatalog(data.catalog.length > 0 ? data.catalog : DEFAULT_ATTENDANCE_CATALOG);
           setAttendance(data.attendance);
+          setImportBatches(data.importBatches);
           setUser(nextUser);
           setStorageError(null);
           saveAuthSession({ user: nextUser, token: auth.token, mode: 'api' });
@@ -310,7 +374,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setApiSections([]);
     setWorkers(loadWorkers(DEMO_WORKERS));
     replaceSections(loadSections(APP_CONFIG.defaultSections));
+    setCatalog(loadCatalog());
     setAttendance(loadAttendance(DEMO_ATTENDANCE));
+    setAttendanceHistory(loadHistory());
+    setImportBatches(loadImportAudit());
     setUser(nextUser);
     saveAuthSession({ user: nextUser, token: null, mode: 'local' });
     logEvent('info', 'AppContext', 'login', 'Sesión iniciada en modo local', { role });
@@ -416,7 +483,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bulkUpdateWorkers = useCallback(async (
     ids: string[],
-    patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
+    patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
   ): Promise<number> => {
     if (!canWriteRole(user?.role) || ids.length === 0) return 0;
 
@@ -474,17 +541,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   }, [user?.role, workers, backendMode, authToken, handleApiError]);
 
+  const appendLocalHistory = useCallback((entry: Omit<AttendanceHistoryEntry, 'id' | 'changedAt'>) => {
+    setAttendanceHistory(prev => [
+      { ...entry, id: createId(), changedAt: new Date().toISOString() },
+      ...prev.slice(0, 499),
+    ]);
+  }, []);
+
   const markAttendance = useCallback(async (
     workerId: string,
     dateKey: string,
     status: AttendanceStatus | null,
-    comment?: string
+    comment?: string,
+    extras?: AttendanceWriteExtras
   ): Promise<boolean> => {
     if (!canWriteRole(user?.role)) {
       logEvent('warn', 'AppContext', 'markAttendance', 'Intento sin permisos', { role: user?.role });
       return false;
     }
-    if (!workers.some(w => w.id === workerId) || !isValidDateKey(dateKey)) return false;
+    const targetWorker = workers.find(w => w.id === workerId);
+    if (!targetWorker || !isValidDateKey(dateKey)) return false;
     if (status !== null && !Object.values(AttendanceStatus).includes(status)) return false;
 
     if (backendMode === 'api' && authToken) {
@@ -497,7 +573,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return { ...prev, [workerId]: workerRecord };
           });
         } else {
-          const saved = await upsertAttendanceApi(authToken, workerId, dateKey, status, comment);
+          const saved = await upsertAttendanceApi(authToken, workerId, dateKey, status, comment, extras);
           setAttendance(prev => ({
             ...prev,
             [workerId]: { ...(prev[workerId] || {}), [dateKey]: saved },
@@ -510,6 +586,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    const prevRecord = attendance[workerId]?.[dateKey];
     setAttendance(prev => {
       const workerRecord = { ...(prev[workerId] || {}) };
       if (status === null) {
@@ -518,25 +595,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workerRecord[dateKey] = {
           dateKey,
           status,
+          typeCode: extras?.typeCode ?? (status === AttendanceStatus.ABSENT && comment?.trim() ? 'ABSENT_JUSTIFIED' : status),
+          section: extras?.section?.trim() || targetWorker.section,
+          reason: extras?.reason?.trim() || undefined,
           comment: comment?.trim().slice(0, APP_CONFIG.limits.maxCommentLength) || undefined,
+          documentRef: extras?.documentRef?.trim() || undefined,
           updatedAt: Date.now(),
           updatedBy: user?.username,
         };
       }
       return { ...prev, [workerId]: workerRecord };
     });
+    appendLocalHistory({
+      workerId,
+      workerRut: targetWorker.rut,
+      workerName: targetWorker.name,
+      dateKey,
+      action: status === null ? 'DELETE' : prevRecord ? 'UPDATE' : 'CREATE',
+      previousStatus: prevRecord?.status,
+      previousTypeCode: prevRecord?.typeCode,
+      previousComment: prevRecord?.comment,
+      newStatus: status ?? undefined,
+      newTypeCode: status ? (extras?.typeCode ?? status) : undefined,
+      newReason: extras?.reason,
+      newComment: comment,
+      newDocumentRef: extras?.documentRef,
+      section: extras?.section ?? targetWorker.section,
+      changedBy: user?.username,
+      source: extras?.source ?? 'MANUAL',
+    });
     return true;
-  }, [user, workers, backendMode, authToken, handleApiError]);
+  }, [user, workers, attendance, backendMode, authToken, handleApiError, appendLocalHistory]);
 
-  const bulkMarkAttendance = useCallback(async (items: BulkAttendanceItem[]): Promise<number> => {
+  const bulkMarkAttendance = useCallback(async (items: BulkAttendanceItem[], source = 'BULK'): Promise<number> => {
     if (!canWriteRole(user?.role)) {
       logEvent('warn', 'AppContext', 'bulkMarkAttendance', 'Intento sin permisos', { role: user?.role });
       return 0;
     }
-    const validWorkerIds = new Set(workers.map(w => w.id));
+    const workerById = new Map(workers.map(w => [w.id, w]));
     const filtered = items.filter(
       item =>
-        validWorkerIds.has(item.workerId) &&
+        workerById.has(item.workerId) &&
         isValidDateKey(item.dateKey) &&
         Object.values(AttendanceStatus).includes(item.status)
     );
@@ -544,7 +643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (backendMode === 'api' && authToken) {
       try {
-        const saved = await bulkUpsertAttendanceApi(authToken, filtered);
+        const saved = await bulkUpsertAttendanceApi(authToken, filtered, source);
         setAttendance(prev => {
           const next: AttendanceData = { ...prev };
           for (const { workerId, record } of saved) {
@@ -563,11 +662,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAttendance(prev => {
       const next: AttendanceData = { ...prev };
       for (const item of filtered) {
+        const w = workerById.get(item.workerId);
         const workerRecords = next[item.workerId] ? { ...next[item.workerId] } : {};
         workerRecords[item.dateKey] = {
           dateKey: item.dateKey,
           status: item.status,
+          typeCode: item.typeCode ?? (item.status === AttendanceStatus.ABSENT && item.comment?.trim() ? 'ABSENT_JUSTIFIED' : item.status),
+          section: item.section?.trim() || w?.section,
+          reason: item.reason?.trim() || undefined,
           comment: item.comment?.trim().slice(0, APP_CONFIG.limits.maxCommentLength) || undefined,
+          documentRef: item.documentRef?.trim() || undefined,
           updatedAt: now,
           updatedBy: user?.username,
         };
@@ -758,17 +862,255 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return createdCount;
   }, [user?.role, importWorkers, backendMode, authToken, replaceSections, bulkMarkAttendance]);
 
+  const addCatalogItem = useCallback(async (item: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const created = await createCatalogApi(authToken, item);
+        setCatalog(prev => [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder));
+        return true;
+      } catch (error) {
+        handleApiError('addCatalogItem', error);
+        return false;
+      }
+    }
+    if (catalog.some(c => c.code === item.code || c.name.toLowerCase() === item.name.trim().toLowerCase())) {
+      setStorageError('Ya existe una novedad con ese código o nombre.');
+      return false;
+    }
+    const created: AttendanceCatalogItem = { ...item, id: createId(), isSystem: false };
+    setCatalog(prev => [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder));
+    return true;
+  }, [user?.role, backendMode, authToken, catalog, handleApiError]);
+
+  const updateCatalogItem = useCallback(async (
+    id: string,
+    patch: Partial<Omit<AttendanceCatalogItem, 'id' | 'code' | 'isSystem'>>
+  ): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const updated = await updateCatalogApi(authToken, id, patch);
+        setCatalog(prev => prev.map(c => (c.id === updated.id ? updated : c)).sort((a, b) => a.sortOrder - b.sortOrder));
+        return true;
+      } catch (error) {
+        handleApiError('updateCatalogItem', error);
+        return false;
+      }
+    }
+    setCatalog(prev => prev.map(c => (c.id === id ? { ...c, ...patch } : c)).sort((a, b) => a.sortOrder - b.sortOrder));
+    return true;
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const toggleCatalogItem = useCallback(async (id: string): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    const current = catalog.find(c => c.id === id);
+    if (!current) return false;
+    if (current.code === 'PRESENT' && current.active) {
+      setStorageError('El tipo base "Presente" no puede desactivarse.');
+      return false;
+    }
+    if (backendMode === 'api' && authToken) {
+      try {
+        const updated = await toggleCatalogApi(authToken, id);
+        setCatalog(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+        return true;
+      } catch (error) {
+        handleApiError('toggleCatalogItem', error);
+        return false;
+      }
+    }
+    setCatalog(prev => prev.map(c => (c.id === id ? { ...c, active: !c.active } : c)));
+    return true;
+  }, [user?.role, catalog, backendMode, authToken, handleApiError]);
+
+  const loadAttendanceHistory = useCallback(async (
+    params: { workerId?: string; dateKey?: string; from?: string; to?: string; limit?: number } = {}
+  ): Promise<AttendanceHistoryEntry[]> => {
+    if (backendMode === 'api' && authToken) {
+      try {
+        const list = await fetchAttendanceHistoryApi(authToken, params);
+        setAttendanceHistory(list);
+        return list;
+      } catch (error) {
+        handleApiError('loadAttendanceHistory', error);
+        return [];
+      }
+    }
+    return attendanceHistory.filter(h => {
+      if (params.workerId && h.workerId !== params.workerId) return false;
+      if (params.dateKey && h.dateKey !== params.dateKey) return false;
+      if (params.from && h.dateKey < params.from) return false;
+      if (params.to && h.dateKey > params.to) return false;
+      return true;
+    }).slice(0, params.limit ?? 100);
+  }, [backendMode, authToken, attendanceHistory, handleApiError]);
+
+  const commitSmartImport = useCallback(async (payload: CommitImportPayload): Promise<ImportBatchAudit | null> => {
+    if (!canWriteRole(user?.role)) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await commitImportBatchApi(authToken, payload);
+        if (res.createdWorkers.length > 0) {
+          setWorkers(prev => [...prev, ...res.createdWorkers]);
+          syncSectionsFromWorkers(res.createdWorkers);
+          void refreshSectionsFromApi(authToken);
+        }
+        setAttendance(prev => {
+          const next: AttendanceData = { ...prev };
+          for (const { workerId, record } of res.appliedRecords) {
+            next[workerId] = { ...(next[workerId] || {}), [record.dateKey]: record };
+          }
+          return next;
+        });
+        setImportBatches(prev => [res.batch, ...prev]);
+        return res.batch;
+      } catch (error) {
+        handleApiError('commitSmartImport', error);
+        return null;
+      }
+    }
+
+    // Fallback en modo local
+    const createdWorkers: Worker[] = [];
+    const byRut = new Map(workers.map(w => [cleanRut(w.rut), w]));
+    for (const nw of payload.newWorkers) {
+      const cr = cleanRut(nw.rut);
+      if (!cr || byRut.has(cr)) continue;
+      const w: Worker = { ...nw, id: createId(), active: nw.active !== false };
+      addLocalSection(w.section);
+      createdWorkers.push(w);
+      byRut.set(cr, w);
+    }
+    const allWorkers = [...workers, ...createdWorkers];
+    if (createdWorkers.length > 0) setWorkers(allWorkers);
+
+    const byId = new Map(allWorkers.map(w => [w.id, w]));
+    const now = Date.now();
+    const nextAttendance: AttendanceData = { ...attendance };
+    let acceptedCount = 0;
+
+    for (const r of payload.records) {
+      const target = (r.workerId ? byId.get(r.workerId) : undefined)
+        ?? (r.workerRut ? byRut.get(cleanRut(r.workerRut)) : undefined);
+      if (!target) continue;
+      const status = r.status ?? AttendanceStatus.PRESENT;
+      const workerRecords = nextAttendance[target.id] ? { ...nextAttendance[target.id] } : {};
+      workerRecords[r.dateKey] = {
+        dateKey: r.dateKey,
+        status,
+        typeCode: r.typeCode ?? status,
+        section: r.section ?? target.section,
+        reason: r.reason,
+        comment: r.comment,
+        documentRef: r.documentRef,
+        updatedAt: now,
+        updatedBy: user?.username,
+      };
+      nextAttendance[target.id] = workerRecords;
+      acceptedCount++;
+    }
+    setAttendance(nextAttendance);
+
+    const audit: ImportBatchAudit = {
+      id: createId(),
+      sourceType: payload.sourceType,
+      sourceName: payload.sourceName,
+      rawExcerpt: payload.rawExcerpt?.slice(0, 4000),
+      importedBy: user?.username,
+      acceptedCount,
+      rejectedCount: payload.rejectedCount,
+      modifiedCount: payload.modifiedCount,
+      createdWorkersCount: createdWorkers.length,
+      status: 'APPLIED',
+      createdAt: new Date().toISOString(),
+    };
+    setImportBatches(prev => [audit, ...prev]);
+    return audit;
+  }, [user, backendMode, authToken, workers, attendance, syncSectionsFromWorkers, refreshSectionsFromApi, handleApiError, addLocalSection]);
+
+  const rollbackImportBatch = useCallback(async (batchId: string): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) {
+      setStorageError('Solo Administrador puede revertir lotes importados.');
+      return false;
+    }
+    if (backendMode === 'api' && authToken) {
+      try {
+        await rollbackImportBatchApi(authToken, batchId);
+        const refreshed = await fetchInitialBackendData(authToken);
+        setWorkers(refreshed.workers);
+        setAttendance(refreshed.attendance);
+        setImportBatches(refreshed.importBatches);
+        setApiSections(refreshed.sectionItems);
+        replaceSections(refreshed.sections);
+        return true;
+      } catch (error) {
+        handleApiError('rollbackImportBatch', error);
+        return false;
+      }
+    }
+    setStorageError('El rollback automático requiere backend API conectado.');
+    return false;
+  }, [user?.role, backendMode, authToken, replaceSections, handleApiError]);
+
+  const exportSystemBackup = useCallback(async (): Promise<Record<string, unknown> | null> => {
+    if (user?.role !== UserRole.ADMIN) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        return await exportBackupApi(authToken);
+      } catch (error) {
+        handleApiError('exportSystemBackup', error);
+        return null;
+      }
+    }
+    return {
+      version: 'controlpro-backup-v1',
+      exportedAt: new Date().toISOString(),
+      sections,
+      catalog,
+      workers,
+      attendance,
+    };
+  }, [user?.role, backendMode, authToken, sections, catalog, workers, attendance, handleApiError]);
+
+  const restoreSystemBackup = useCallback(async (payload: unknown) => {
+    if (user?.role !== UserRole.ADMIN) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const result = await restoreBackupApi(authToken, payload);
+        const refreshed = await fetchInitialBackendData(authToken);
+        setWorkers(refreshed.workers);
+        setAttendance(refreshed.attendance);
+        setCatalog(refreshed.catalog.length > 0 ? refreshed.catalog : DEFAULT_ATTENDANCE_CATALOG);
+        setApiSections(refreshed.sectionItems);
+        replaceSections(refreshed.sections);
+        return result;
+      } catch (error) {
+        handleApiError('restoreSystemBackup', error);
+        return null;
+      }
+    }
+    setStorageError('La restauración de respaldo completo requiere backend API conectado.');
+    return null;
+  }, [user?.role, backendMode, authToken, replaceSections, handleApiError]);
+
   const clearUnimportedRows = useCallback(() => setUnimportedRows([]), []);
 
   const value = useMemo<AppState>(() => ({
-    user, theme, backendMode, workers, attendance, sections, sectionItems, unimportedRows, storageError,
+    user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, renameSection, deleteSection,
+    addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
+    exportSystemBackup, restoreSystemBackup,
     loadDemoData, setUnimportedRows, clearUnimportedRows, dismissStorageError,
   }), [
-    user, theme, backendMode, workers, attendance, sections, sectionItems, unimportedRows, storageError,
+    user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, renameSection, deleteSection,
+    addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
+    exportSystemBackup, restoreSystemBackup,
     loadDemoData, clearUnimportedRows, dismissStorageError,
   ]);
 

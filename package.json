@@ -13,8 +13,11 @@
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
+    "cfb": "^1.2.2",
+    "fflate": "^0.8.4",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "read-excel-file": "^9.3.28"

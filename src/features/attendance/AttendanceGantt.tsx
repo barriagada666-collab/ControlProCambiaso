@@ -1,10 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Button, Icon } from '../../components/common/UiComponents';
+import { downloadXlsxWorkbook } from '../../services/excelExportService';
 import { formatDateKey, isHoliday, isWeekend } from '../../utils/dateUtils';
-import { GANTT_MARK_ORDER, GANTT_TYPES, groupWorkersBySection, resolveGanttMark } from './ganttUtils';
+import {
+  GANTT_MARK_ORDER,
+  GANTT_TYPES,
+  groupWorkersAdvanced,
+  resolveGanttCellVisual,
+  resolveGanttMark,
+} from './ganttUtils';
 
 const WEEKDAY_SHORT = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'];
+const MONTHS_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
 
 const escapeCsv = (value: unknown): string => {
   const raw = String(value ?? '');
@@ -18,15 +29,25 @@ interface AttendanceGanttProps {
 }
 
 export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = false, onCellClick }) => {
-  const { workers, attendance } = useApp();
+  const { workers, attendance, catalog } = useApp();
   const [month, setMonth] = useState(() => new Date());
   const [sectionFilter, setSectionFilter] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [groupBy, setGroupBy] = useState<'section' | 'department'>('section');
+  const [search, setSearch] = useState('');
 
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const todayKey = formatDateKey(new Date());
+  const monthPrefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
 
-  // Precalcula los metadatos de los días una vez por mes (evita W*D cálculos repetidos por celda).
+  const catalogByCode = useMemo(
+    () => new Map(catalog.map(c => [c.code, c])),
+    [catalog]
+  );
+
+  // Precalcula los metadatos de los días una vez por mes.
   const dayMeta = useMemo(() => {
     const count = new Date(year, monthIndex + 1, 0).getDate();
     return Array.from({ length: count }, (_, i) => {
@@ -58,23 +79,69 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
     });
   }, [year, monthIndex, todayKey]);
 
+  const statusAllowedIds = useMemo(() => {
+    if (!statusFilter) return undefined;
+    const matched = new Set<string>();
+    for (const w of workers) {
+      if (!w.active) continue;
+      const recs = attendance[w.id];
+      if (!recs) continue;
+      for (const dk in recs) {
+        if (!dk.startsWith(monthPrefix)) continue;
+        const r = recs[dk];
+        const resolvedCode = r.typeCode ?? r.status;
+        if (resolvedCode === statusFilter || r.status === statusFilter) {
+          matched.add(w.id);
+          break;
+        }
+      }
+    }
+    return matched;
+  }, [statusFilter, workers, attendance, monthPrefix]);
+
   const groups = useMemo(
-    () => groupWorkersBySection(workers, sectionFilter),
-    [workers, sectionFilter]
+    () => groupWorkersAdvanced(workers, { groupBy, sectionFilter, departmentFilter, search, allowedWorkerIds: statusAllowedIds }),
+    [workers, groupBy, sectionFilter, departmentFilter, search, statusAllowedIds]
   );
-  const totalWorkers = groups.reduce((total, group) => total + group.workers.length, 0);
+
+  const visibleWorkers = useMemo(() => groups.flatMap(g => g.workers), [groups]);
+  const totalWorkers = visibleWorkers.length;
 
   const sectionOptions = useMemo(
     () => [...new Set(workers.filter(w => w.active).map(w => w.section).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
     [workers]
   );
+  const departmentOptions = useMemo(
+    () => [...new Set(workers.filter(w => w.active).map(w => w.department?.trim() || 'Sin departamento'))].sort((a, b) => a.localeCompare(b, 'es')),
+    [workers]
+  );
+
+  const yearOptions = useMemo(() => {
+    const base = new Date().getFullYear();
+    return [base - 2, base - 1, base, base + 1, base + 2];
+  }, []);
+
+  // Totales diarios por columna
+  const dailyTotals = useMemo(() => {
+    return dayMeta.map(meta => {
+      let present = 0;
+      let incidents = 0;
+      for (const w of visibleWorkers) {
+        const rec = attendance[w.id]?.[meta.dateKey];
+        if (!rec) continue;
+        if (rec.status === 'PRESENT' || rec.status === 'LATE') present++;
+        else incidents++;
+      }
+      return { dateKey: meta.dateKey, present, incidents, marked: present + incidents };
+    });
+  }, [dayMeta, visibleWorkers, attendance]);
 
   const changeMonth = (delta: number) => {
     setMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
   };
 
   const handleExportGanttCsv = () => {
-    const header = ['Sección', 'RUT', 'Trabajador', ...dayMeta.map(m => m.dateKey), 'Presentes', 'Atrasos', 'Ausencias', 'Justificados'].join(',');
+    const header = ['Sección', 'Departamento', 'RUT', 'Trabajador', ...dayMeta.map(m => m.dateKey), 'Presentes', 'Atrasos', 'Ausencias', 'Justificados'].join(',');
     const lines: string[] = [];
     for (const group of groups) {
       for (const worker of group.workers) {
@@ -82,36 +149,78 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
         let p = 0; let at = 0; let aus = 0; let just = 0;
         const cells = dayMeta.map(m => {
           const mark = resolveGanttMark(records[m.dateKey]);
+          const vis = resolveGanttCellVisual(records[m.dateKey], catalogByCode);
           if (mark === 'P' || mark === 'PP') p++;
           else if (mark === 'AT') at++;
           else if (mark === 'AS' || mark === 'AC') aus++;
           else if (mark === 'L' || mark === 'V' || mark === 'PE') just++;
-          return mark ?? '';
+          return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
         });
-        lines.push([escapeCsv(group.section), escapeCsv(worker.rut), escapeCsv(worker.name), ...cells, p, at, aus, just].join(','));
+        lines.push([escapeCsv(worker.section), escapeCsv(worker.department ?? ''), escapeCsv(worker.rut), escapeCsv(worker.name), ...cells, p, at, aus, just].join(','));
       }
     }
-    const ym = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Carta_Gantt_${ym}.csv`;
+    a.download = `Carta_Gantt_${monthPrefix}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
+  const handleExportGanttXlsx = () => {
+    const headers = ['Sección', 'Departamento', 'RUT', 'Trabajador', ...dayMeta.map(m => `${m.day} ${m.weekdayShort}`), 'Presentes', 'Atrasos', 'Ausencias', 'Justificados'];
+    const rows: (string | number)[][] = [];
+    for (const group of groups) {
+      for (const worker of group.workers) {
+        const records = attendance[worker.id] ?? {};
+        let p = 0; let at = 0; let aus = 0; let just = 0;
+        const cells = dayMeta.map(m => {
+          const mark = resolveGanttMark(records[m.dateKey]);
+          const vis = resolveGanttCellVisual(records[m.dateKey], catalogByCode);
+          if (mark === 'P' || mark === 'PP') p++;
+          else if (mark === 'AT') at++;
+          else if (mark === 'AS' || mark === 'AC') aus++;
+          else if (mark === 'L' || mark === 'V' || mark === 'PE') just++;
+          return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
+        });
+        rows.push([worker.section, worker.department ?? '', worker.rut, worker.name, ...cells, p, at, aus, just]);
+      }
+    }
+    downloadXlsxWorkbook(`Carta_Gantt_${monthPrefix}.xlsx`, [
+      { name: `Gantt ${monthPrefix}`, headers, rows },
+    ]);
+  };
+
+  const extraActiveCatalog = useMemo(
+    () => catalog.filter(c => c.active && !['PRESENT', 'ABSENT', 'ABSENT_JUSTIFIED', 'VACATION', 'LATE', 'PERMIT', 'LICENSE'].includes(c.code)),
+    [catalog]
+  );
+
   return (
-    <div className="flex flex-col gap-4 min-h-0 flex-1">
-      {/* Controles */}
+    <div className="flex flex-col gap-3 min-h-0 flex-1">
+      {/* Barra de controles */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-gray-800 p-3 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs shrink-0">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => changeMonth(-1)} aria-label="Mes anterior" className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-gray-700 text-slate-500">
             <Icon name="chevronLeft" className="w-5 h-5" />
           </button>
-          <span className="font-black capitalize min-w-[150px] text-center dark:text-white">
-            {month.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}
-          </span>
+          <select
+            aria-label="Mes"
+            value={monthIndex}
+            onChange={e => setMonth(new Date(year, Number(e.target.value), 1))}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
+          >
+            {MONTHS_ES.map((mName, idx) => <option key={idx} value={idx}>{mName}</option>)}
+          </select>
+          <select
+            aria-label="Año"
+            value={year}
+            onChange={e => setMonth(new Date(Number(e.target.value), monthIndex, 1))}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
+          >
+            {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
           <button onClick={() => changeMonth(1)} aria-label="Mes siguiente" className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-gray-700 text-slate-500">
             <Icon name="chevronRight" className="w-5 h-5" />
           </button>
@@ -120,26 +229,64 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="gantt-section" className="text-xs font-bold text-slate-500">Sección:</label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Buscar trabajador / RUT..."
+            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-slate-50 dark:bg-gray-900 dark:text-white text-xs w-44"
+          />
           <select
-            id="gantt-section"
-            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm"
+            aria-label="Filtrar por sección"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs"
             value={sectionFilter}
             onChange={event => setSectionFilter(event.target.value)}
           >
-            <option value="">Todas</option>
+            <option value="">Sección: Todas</option>
             {sectionOptions.map(section => <option key={section} value={section}>{section}</option>)}
           </select>
-          <span className="text-xs text-slate-500">{totalWorkers} trabajador{totalWorkers === 1 ? '' : 'es'}</span>
+          <select
+            aria-label="Filtrar por departamento"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs"
+            value={departmentFilter}
+            onChange={event => setDepartmentFilter(event.target.value)}
+          >
+            <option value="">Depto: Todos</option>
+            {departmentOptions.map(dep => <option key={dep} value={dep}>{dep}</option>)}
+          </select>
+          <select
+            aria-label="Filtrar por novedad"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs"
+            value={statusFilter}
+            onChange={event => setStatusFilter(event.target.value)}
+          >
+            <option value="">Novedad: Todas</option>
+            {catalog.filter(c => c.active).map(c => (
+              <option key={c.code} value={c.code}>{c.shortCode} — {c.name}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Agrupar por"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs"
+            value={groupBy}
+            onChange={e => setGroupBy(e.target.value as 'section' | 'department')}
+          >
+            <option value="section">Agrupar: Sección</option>
+            <option value="department">Agrupar: Departamento</option>
+          </select>
+          <span className="text-xs text-slate-500">{totalWorkers} trab.</span>
           {totalWorkers > 0 && (
-            <Button size="sm" variant="secondary" onClick={handleExportGanttCsv} icon="upload">Exportar CSV</Button>
+            <>
+              <Button size="sm" variant="secondary" onClick={handleExportGanttCsv} icon="download">CSV</Button>
+              <Button size="sm" variant="soft" onClick={handleExportGanttXlsx} icon="download">XLSX</Button>
+            </>
           )}
         </div>
       </div>
 
-      {/* Leyenda */}
-      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center bg-white dark:bg-gray-800 p-3 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs shrink-0">
+      {/* Leyenda dinámica */}
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 items-center bg-white dark:bg-gray-800 px-3 py-2 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs shrink-0">
         {GANTT_MARK_ORDER.map(mark => (
           <span key={mark} className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-gray-300">
             <span className={`w-5 h-5 rounded flex items-center justify-center text-[9px] font-black ${GANTT_TYPES[mark].cell}`}>
@@ -148,34 +295,42 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
             {GANTT_TYPES[mark].label}
           </span>
         ))}
+        {extraActiveCatalog.map(cat => (
+          <span key={cat.code} className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-gray-300">
+            <span className="px-1.5 h-5 rounded flex items-center justify-center text-[9px] font-black text-white" style={{ backgroundColor: cat.color }}>
+              {cat.shortCode}
+            </span>
+            {cat.name}
+          </span>
+        ))}
       </div>
 
-      {/* Tabla */}
+      {/* Tabla Carta Gantt */}
       <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xs">
         {groups.length === 0 ? (
-          <div className="p-10 text-center text-slate-400 text-sm">No hay trabajadores activos para mostrar.</div>
+          <div className="p-10 text-center text-slate-400 text-sm">No hay trabajadores activos para mostrar con los filtros aplicados.</div>
         ) : (
           <table className="border-separate border-spacing-0 text-xs">
             <thead>
               <tr>
-                <th className="sticky left-0 top-0 z-30 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-200 dark:border-gray-700 min-w-[190px] max-w-[190px]">
+                <th className="sticky left-0 top-0 z-30 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-200 dark:border-gray-700 min-w-[205px] max-w-[205px]">
                   <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Trabajador</span>
                 </th>
                 {dayMeta.map(meta => (
-                    <th
-                      key={meta.day}
-                      scope="col"
-                      title={meta.dateKey}
-                      className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200 dark:border-gray-700 text-center ${meta.headerBg}`}
-                    >
-                      <div className="text-[11px] font-black leading-none">{meta.day}</div>
-                      <div className="text-[9px] uppercase mt-0.5">{meta.weekdayShort}</div>
-                    </th>
+                  <th
+                    key={meta.day}
+                    scope="col"
+                    title={meta.dateKey}
+                    className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200 dark:border-gray-700 text-center ${meta.headerBg}`}
+                  >
+                    <div className="text-[11px] font-black leading-none">{meta.day}</div>
+                    <div className="text-[9px] uppercase mt-0.5">{meta.weekdayShort}</div>
+                  </th>
                 ))}
-                <th scope="col" title="Presentes (P + PP)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-center text-[10px] font-black">P</th>
+                <th scope="col" title="Presentes (P + PP + Comisión + Capacitación)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-center text-[10px] font-black">P</th>
                 <th scope="col" title="Atrasos (AT)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-orange-50 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300 text-center text-[10px] font-black">AT</th>
-                <th scope="col" title="Ausencias (AS + AC)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 text-center text-[10px] font-black">AUS</th>
-                <th scope="col" title="Justificados (L + V + PE)" className="sticky top-0 z-20 px-2 h-12 border-b border-slate-200 dark:border-gray-700 bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 text-center text-[10px] font-black">JUS</th>
+                <th scope="col" title="Ausencias (AS + AC + SUS)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 text-center text-[10px] font-black">AUS</th>
+                <th scope="col" title="Justificados (LM + V + Permisos)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 text-center text-[10px] font-black">JUS</th>
               </tr>
             </thead>
             <tbody>
@@ -191,7 +346,7 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                     let countP = 0; let countAT = 0; let countAus = 0; let countJust = 0;
                     return (
                       <tr key={worker.id} className="group">
-                        <th scope="row" className="sticky left-0 z-10 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-100 dark:border-gray-700 min-w-[190px] max-w-[190px]">
+                        <th scope="row" className="sticky left-0 z-10 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-100 dark:border-gray-700 min-w-[205px] max-w-[205px]">
                           <div className="flex items-center gap-2">
                             <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-gray-700 overflow-hidden flex items-center justify-center text-xs font-bold text-slate-500 shrink-0">
                               {worker.photo
@@ -200,43 +355,67 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                             </div>
                             <div className="min-w-0">
                               <p className="font-bold text-slate-700 dark:text-gray-200 truncate">{worker.name}</p>
-                              <p className="text-[10px] text-slate-400 font-mono truncate">{worker.rut}</p>
+                              <p className="text-[10px] text-slate-400 font-mono truncate">
+                                {worker.rut}{worker.department ? ` · ${worker.department}` : ''}
+                              </p>
                             </div>
                           </div>
                         </th>
                         {dayMeta.map(meta => {
                           const record = records[meta.dateKey];
                           const mark = resolveGanttMark(record);
+                          const visual = resolveGanttCellVisual(record, catalogByCode);
                           if (mark === 'P' || mark === 'PP') countP++;
                           else if (mark === 'AT') countAT++;
                           else if (mark === 'AS' || mark === 'AC') countAus++;
                           else if (mark === 'L' || mark === 'V' || mark === 'PE') countJust++;
 
-                          const config = mark ? GANTT_TYPES[mark] : null;
-                          const label = `${worker.name} · ${meta.dateKey} · ${config ? config.label : 'Sin registro'}`;
-                          const clickable = canEdit && !!onCellClick;
+                          const matchesStatusFilter = !statusFilter || !visual || visual.typeCode === statusFilter || record?.status === statusFilter;
+                          const label = `${worker.name} · ${meta.dateKey} · ${visual ? visual.label : 'Sin registro'}`;
+                          const clickable = !!onCellClick && canEdit;
                           return (
                             <td
                               key={meta.day}
                               onClick={clickable ? () => onCellClick(worker.id, meta.dateKey) : undefined}
-                              title={record?.comment ? `${label} · ${record.comment}` : label}
+                              style={visual?.customColor ? { backgroundColor: visual.customColor, color: '#ffffff' } : undefined}
+                              title={[label, record?.reason, record?.comment, record?.documentRef ? `Doc: ${record.documentRef}` : ''].filter(Boolean).join(' · ')}
                               aria-label={label}
-                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${config ? config.cell : meta.emptyBg} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500' : ''}`}
+                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${visual?.className ?? (!visual ? meta.emptyBg : '')} ${!matchesStatusFilter ? 'opacity-20' : ''} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500' : ''}`}
                             >
-                              {mark === 'P' ? '✓' : mark ?? ''}
+                              {visual?.shortCode ?? ''}
                             </td>
                           );
                         })}
                         <td className="px-2 h-9 text-center font-bold text-emerald-700 dark:text-emerald-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countP}</td>
                         <td className="px-2 h-9 text-center font-bold text-orange-600 dark:text-orange-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAT}</td>
                         <td className="px-2 h-9 text-center font-bold text-red-600 dark:text-red-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAus}</td>
-                        <td className="px-2 h-9 text-center font-bold text-purple-600 dark:text-purple-300 border-b border-slate-100 dark:border-gray-700/60">{countJust}</td>
+                        <td className="px-2 h-9 text-center font-bold text-purple-600 dark:text-purple-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countJust}</td>
                       </tr>
                     );
                   })}
                 </React.Fragment>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="bg-slate-50 dark:bg-gray-900 font-bold text-[10px]">
+                <th className="sticky left-0 bottom-0 z-20 bg-slate-100 dark:bg-gray-900 text-left px-3 py-2 border-t border-r border-slate-200 dark:border-gray-700 text-slate-600 dark:text-gray-300">
+                  Totales diarios (Pres. / Nov.)
+                </th>
+                {dailyTotals.map(dt => (
+                  <td
+                    key={dt.dateKey}
+                    title={`${dt.dateKey}: ${dt.present} presentes, ${dt.incidents} novedades/ausencias`}
+                    className="sticky bottom-0 z-10 bg-slate-50 dark:bg-gray-900 text-center py-1.5 border-t border-r border-slate-200 dark:border-gray-700"
+                  >
+                    <div className="text-emerald-600 dark:text-emerald-400 leading-none">{dt.present}</div>
+                    <div className="text-red-500 dark:text-red-400 leading-none mt-0.5">{dt.incidents}</div>
+                  </td>
+                ))}
+                <td colSpan={4} className="sticky bottom-0 z-10 bg-slate-100 dark:bg-gray-900 text-center px-2 border-t border-slate-200 dark:border-gray-700 text-slate-500">
+                  Mensual
+                </td>
+              </tr>
+            </tfoot>
           </table>
         )}
       </div>

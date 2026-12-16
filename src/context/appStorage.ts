@@ -1,5 +1,8 @@
-import { APP_CONFIG } from '../config/appConfig';
-import { AttendanceData, AttendanceRecord, AttendanceStatus, User, UserRole, Worker } from '../types/domain';
+import { APP_CONFIG, DEFAULT_ATTENDANCE_CATALOG } from '../config/appConfig';
+import {
+  AttendanceCatalogItem, AttendanceData, AttendanceHistoryEntry, AttendanceRecord,
+  AttendanceStatus, ImportBatchAudit, User, UserRole, Worker,
+} from '../types/domain';
 import { formatDateKey, isValidDateKey } from '../utils/dateUtils';
 import { readJson, readString, writeJson, writeString, type KeyValueStorage } from '../utils/storage';
 
@@ -40,6 +43,7 @@ const sanitizeWorker = (value: unknown): Worker | null => {
     name: value.name.trim().slice(0, 120),
     rut: value.rut.trim().slice(0, 20),
     section: value.section.trim().slice(0, 80),
+    department: typeof value.department === 'string' ? value.department.trim().slice(0, 80) : '',
     jobTitle: typeof value.jobTitle === 'string' ? value.jobTitle.trim().slice(0, 80) : '',
     hireDate,
     photo: typeof value.photo === 'string' && SAFE_IMAGE_DATA_URL.test(value.photo) ? value.photo : undefined,
@@ -70,7 +74,11 @@ const sanitizeAttendanceRecord = (dateKey: string, value: unknown): AttendanceRe
   return {
     dateKey,
     status: status as AttendanceStatus,
+    typeCode: typeof value.typeCode === 'string' ? value.typeCode.slice(0, 30) : undefined,
+    section: typeof value.section === 'string' ? value.section.slice(0, 80) : undefined,
+    reason: typeof value.reason === 'string' ? value.reason.slice(0, 300) : undefined,
     comment: typeof value.comment === 'string' ? value.comment.slice(0, 500) : undefined,
+    documentRef: typeof value.documentRef === 'string' ? value.documentRef.slice(0, 250) : undefined,
     updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : Date.now(),
     updatedBy: typeof value.updatedBy === 'string' ? value.updatedBy.slice(0, 80) : undefined,
   };
@@ -176,3 +184,49 @@ export const loadTheme = (): Theme =>
 
 export const saveTheme = (theme: Theme): boolean =>
   writeString(APP_CONFIG.themeStorageKey, theme);
+
+export const sanitizeCatalog = (value: unknown): AttendanceCatalogItem[] | null => {
+  if (!Array.isArray(value)) return null;
+  const result: AttendanceCatalogItem[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item) || !isNonEmptyString(item.code) || !isNonEmptyString(item.name)) continue;
+    if (typeof item.baseStatus !== 'string' || !ATTENDANCE_STATUSES.has(item.baseStatus)) continue;
+    const code = item.code.trim().toUpperCase().slice(0, 30);
+    if (seen.has(code)) continue;
+    seen.add(code);
+    result.push({
+      id: isNonEmptyString(item.id) ? item.id.slice(0, 64) : `cat-${code}`,
+      code,
+      name: item.name.trim().slice(0, 80),
+      shortCode: isNonEmptyString(item.shortCode) ? item.shortCode.trim().toUpperCase().slice(0, 8) : code.slice(0, 3),
+      baseStatus: item.baseStatus as AttendanceStatus,
+      color: typeof item.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : '#64748b',
+      requiresReason: Boolean(item.requiresReason),
+      requiresDocument: Boolean(item.requiresDocument),
+      countsAsAbsence: Boolean(item.countsAsAbsence),
+      active: item.active !== false,
+      isSystem: Boolean(item.isSystem),
+      sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : 100,
+    });
+  }
+  return result.length > 0 ? result : null;
+};
+
+export const loadCatalog = (): AttendanceCatalogItem[] =>
+  readJson(APP_CONFIG.catalogStorageKey, DEFAULT_ATTENDANCE_CATALOG, sanitizeCatalog);
+
+export const saveCatalog = (items: AttendanceCatalogItem[]): boolean =>
+  writeJson(APP_CONFIG.catalogStorageKey, items);
+
+export const loadHistory = (): AttendanceHistoryEntry[] =>
+  readJson(APP_CONFIG.historyStorageKey, [], v => (Array.isArray(v) ? (v as AttendanceHistoryEntry[]) : null));
+
+export const saveHistory = (entries: AttendanceHistoryEntry[]): boolean =>
+  writeJson(APP_CONFIG.historyStorageKey, entries.slice(0, 500));
+
+export const loadImportAudit = (): ImportBatchAudit[] =>
+  readJson(APP_CONFIG.importAuditStorageKey, [], v => (Array.isArray(v) ? (v as ImportBatchAudit[]) : null));
+
+export const saveImportAudit = (batches: ImportBatchAudit[]): boolean =>
+  writeJson(APP_CONFIG.importAuditStorageKey, batches.slice(0, 100));

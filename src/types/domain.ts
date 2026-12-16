@@ -19,11 +19,27 @@ export enum AttendanceType {
   INVALID = 'INVALID',   // Inasistencia (Ausente)
 }
 
+export interface AttendanceCatalogItem {
+  id: string;
+  code: string;
+  name: string;
+  shortCode: string;
+  baseStatus: AttendanceStatus;
+  color: string;
+  requiresReason: boolean;
+  requiresDocument: boolean;
+  countsAsAbsence: boolean;
+  active: boolean;
+  isSystem: boolean;
+  sortOrder: number;
+}
+
 export interface Worker {
   id: string;
   rut: string;
   name: string;
   section: string;
+  department?: string;
   jobTitle: string;
   hireDate: string;
   photo?: string; // Base64
@@ -34,9 +50,50 @@ export interface Worker {
 export interface AttendanceRecord {
   dateKey: string; // YYYY-MM-DD
   status: AttendanceStatus;
-  comment?: string; // Mandatory for justifications
+  typeCode?: string;
+  section?: string;
+  reason?: string;
+  comment?: string; // Observaciones / justificación
+  documentRef?: string;
   updatedAt: number;
   updatedBy?: string;
+}
+
+export interface AttendanceHistoryEntry {
+  id: string;
+  workerId: string;
+  workerRut: string;
+  workerName: string;
+  dateKey: string;
+  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'IMPORT' | 'ROLLBACK';
+  previousStatus?: AttendanceStatus;
+  previousTypeCode?: string;
+  previousComment?: string;
+  newStatus?: AttendanceStatus;
+  newTypeCode?: string;
+  newReason?: string;
+  newComment?: string;
+  newDocumentRef?: string;
+  section?: string;
+  changedBy?: string;
+  source: string;
+  changedAt: string;
+}
+
+export interface ImportBatchAudit {
+  id: string;
+  sourceType: string;
+  sourceName: string;
+  rawExcerpt?: string;
+  importedBy?: string;
+  acceptedCount: number;
+  rejectedCount: number;
+  modifiedCount: number;
+  createdWorkersCount: number;
+  status: 'APPLIED' | 'ROLLED_BACK';
+  createdAt: string;
+  rolledBackAt?: string;
+  rolledBackBy?: string;
 }
 
 export interface AttendanceData {

@@ -27,7 +27,7 @@ export const SupervisorPanel: React.FC<{ initialTab?: Tab }> = ({ initialTab = '
   const { toast, showToast, hideToast } = useToast();
 
   const canEdit = user?.role === UserRole.ADMIN || user?.role === UserRole.SUPERVISOR;
-  const canImport = user?.role === UserRole.ADMIN;
+  const canImport = canEdit;
 
   const sanitizeTab = (tab: Tab): Tab => {
     if (tab === 'import' && !canImport) return 'active';

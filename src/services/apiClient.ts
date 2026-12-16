@@ -1,5 +1,8 @@
 import { APP_CONFIG } from '../config/appConfig';
-import { AttendanceData, AttendanceRecord, AttendanceStatus, SectionItem, UserRole, Worker } from '../types/domain';
+import {
+  AttendanceCatalogItem, AttendanceData, AttendanceHistoryEntry, AttendanceRecord,
+  AttendanceStatus, ImportBatchAudit, SectionItem, UserRole, Worker,
+} from '../types/domain';
 import { logEvent } from '../utils/logger';
 
 export class ApiClientError extends Error {
@@ -17,6 +20,7 @@ interface ApiWorkerDto {
   rut: string;
   name: string;
   section: string;
+  department?: string;
   jobTitle: string;
   hireDate: string;
   photo?: string | null;
@@ -28,7 +32,11 @@ interface ApiAttendanceDto {
   workerId: string;
   dateKey: string;
   status: AttendanceStatus;
+  typeCode?: string | null;
+  section?: string | null;
+  reason?: string | null;
   comment?: string | null;
+  documentRef?: string | null;
   updatedAt: string | number;
   updatedBy?: string | null;
 }
@@ -105,6 +113,7 @@ const toWorker = (dto: ApiWorkerDto): Worker => ({
   rut: dto.rut,
   name: dto.name,
   section: dto.section,
+  department: dto.department ?? '',
   jobTitle: dto.jobTitle ?? '',
   hireDate: String(dto.hireDate).slice(0, 10),
   photo: dto.photo ?? undefined,
@@ -115,7 +124,11 @@ const toWorker = (dto: ApiWorkerDto): Worker => ({
 const toAttendanceRecord = (dto: ApiAttendanceDto): AttendanceRecord => ({
   dateKey: String(dto.dateKey).slice(0, 10),
   status: dto.status,
+  typeCode: dto.typeCode ?? undefined,
+  section: dto.section ?? undefined,
+  reason: dto.reason ?? undefined,
   comment: dto.comment ?? undefined,
+  documentRef: dto.documentRef ?? undefined,
   updatedAt: typeof dto.updatedAt === 'number' ? dto.updatedAt : new Date(dto.updatedAt).getTime() || Date.now(),
   updatedBy: dto.updatedBy ?? undefined,
 });
@@ -139,12 +152,16 @@ export const fetchInitialBackendData = async (token: string): Promise<{
   workers: Worker[];
   sections: string[];
   sectionItems: SectionItem[];
+  catalog: AttendanceCatalogItem[];
   attendance: AttendanceData;
+  importBatches: ImportBatchAudit[];
 }> => {
-  const [sectionsList, firstWorkersPage, attendanceRows] = await Promise.all([
+  const [sectionsList, firstWorkersPage, attendanceRows, catalogRows, batchRows] = await Promise.all([
     requestJson<ApiSectionDto[]>('/api/sections', { token }),
     requestJson<{ data: ApiWorkerDto[]; pagination: { totalPages: number } }>('/api/workers?page=1&pageSize=200', { token }),
     requestJson<ApiAttendanceDto[]>('/api/attendance', { token }),
+    requestJson<AttendanceCatalogItem[]>('/api/catalog', { token }).catch(() => []),
+    requestJson<ImportBatchAudit[]>('/api/imports', { token }).catch(() => []),
   ]);
 
   const allWorkers = [...firstWorkersPage.data];
@@ -169,7 +186,9 @@ export const fetchInitialBackendData = async (token: string): Promise<{
     workers: allWorkers.map(toWorker),
     sections: sectionsList.map(s => s.name),
     sectionItems: sectionsList.map(s => ({ id: s.id, name: s.name })),
+    catalog: catalogRows,
     attendance,
+    importBatches: batchRows,
   };
 };
 
@@ -184,6 +203,7 @@ export const createWorkerApi = async (
       rut: worker.rut,
       name: worker.name,
       section: worker.section,
+      department: worker.department ?? '',
       jobTitle: worker.jobTitle,
       hireDate: worker.hireDate,
       ...(worker.photo ? { photo: worker.photo } : {}),
@@ -213,6 +233,7 @@ export const bulkCreateWorkersApi = async (
           rut: w.rut,
           name: w.name,
           section: w.section,
+          department: w.department ?? '',
           jobTitle: w.jobTitle,
           hireDate: w.hireDate,
           ...(w.photo ? { photo: w.photo } : {}),
@@ -234,6 +255,7 @@ export const updateWorkerApi = async (token: string, worker: Worker): Promise<Wo
       rut: worker.rut,
       name: worker.name,
       section: worker.section,
+      department: worker.department ?? '',
       jobTitle: worker.jobTitle,
       hireDate: worker.hireDate,
       photo: worker.photo ?? null,
@@ -290,7 +312,7 @@ export const deleteWorkerApi = async (token: string, id: string): Promise<void> 
 export const bulkUpdateWorkersApi = async (
   token: string,
   ids: string[],
-  patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
+  patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
 ): Promise<Worker[]> => {
   const updatedAll: Worker[] = [];
   for (const batch of chunkArray(ids, 500)) {
@@ -325,19 +347,33 @@ export const fetchSectionsApi = async (token: string): Promise<SectionItem[]> =>
   return list.map(s => ({ id: s.id, name: s.name }));
 };
 
+export interface AttendanceWriteExtras {
+  typeCode?: string;
+  section?: string;
+  reason?: string;
+  documentRef?: string;
+  source?: string;
+}
+
 export const upsertAttendanceApi = async (
   token: string,
   workerId: string,
   dateKey: string,
   status: AttendanceStatus,
-  comment?: string
+  comment?: string,
+  extras?: AttendanceWriteExtras
 ): Promise<AttendanceRecord> => {
   const row = await requestJson<ApiAttendanceDto>(`/api/attendance/${workerId}/${dateKey}`, {
     method: 'PUT',
     token,
     body: JSON.stringify({
       status,
+      ...(extras?.typeCode ? { typeCode: extras.typeCode } : {}),
+      ...(extras?.section?.trim() ? { section: extras.section.trim() } : {}),
+      ...(extras?.reason?.trim() ? { reason: extras.reason.trim().slice(0, 300) } : {}),
       ...(comment?.trim() ? { comment: comment.trim().slice(0, APP_CONFIG.limits.maxCommentLength) } : {}),
+      ...(extras?.documentRef?.trim() ? { documentRef: extras.documentRef.trim().slice(0, 250) } : {}),
+      ...(extras?.source ? { source: extras.source } : {}),
     }),
   });
   return toAttendanceRecord(row);
@@ -345,7 +381,13 @@ export const upsertAttendanceApi = async (
 
 export const bulkUpsertAttendanceApi = async (
   token: string,
-  records: { workerId: string; dateKey: string; status: AttendanceStatus; comment?: string }[]
+  records: ({
+    workerId: string;
+    dateKey: string;
+    status: AttendanceStatus;
+    comment?: string;
+  } & AttendanceWriteExtras)[],
+  source = 'BULK'
 ): Promise<{ workerId: string; record: AttendanceRecord }[]> => {
   const savedAll: { workerId: string; record: AttendanceRecord }[] = [];
   for (const batch of chunkArray(records, 2000)) {
@@ -353,11 +395,16 @@ export const bulkUpsertAttendanceApi = async (
       method: 'PUT',
       token,
       body: JSON.stringify({
+        source,
         records: batch.map(r => ({
           workerId: r.workerId,
           dateKey: r.dateKey,
           status: r.status,
+          ...(r.typeCode ? { typeCode: r.typeCode } : {}),
+          ...(r.section?.trim() ? { section: r.section.trim() } : {}),
+          ...(r.reason?.trim() ? { reason: r.reason.trim().slice(0, 300) } : {}),
           ...(r.comment?.trim() ? { comment: r.comment.trim().slice(0, APP_CONFIG.limits.maxCommentLength) } : {}),
+          ...(r.documentRef?.trim() ? { documentRef: r.documentRef.trim().slice(0, 250) } : {}),
         })),
       }),
     });
@@ -378,3 +425,120 @@ export const deleteAttendanceApi = async (
     token,
   });
 };
+
+export const fetchAttendanceHistoryApi = async (
+  token: string,
+  params: { workerId?: string; dateKey?: string; from?: string; to?: string; limit?: number } = {}
+): Promise<AttendanceHistoryEntry[]> => {
+  const qs = new URLSearchParams();
+  if (params.workerId) qs.set('workerId', params.workerId);
+  if (params.dateKey) qs.set('dateKey', params.dateKey);
+  if (params.from) qs.set('from', params.from);
+  if (params.to) qs.set('to', params.to);
+  if (params.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson<AttendanceHistoryEntry[]>(`/api/attendance/history${suffix}`, { token });
+};
+
+export const fetchCatalogApi = async (token: string): Promise<AttendanceCatalogItem[]> =>
+  requestJson<AttendanceCatalogItem[]>('/api/catalog', { token });
+
+export const createCatalogApi = async (
+  token: string,
+  input: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>
+): Promise<AttendanceCatalogItem> =>
+  requestJson<AttendanceCatalogItem>('/api/catalog', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(input),
+  });
+
+export const updateCatalogApi = async (
+  token: string,
+  id: string,
+  patch: Partial<Omit<AttendanceCatalogItem, 'id' | 'code' | 'isSystem'>>
+): Promise<AttendanceCatalogItem> =>
+  requestJson<AttendanceCatalogItem>(`/api/catalog/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(patch),
+  });
+
+export const toggleCatalogApi = async (token: string, id: string): Promise<AttendanceCatalogItem> =>
+  requestJson<AttendanceCatalogItem>(`/api/catalog/${id}/toggle`, {
+    method: 'POST',
+    token,
+  });
+
+export interface CommitImportPayload {
+  sourceType: 'OUTLOOK_TEXT' | 'FILE_XLSX' | 'FILE_XLS' | 'FILE_CSV' | 'FILE_PDF' | 'FILE_DOCX' | 'FILE_TXT' | 'FILE_EML' | 'FILE_MSG';
+  sourceName: string;
+  rawExcerpt?: string;
+  rejectedCount: number;
+  modifiedCount: number;
+  newWorkers: Omit<Worker, 'id'>[];
+  records: {
+    workerId?: string;
+    workerRut?: string;
+    dateKey: string;
+    status?: AttendanceStatus;
+    typeCode?: string;
+    section?: string;
+    reason?: string;
+    comment?: string;
+    documentRef?: string;
+  }[];
+}
+
+export const fetchImportBatchesApi = async (token: string): Promise<ImportBatchAudit[]> =>
+  requestJson<ImportBatchAudit[]>('/api/imports', { token });
+
+export const commitImportBatchApi = async (
+  token: string,
+  payload: CommitImportPayload
+): Promise<{ batch: ImportBatchAudit; createdWorkers: Worker[]; appliedRecords: { workerId: string; record: AttendanceRecord }[] }> => {
+  const res = await requestJson<{ batch: ImportBatchAudit; createdWorkers: ApiWorkerDto[]; appliedRecords: ApiAttendanceDto[] }>('/api/imports/commit', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({
+      ...payload,
+      newWorkers: payload.newWorkers.map(w => ({
+        rut: w.rut,
+        name: w.name,
+        section: w.section,
+        department: w.department ?? '',
+        jobTitle: w.jobTitle,
+        hireDate: w.hireDate,
+        shift: w.shift || 'Mañana',
+        active: w.active !== false,
+      })),
+    }),
+  });
+  return {
+    batch: res.batch,
+    createdWorkers: res.createdWorkers.map(toWorker),
+    appliedRecords: res.appliedRecords.map(r => ({ workerId: r.workerId, record: toAttendanceRecord(r) })),
+  };
+};
+
+export const rollbackImportBatchApi = async (
+  token: string,
+  batchId: string
+): Promise<{ batch: ImportBatchAudit; restoredCount: number; deletedRecordsCount: number; removedWorkersCount: number }> =>
+  requestJson(`/api/imports/${batchId}/rollback`, {
+    method: 'POST',
+    token,
+  });
+
+export const exportBackupApi = async (token: string): Promise<Record<string, unknown>> =>
+  requestJson('/api/backup/export', { token });
+
+export const restoreBackupApi = async (
+  token: string,
+  payload: unknown
+): Promise<{ restoredWorkers: number; restoredAttendance: number; restoredCatalog: number }> =>
+  requestJson('/api/backup/restore', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });

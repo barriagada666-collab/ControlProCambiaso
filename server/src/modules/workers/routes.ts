@@ -132,8 +132,9 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.patch('/api/workers/bulk', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
     const input = bulkUpdateWorkersSchema.parse(request.body);
     const updated = await db.transaction(async tx => {
-      const patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean } = {};
+      const patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean } = {};
       if (input.section !== undefined) patch.section = await ensureSection(tx, input.section);
+      if (input.department !== undefined) patch.department = input.department;
       if (input.shift !== undefined) patch.shift = input.shift;
       if (input.active !== undefined) patch.active = input.active;
       return bulkUpdateWorkers(tx, input.ids, patch);

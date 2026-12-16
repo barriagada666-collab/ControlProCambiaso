@@ -18,6 +18,9 @@ export const APP_CONFIG = {
   workersStorageKey: 'asistenciapro_workers_v1',
   attendanceStorageKey: 'asistenciapro_attendance_v1',
   sectionsStorageKey: 'asistenciapro_sections',
+  catalogStorageKey: 'asistenciapro_catalog_v1',
+  historyStorageKey: 'asistenciapro_history_v1',
+  importAuditStorageKey: 'asistenciapro_import_audit_v1',
   authTokenStorageKey: 'asistenciapro_auth_token',
   authUserStorageKey: 'asistenciapro_auth_user',
   limits: {
@@ -104,11 +107,28 @@ export const STATUS_CONFIG: Record<AttendanceStatus, {
   },
 };
 
+export const DEFAULT_ATTENDANCE_CATALOG: import('../types/domain').AttendanceCatalogItem[] = [
+  { id: 'cat-present', code: 'PRESENT', name: 'Presente', shortCode: 'P', baseStatus: AttendanceStatus.PRESENT, color: '#10b981', requiresReason: false, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 10 },
+  { id: 'cat-absent', code: 'ABSENT', name: 'Inasistencia', shortCode: 'AS', baseStatus: AttendanceStatus.ABSENT, color: '#ef4444', requiresReason: false, requiresDocument: false, countsAsAbsence: true, active: true, isSystem: true, sortOrder: 20 },
+  { id: 'cat-absent-just', code: 'ABSENT_JUSTIFIED', name: 'Inasistencia justificada', shortCode: 'AC', baseStatus: AttendanceStatus.ABSENT, color: '#f59e0b', requiresReason: true, requiresDocument: false, countsAsAbsence: true, active: true, isSystem: true, sortOrder: 30 },
+  { id: 'cat-license', code: 'LICENSE', name: 'Licencia médica', shortCode: 'LM', baseStatus: AttendanceStatus.LICENSE, color: '#ec4899', requiresReason: false, requiresDocument: true, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 40 },
+  { id: 'cat-permit', code: 'PERMIT', name: 'Permiso administrativo', shortCode: 'PA', baseStatus: AttendanceStatus.PERMIT, color: '#a855f7', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 50 },
+  { id: 'cat-vacation', code: 'VACATION', name: 'Vacaciones', shortCode: 'V', baseStatus: AttendanceStatus.VACATION, color: '#3b82f6', requiresReason: false, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 60 },
+  { id: 'cat-late', code: 'LATE', name: 'Atraso', shortCode: 'AT', baseStatus: AttendanceStatus.LATE, color: '#f97316', requiresReason: false, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 70 },
+  { id: 'cat-unpaid', code: 'UNPAID_PERMIT', name: 'Permiso sin goce de sueldo', shortCode: 'PSG', baseStatus: AttendanceStatus.PERMIT, color: '#6366f1', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 80 },
+  { id: 'cat-commission', code: 'COMMISSION', name: 'Comisión de servicio', shortCode: 'CS', baseStatus: AttendanceStatus.PRESENT, color: '#0ea5e9', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 90 },
+  { id: 'cat-training', code: 'TRAINING', name: 'Capacitación', shortCode: 'CAP', baseStatus: AttendanceStatus.PRESENT, color: '#14b8a6', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 100 },
+  { id: 'cat-suspension', code: 'SUSPENSION', name: 'Suspensión', shortCode: 'SUS', baseStatus: AttendanceStatus.ABSENT, color: '#b91c1c', requiresReason: true, requiresDocument: true, countsAsAbsence: true, active: true, isSystem: true, sortOrder: 110 },
+  { id: 'cat-other', code: 'OTHER', name: 'Otro', shortCode: 'OT', baseStatus: AttendanceStatus.PERMIT, color: '#64748b', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 120 },
+];
+
 export const APP_ROUTES = [
   { path: 'dashboard', label: 'Dashboard', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'chart' },
+  { path: 'reports', label: 'Informes', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'trendingDown' },
   { path: 'workers', label: 'Personal', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'users' },
   { path: 'attendance', label: 'Asistencia', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'check' },
-  { path: 'imports', label: 'Importar', roles: [UserRole.ADMIN], icon: 'upload' },
+  { path: 'imports', label: 'Importar', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'upload' },
+  { path: 'catalog', label: 'Novedades', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'list' },
   { path: 'crud', label: 'Gestión CRUD', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'grid' },
   { path: 'archive', label: 'Archivo', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'archive' },
 ];

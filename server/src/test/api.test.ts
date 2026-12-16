@@ -442,4 +442,166 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
     const missing = await ctx.app.inject({ method: 'GET', url: `/api/workers/${w1.id}`, headers });
     expect(missing.statusCode).toBe(404);
   });
+
+  it('administra catálogo configurable de novedades y protege PRESENT', async () => {
+    const adminHeaders = await authHeaders('ADMIN');
+    const viewerHeaders = await authHeaders('VIEWER');
+
+    const listRes = await ctx.app.inject({ method: 'GET', url: '/api/catalog', headers: viewerHeaders });
+    expect(listRes.statusCode).toBe(200);
+    const initial = listRes.json<{ id: string; code: string; name: string }[]>();
+    expect(initial.length).toBeGreaterThanOrEqual(12);
+    expect(initial.some(t => t.code === 'COMMISSION')).toBe(true);
+
+    const viewerCreate = await ctx.app.inject({
+      method: 'POST', url: '/api/catalog', headers: viewerHeaders,
+      payload: { name: 'Duelo', shortCode: 'DUE', baseStatus: 'PERMIT', color: '#475569' },
+    });
+    expect(viewerCreate.statusCode).toBe(403);
+
+    const created = await ctx.app.inject({
+      method: 'POST', url: '/api/catalog', headers: adminHeaders,
+      payload: { name: 'Permiso Sindical', shortCode: 'SIN', baseStatus: 'PERMIT', color: '#06b6d4', requiresReason: true },
+    });
+    expect(created.statusCode).toBe(201);
+    const customId = created.json<{ id: string; code: string }>().id;
+
+    const toggled = await ctx.app.inject({ method: 'POST', url: `/api/catalog/${customId}/toggle`, headers: adminHeaders });
+    expect(toggled.statusCode).toBe(200);
+    expect(toggled.json<{ active: boolean }>().active).toBe(false);
+
+    const presentItem = initial.find(t => t.code === 'PRESENT')!;
+    const blockPresent = await ctx.app.inject({ method: 'POST', url: `/api/catalog/${presentItem.id}/toggle`, headers: adminHeaders });
+    expect(blockPresent.statusCode).toBe(400);
+  });
+
+  it('registra historial de cambios completo al crear, modificar y eliminar asistencia', async () => {
+    const headers = await authHeaders('ADMIN');
+    const worker = (await createWorker({ department: 'Producción Sur' })).json<{ id: string; department: string }>();
+    expect(worker.department).toBe('Producción Sur');
+
+    await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/attendance/${worker.id}/2026-11-10`,
+      headers,
+      payload: {
+        typeCode: 'COMMISSION',
+        section: 'Bodega',
+        reason: 'Apoyo en despacho',
+        comment: 'Autorizado por jefatura',
+        documentRef: 'MEMO-441',
+      },
+    });
+
+    const recordRes = await ctx.app.inject({ method: 'GET', url: `/api/attendance?workerId=${worker.id}`, headers });
+    expect(recordRes.statusCode).toBe(200);
+    const saved = recordRes.json<{ status: string; typeCode: string; section: string; reason: string; documentRef: string }[]>()[0];
+    expect(saved.status).toBe('PRESENT');
+    expect(saved.typeCode).toBe('COMMISSION');
+    expect(saved.section).toBe('Bodega');
+    expect(saved.reason).toBe('Apoyo en despacho');
+    expect(saved.documentRef).toBe('MEMO-441');
+
+    await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/attendance/${worker.id}/2026-11-10`,
+      headers,
+      payload: { status: 'LATE', reason: 'Locomoción', comment: 'Ingresa 08:25' },
+    });
+
+    await ctx.app.inject({ method: 'DELETE', url: `/api/attendance/${worker.id}/2026-11-10`, headers });
+
+    const historyRes = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/attendance/history?workerId=${worker.id}&dateKey=2026-11-10`,
+      headers,
+    });
+    expect(historyRes.statusCode).toBe(200);
+    const actions = historyRes.json<{ action: string }[]>().map(h => h.action);
+    expect(actions).toEqual(['DELETE', 'UPDATE', 'CREATE']);
+  });
+
+  it('ejecuta importación transaccional con auditoría y permite rollback completo por Admin', async () => {
+    const supHeaders = await authHeaders('SUPERVISOR');
+    const adminHeaders = await authHeaders('ADMIN');
+    const existing = (await createWorker({ rut: '12.345.678-5', name: 'Existente Base' })).json<{ id: string }>();
+
+    // Marca previa que deberá restaurarse tras rollback
+    await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/attendance/${existing.id}/2026-11-02`,
+      headers: adminHeaders,
+      payload: { status: 'PRESENT', comment: 'Previo original' },
+    });
+
+    const commitRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/imports/commit',
+      headers: supHeaders,
+      payload: {
+        sourceType: 'OUTLOOK_TEXT',
+        sourceName: 'Correo Sellado Noviembre',
+        rawExcerpt: '02-11-2026 Existente Base L / M',
+        rejectedCount: 1,
+        modifiedCount: 1,
+        newWorkers: [
+          { rut: '98.765.432-5', name: 'Nuevo Outlook', section: 'Sellado', hireDate: '2025-01-01', shift: 'Mañana' },
+        ],
+        records: [
+          { workerId: existing.id, dateKey: '2026-11-02', typeCode: 'LICENSE', reason: 'L / M', documentRef: 'IST' },
+          { workerRut: '98.765.432-5', dateKey: '2026-11-02', typeCode: 'ABSENT', reason: 'S / Aviso' },
+        ],
+      },
+    });
+    expect(commitRes.statusCode).toBe(201);
+    const committed = commitRes.json<{ batch: { id: string; acceptedCount: number; status: string } }>();
+    expect(committed.batch.acceptedCount).toBe(2);
+    expect(committed.batch.status).toBe('APPLIED');
+
+    // Supervisor no puede ejecutar rollback (solo ADMIN)
+    const supRollback = await ctx.app.inject({
+      method: 'POST', url: `/api/imports/${committed.batch.id}/rollback`, headers: supHeaders,
+    });
+    expect(supRollback.statusCode).toBe(403);
+
+    // Rollback por ADMIN restaura marca previa y limpia trabajador + marca nuevos
+    const adminRollback = await ctx.app.inject({
+      method: 'POST', url: `/api/imports/${committed.batch.id}/rollback`, headers: adminHeaders,
+    });
+    expect(adminRollback.statusCode).toBe(200);
+    expect(adminRollback.json<{ restoredCount: number; deletedRecordsCount: number; removedWorkersCount: number }>())
+      .toMatchObject({ restoredCount: 1, deletedRecordsCount: 1, removedWorkersCount: 1 });
+
+    // Segundo rollback retorna 409
+    const doubleRollback = await ctx.app.inject({
+      method: 'POST', url: `/api/imports/${committed.batch.id}/rollback`, headers: adminHeaders,
+    });
+    expect(doubleRollback.statusCode).toBe(409);
+
+    const restoredAtt = await ctx.app.inject({ method: 'GET', url: `/api/attendance?workerId=${existing.id}`, headers: adminHeaders });
+    const rec = restoredAtt.json<{ status: string; comment: string }[]>()[0];
+    expect(rec.status).toBe('PRESENT');
+    expect(rec.comment).toBe('Previo original');
+  });
+
+  it('exporta y restaura respaldo JSON por Admin', async () => {
+    const adminHeaders = await authHeaders('ADMIN');
+    await createWorker({ rut: '12.345.678-5', name: 'Backup Uno', section: 'Sellado' });
+
+    const expRes = await ctx.app.inject({ method: 'GET', url: '/api/backup/export', headers: adminHeaders });
+    expect(expRes.statusCode).toBe(200);
+    const backup = expRes.json<{ version: string; workers: unknown[]; catalog: unknown[] }>();
+    expect(backup.version).toBe('controlpro-backup-v1');
+    expect(backup.workers.length).toBeGreaterThanOrEqual(1);
+    expect(backup.catalog.length).toBeGreaterThanOrEqual(12);
+
+    const restRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/backup/restore',
+      headers: adminHeaders,
+      payload: backup,
+    });
+    expect(restRes.statusCode).toBe(200);
+    expect(restRes.json<{ restoredWorkers: number }>().restoredWorkers).toBeGreaterThanOrEqual(1);
+  });
 });

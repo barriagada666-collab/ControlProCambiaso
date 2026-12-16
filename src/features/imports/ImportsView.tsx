@@ -1,13 +1,18 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import readXlsxFile from 'read-excel-file/universal-single-thread';
 import { useApp } from '../../context/AppContext';
-import { Badge, BaseModal, Button, Card, Icon, Toast } from '../../components/common/UiComponents';
+import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { useToast } from '../../hooks/useToast';
 import { logEvent } from '../../utils/logger';
-import { AttendanceStatus } from '../../types/domain';
+import { AttendanceStatus, UserRole } from '../../types/domain';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
+import {
+  extractFileContent,
+  type ExtractedAttachment,
+  type LoadedSheetMatrix,
+  type SupportedSourceType,
+} from './fileExtractors';
 import {
   AttendanceImportRow,
   ColumnMapping,
@@ -20,14 +25,14 @@ import {
   analyzeRows,
   buildImportComment,
   dateColumnsOf,
-  decodeCsvBytes,
   guessMapping,
-  parseCsv,
   prepareSheet,
   revalidateRows,
   statusLabel,
   suggestMode,
 } from './importParser';
+import { parseOutlookTextWithAI, type SmartImportRow } from './outlookAiParser';
+import { OutlookAiPreview } from './OutlookAiPreview';
 
 const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
   new Promise((resolve, reject) => {
@@ -36,16 +41,6 @@ const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
     reader.onload = () => resolve(reader.result as ArrayBuffer);
     reader.readAsArrayBuffer(file);
   });
-
-const normalizeXlsxCell = (value: unknown): unknown => {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const y = value.getUTCFullYear();
-    const m = String(value.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(value.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-  return value ?? '';
-};
 
 const escapeCsvCell = (value: unknown): string => {
   const raw = String(value ?? '');
@@ -77,32 +72,53 @@ const FIELD_LABELS: Record<ImportField, string> = {
   comment: 'Observación',
 };
 
-interface LoadedSheet {
-  name: string;
-  matrix: unknown[][];
+type LoadedSheet = LoadedSheetMatrix;
+
+interface AiSessionState {
+  sourceType: SupportedSourceType;
+  sourceName: string;
+  rawText: string;
+  rows: SmartImportRow[];
+  detectedSection?: string;
+  dominantPeriod?: { year: number; month: number };
 }
 
 export const ImportsView = () => {
   const {
+    user,
     importWorkers,
     workers,
+    attendance,
     sections,
+    catalog,
+    importBatches,
     addWorker,
-    bulkMarkAttendance,
+    commitSmartImport,
+    rollbackImportBatch,
     unimportedRows,
     setUnimportedRows,
     clearUnimportedRows,
   } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
+  const [uploadTab, setUploadTab] = useState<'files' | 'outlook' | 'history'>('files');
+  const [outlookText, setOutlookText] = useState('');
+  const [outlookDefaultSection, setOutlookDefaultSection] = useState('');
+  const [aiSession, setAiSession] = useState<AiSessionState | null>(null);
+  const [extractedAttachments, setExtractedAttachments] = useState<ExtractedAttachment[]>([]);
+  const [rollbackTargetId, setRollbackTargetId] = useState<string | null>(null);
+  const [isRollingBack, setIsRollingBack] = useState(false);
+  const [tabularSourceType, setTabularSourceType] = useState<SupportedSourceType>('FILE_XLSX');
+  const [tabularFileName, setTabularFileName] = useState('Planilla');
+
   const [dragActive, setDragActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [step, setStep] = useState<'upload' | 'preview' | 'unimported'>(() =>
+  const [step, setStep] = useState<'upload' | 'preview' | 'ai_preview' | 'unimported'>(() =>
     unimportedRows.length > 0 ? 'unimported' : 'upload'
   );
   const [showResultModal, setShowResultModal] = useState(false);
-  const [result, setResult] = useState<{ applied: number; remainingErrors: number; kind: ImportMode } | null>(null);
+  const [result, setResult] = useState<{ applied: number; remainingErrors: number; kind: ImportMode; createdWorkers?: number } | null>(null);
 
   const [sheets, setSheets] = useState<LoadedSheet[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
@@ -122,6 +138,8 @@ export const ImportsView = () => {
 
   const resetFlow = useCallback(() => {
     setStep('upload');
+    setAiSession(null);
+    setExtractedAttachments([]);
     setSheets([]);
     setActiveSheetIdx(0);
     setHeaders([]);
@@ -153,67 +171,109 @@ export const ImportsView = () => {
     setStatusFilter('all');
   }, []);
 
-  const processFile = useCallback(async (file: File) => {
-    if (/\.xls$/i.test(file.name)) {
-      showToast('El formato antiguo .xls no es soportado por seguridad. Guarda la planilla como .xlsx o .csv.', 'error');
-      return;
-    }
-    if (!/\.(xlsx|csv)$/i.test(file.name)) {
-      showToast('Formatos soportados: .xlsx y .csv', 'error');
-      return;
-    }
-    if (file.size > APP_CONFIG.limits.maxImportFileBytes) {
-      showToast('El archivo supera los 5 MB.', 'error');
-      return;
-    }
+  const runAiOnText = useCallback((
+    rawText: string,
+    sourceType: SupportedSourceType,
+    sourceName: string,
+    defaultSec?: string
+  ): boolean => {
+    const parsed = parseOutlookTextWithAI(rawText, workers, attendance, catalog, {
+      defaultSection: defaultSec || outlookDefaultSection || undefined,
+      knownSections: sections,
+    });
+    if (parsed.rows.length === 0) return false;
+    setAiSession({
+      sourceType,
+      sourceName,
+      rawText,
+      rows: parsed.rows,
+      detectedSection: parsed.detectedSection,
+      dominantPeriod: parsed.dominantPeriod,
+    });
+    setStep('ai_preview');
+    return true;
+  }, [workers, attendance, catalog, outlookDefaultSection, sections]);
 
+  const handleAnalyzeOutlookPaste = () => {
+    if (!outlookText.trim()) {
+      showToast('Pega el contenido del correo o tabla de Outlook antes de analizar.', 'error');
+      return;
+    }
+    const ok = runAiOnText(outlookText, 'OUTLOOK_TEXT', 'Pegado directo Outlook');
+    if (!ok) {
+      showToast('No se detectaron registros de trabajadores/fechas en el texto pegado.', 'error');
+    }
+  };
+
+  const processBuffer = useCallback(async (fileName: string, buffer: ArrayBuffer) => {
     setIsProcessing(true);
     try {
-      let loadedSheets: LoadedSheet[];
-      if (/\.csv$/i.test(file.name)) {
-        const buffer = await readAsArrayBuffer(file);
-        const csvText = decodeCsvBytes(buffer);
-        loadedSheets = [{ name: file.name, matrix: parseCsv(csvText) }];
-      } else {
-        const parsedSheets = await readXlsxFile(file);
-        if (!parsedSheets.length) throw new Error('El archivo no contiene hojas de datos.');
-        loadedSheets = parsedSheets
-          .filter(s => s.data.length > 0)
-          .map((s, idx) => ({
-            name: s.sheet || `Hoja ${idx + 1}`,
-            matrix: s.data.map(row => row.map(normalizeXlsxCell)),
-          }));
-        if (!loadedSheets.length) throw new Error('Todas las hojas del archivo están vacías.');
+      const extracted = await extractFileContent(fileName, buffer);
+      setExtractedAttachments(extracted.attachments);
+      if (extracted.warnings.length > 0) {
+        showToast(extracted.warnings[0], 'error');
       }
 
-      // Elegir la primera hoja que pase prepareSheet sin error.
-      let chosenIdx = 0;
-      let loaded = false;
-      let lastError: unknown = null;
-      for (let i = 0; i < loadedSheets.length; i++) {
-        try {
-          applySheetMatrix(loadedSheets[i].matrix, loadedSheets[i].name);
-          chosenIdx = i;
-          loaded = true;
-          break;
-        } catch (err) {
-          lastError = err;
+      if (extracted.sheets.length > 0) {
+        let chosenIdx = 0;
+        let loaded = false;
+        let lastError: unknown = null;
+        for (let i = 0; i < extracted.sheets.length; i++) {
+          try {
+            applySheetMatrix(extracted.sheets[i].matrix, extracted.sheets[i].name);
+            chosenIdx = i;
+            loaded = true;
+            break;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        if (loaded) {
+          setTabularSourceType(extracted.sourceType);
+          setTabularFileName(fileName);
+          setSheets(extracted.sheets);
+          setActiveSheetIdx(chosenIdx);
+          setStep('preview');
+          return;
+        }
+        if (!extracted.text.trim()) {
+          throw lastError instanceof Error ? lastError : new Error('No se encontraron datos válidos en el archivo.');
         }
       }
-      if (!loaded) {
-        throw lastError instanceof Error ? lastError : new Error('No se encontraron datos válidos en el archivo.');
+
+      if (extracted.text.trim()) {
+        const label = extracted.subject ? `${fileName} (${extracted.subject})` : fileName;
+        const ok = runAiOnText(extracted.text, extracted.sourceType, label);
+        if (ok) return;
       }
 
-      setSheets(loadedSheets);
-      setActiveSheetIdx(chosenIdx);
-      setStep('preview');
+      if (extracted.attachments.length > 0) {
+        showToast(`Se encontraron ${extracted.attachments.length} adjunto(s) en ${fileName}. Selecciónalos abajo para procesar.`, 'success');
+        setStep('upload');
+        return;
+      }
+
+      throw new Error('No se detectaron tablas ni texto de asistencia reconocible en el archivo.');
     } catch (error) {
       logEvent('warn', 'ImportsView', 'processFile', 'Error leyendo archivo de importación', { err: error });
       showToast(error instanceof Error ? error.message : 'No se pudo leer el archivo.', 'error');
     } finally {
       setIsProcessing(false);
     }
-  }, [applySheetMatrix, showToast]);
+  }, [applySheetMatrix, runAiOnText, showToast]);
+
+  const processFile = useCallback(async (file: File) => {
+    if (!/\.(xlsx|xls|csv|pdf|docx|txt|eml|msg)$/i.test(file.name)) {
+      showToast('Formatos soportados: .xlsx, .xls, .csv, .pdf, .docx, .txt, .eml, .msg', 'error');
+      return;
+    }
+    if (file.size > APP_CONFIG.limits.maxImportFileBytes) {
+      showToast('El archivo supera los 5 MB.', 'error');
+      return;
+    }
+    const buffer = await readAsArrayBuffer(file);
+    await processBuffer(file.name, buffer);
+  }, [processBuffer, showToast]);
 
   const handleSheetChange = (idx: number) => {
     const target = sheets[idx];
@@ -371,18 +431,31 @@ export const ImportsView = () => {
             row.status === 'valid' && !!row.workerId && !!row.dateKey && !!row.parsedStatus
         );
         if (!valid.length) return;
-        const applied = await bulkMarkAttendance(
-          valid.map(row => ({
+        const workerSectionById = new Map(workers.map(w => [w.id, w.section]));
+        const batch = await commitSmartImport({
+          sourceType: tabularSourceType,
+          sourceName: sheets[activeSheetIdx]?.name ? `${tabularFileName} · ${sheets[activeSheetIdx].name}` : tabularFileName,
+          rawExcerpt: headers.join(' | ').slice(0, 500),
+          rejectedCount: remainingErrors.length,
+          modifiedCount: editedRows ? editedRows.length : 0,
+          newWorkers: [],
+          records: valid.map(row => ({
             workerId: row.workerId!,
             dateKey: row.dateKey!,
             status: row.parsedStatus!,
+            typeCode: row.parsedStatus === AttendanceStatus.ABSENT && (row.rawComment || buildImportComment(row.parsedStatus, row.rawStatus, row.rawComment))
+              ? 'ABSENT_JUSTIFIED'
+              : row.parsedStatus!,
+            section: workerSectionById.get(row.workerId!),
+            reason: row.rawStatus,
             comment: buildImportComment(row.parsedStatus!, row.rawStatus, row.rawComment),
-          }))
-        );
-        if (applied === 0) {
+          })),
+        });
+        if (!batch || batch.acceptedCount === 0) {
           showToast('No se pudieron aplicar los registros de asistencia.', 'error');
           return;
         }
+        const applied = batch.acceptedCount;
         if (step === 'unimported') {
           setUnimportedRows(prev => [
             ...prev.filter(r => r.kind !== 'attendance'),
@@ -456,10 +529,116 @@ export const ImportsView = () => {
     </label>
   );
 
+  const handleRollback = async () => {
+    if (!rollbackTargetId) return;
+    setIsRollingBack(true);
+    try {
+      const ok = await rollbackImportBatch(rollbackTargetId);
+      if (ok) showToast('Lote revertido y estado restaurado correctamente.', 'success');
+      else showToast('No se pudo revertir el lote.', 'error');
+      setRollbackTargetId(null);
+    } finally {
+      setIsRollingBack(false);
+    }
+  };
+
+  if (step === 'ai_preview' && aiSession) {
+    return (
+      <div className="p-4 sm:p-6 max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-100px)] flex flex-col">
+        {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+
+        <BaseModal
+          isOpen={showResultModal}
+          onClose={() => {
+            setShowResultModal(false);
+            if ((result?.remainingErrors ?? 0) > 0) setStep('unimported');
+            else resetFlow();
+          }}
+          title="Importación IA completada"
+        >
+          <div className="text-center p-6">
+            <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
+              <Icon name="check" className="w-8 h-8" />
+            </div>
+            <h3 className="text-xl font-bold dark:text-white">¡Transacción confirmada!</h3>
+            <p className="text-slate-600 dark:text-gray-400 my-2 text-sm">
+              Se registraron <strong>{result?.applied ?? 0}</strong> novedades
+              {result?.createdWorkers ? ` y se crearon ${result.createdWorkers} trabajador(es)` : ''}.
+            </p>
+            {(result?.remainingErrors ?? 0) > 0 && (
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+                {result?.remainingErrors} fila(s) no importadas quedaron guardadas en la bandeja de corrección.
+              </div>
+            )}
+            <div className="flex flex-col gap-2 mt-4">
+              {(result?.remainingErrors ?? 0) > 0 && (
+                <Button onClick={() => { setShowResultModal(false); setStep('unimported'); }}>
+                  Editar {result?.remainingErrors} pendiente(s) ahora
+                </Button>
+              )}
+              <Button variant={(result?.remainingErrors ?? 0) > 0 ? 'secondary' : 'primary'} onClick={resetFlow}>
+                Volver al importador
+              </Button>
+            </div>
+          </div>
+        </BaseModal>
+
+        <OutlookAiPreview
+          sourceType={aiSession.sourceType}
+          sourceName={aiSession.sourceName}
+          rawText={aiSession.rawText}
+          initialRows={aiSession.rows}
+          detectedSection={aiSession.detectedSection}
+          dominantPeriod={aiSession.dominantPeriod}
+          onCancel={resetFlow}
+          onSaveUnimported={rejected => {
+            const converted: AttendanceImportRow[] = rejected.map((r, i) => ({
+              kind: 'attendance',
+              id: `pend-ai-${Date.now()}-${i}`,
+              index: r.lineNumber,
+              rawName: r.workerName,
+              rawRut: r.rut,
+              rawDate: r.dateKey,
+              rawStatus: r.rawNovelty || r.reason || r.typeCode,
+              rawComment: r.comment || undefined,
+              dateKey: r.dateKey || undefined,
+              parsedStatus: r.status,
+              workerId: r.workerId,
+              workerName: r.workerName,
+              status: 'error',
+              errors: r.issues.length > 0 ? r.issues : ['Pendiente de revisión manual'],
+            }));
+            setUnimportedRows(prev => [...prev, ...converted]);
+          }}
+          onCommitted={summary => {
+            setResult({
+              applied: summary.accepted,
+              remainingErrors: summary.unimportedCount,
+              kind: 'attendance',
+              createdWorkers: summary.createdWorkers,
+            });
+            setShowResultModal(true);
+          }}
+        />
+      </div>
+    );
+  }
+
   if (step === 'upload') {
     return (
-      <div className="p-6 max-w-4xl mx-auto animate-fadeIn space-y-6">
+      <div className="p-6 max-w-5xl mx-auto animate-fadeIn space-y-6">
         {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+
+        <ConfirmationModal
+          isOpen={!!rollbackTargetId}
+          title="Revertir importación (Rollback)"
+          message="Esta acción restaurará las marcas previas a la importación y eliminará los registros nuevos de este lote en una transacción segura. ¿Deseas continuar?"
+          confirmText="Sí, revertir lote"
+          type="warning"
+          isLoading={isRollingBack}
+          onConfirm={() => void handleRollback()}
+          onCancel={() => setRollbackTargetId(null)}
+        />
 
         {unimportedRows.length > 0 && (
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
@@ -481,22 +660,179 @@ export const ImportsView = () => {
           </div>
         )}
 
-        <Card className={`p-10 text-center border-2 border-dashed transition-all ${dragActive ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-slate-300 dark:border-gray-700'}`}>
-          <div onDragEnter={handleDrag} onDragLeave={handleDrag} onDragOver={handleDrag} onDrop={handleDrop} className="py-12">
-            <Icon name="upload" className="w-16 h-16 mx-auto text-indigo-500 mb-4" />
-            <h3 className="text-2xl font-bold dark:text-white">Importación inteligente</h3>
-            <p className="text-slate-500 my-3 max-w-xl mx-auto">
-              Sube un Excel (<span className="font-semibold">.xlsx</span>) o <span className="font-semibold">.csv</span> y el sistema detecta hojas, encabezados, fechas, trabajadores y ausencias. Si alguna fila falla, podrás editarla directo en la vista previa o en la cola de pendientes.
-            </p>
-            <p className="text-xs text-slate-400 mb-6">Formatos: .xlsx, .csv (UTF-8 / Excel Windows) · máx. 5 MB</p>
-            <label className="cursor-pointer inline-block">
-              <input type="file" className="hidden" accept=".xlsx,.csv" onChange={handleFileChange} />
-              <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
-                {isProcessing ? 'Analizando…' : 'Seleccionar archivo'}
-              </span>
-            </label>
+        {/* Modalidades */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-black dark:text-white">Importador Inteligente Outlook & Archivos</h2>
+            <p className="text-sm text-slate-500">Procesa correos pegados de Outlook, tablas Excel/CSV, PDF, Word y archivos de correo con validación IA y rollback transaccional.</p>
           </div>
-        </Card>
+          <div className="flex bg-slate-100 dark:bg-gray-800 p-1 rounded-xl border border-slate-200 dark:border-gray-700">
+            <button
+              type="button"
+              onClick={() => setUploadTab('files')}
+              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'files' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+            >
+              <Icon name="upload" className="w-4 h-4" /> Archivos (XLSX/CSV/PDF/EML/MSG)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadTab('outlook')}
+              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'outlook' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+            >
+              <Icon name="mail" className="w-4 h-4" /> Pegar Correo Outlook (IA)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadTab('history')}
+              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'history' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+            >
+              <Icon name="history" className="w-4 h-4" /> Auditoría ({importBatches.length})
+            </button>
+          </div>
+        </div>
+
+        {uploadTab === 'outlook' && (
+          <Card className="p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-lg dark:text-white">Pegado directo desde Outlook</h3>
+                <p className="text-xs text-slate-500">
+                  Pega el cuerpo del correo (fechas sueltas, rangos, RUT con distintos formatos, retiros con hora, licencias L/M, permisos, atrasos o tablas copiadas).
+                </p>
+              </div>
+              <label className="text-xs font-bold text-slate-500 flex items-center gap-2">
+                Sección por defecto (opcional):
+                <select
+                  value={outlookDefaultSection}
+                  onChange={e => setOutlookDefaultSection(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-normal"
+                >
+                  <option value="">Detectar automático</option>
+                  {sections.map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+            </div>
+            <textarea
+              value={outlookText}
+              onChange={e => setOutlookText(e.target.value)}
+              rows={12}
+              placeholder={'Ejemplo:\nAsistencia sellado noviembre 2026.\n02-11-2026\nJonathan Fernández       RUT: 18.031.944-1     L / M\nLuis Apablaza   RUT: 10.445.448-8     S / Aviso\nSergio Astorga    RUT: 15.079.703-9     Se retira a las 07:46 horas'}
+              className="w-full p-4 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900 dark:text-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <div className="flex flex-wrap justify-between items-center gap-3">
+              <span className="text-xs text-slate-400">
+                La IA propondrá correcciones y detectará duplicados/conflictos sin alterar la base de datos hasta que confirmes.
+              </span>
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={() => setOutlookText('')} disabled={!outlookText}>Limpiar</Button>
+                <Button onClick={handleAnalyzeOutlookPaste} icon="check">Analizar con IA y previsualizar</Button>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        {uploadTab === 'files' && (
+          <>
+            <Card className={`p-10 text-center border-2 border-dashed transition-all ${dragActive ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-slate-300 dark:border-gray-700'}`}>
+              <div onDragEnter={handleDrag} onDragLeave={handleDrag} onDragOver={handleDrag} onDrop={handleDrop} className="py-10">
+                <Icon name="upload" className="w-16 h-16 mx-auto text-indigo-500 mb-4" />
+                <h3 className="text-2xl font-bold dark:text-white">Importación multi-formato con IA</h3>
+                <p className="text-slate-500 my-3 max-w-xl mx-auto text-sm">
+                  Sube planillas (<span className="font-semibold">.xlsx, .xls, .csv</span>), documentos (<span className="font-semibold">.pdf, .docx, .txt</span>) o correos exportados de Outlook (<span className="font-semibold">.eml, .msg</span> con adjuntos).
+                </p>
+                <p className="text-xs text-slate-400 mb-6">Máx. 5 MB · Detección de hojas, encabezados, tablas, correos y adjuntos</p>
+                <label className="cursor-pointer inline-block">
+                  <input type="file" className="hidden" accept=".xlsx,.xls,.csv,.pdf,.docx,.txt,.eml,.msg" onChange={handleFileChange} />
+                  <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                    {isProcessing ? 'Analizando…' : 'Seleccionar archivo'}
+                  </span>
+                </label>
+              </div>
+            </Card>
+
+            {extractedAttachments.length > 0 && (
+              <Card className="p-4 border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-900/10">
+                <p className="text-xs font-bold text-indigo-900 dark:text-indigo-200 mb-2">
+                  Adjuntos extraídos del correo ({extractedAttachments.length}):
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {extractedAttachments.map((att, idx) => (
+                    <Button
+                      key={idx}
+                      size="sm"
+                      variant="secondary"
+                      icon="file"
+                      onClick={() => {
+                        const copy = new Uint8Array(att.content.byteLength);
+                        copy.set(att.content);
+                        void processBuffer(att.filename, copy.buffer);
+                      }}
+                    >
+                      Procesar: {att.filename}
+                    </Button>
+                  ))}
+                </div>
+              </Card>
+            )}
+          </>
+        )}
+
+        {uploadTab === 'history' && (
+          <Card className="overflow-hidden">
+            <div className="p-4 border-b border-slate-100 dark:border-gray-700 flex items-center justify-between">
+              <h3 className="font-bold dark:text-white">Historial y auditoría de importaciones</h3>
+              <span className="text-xs text-slate-500">{importBatches.length} lote(s)</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 dark:bg-gray-900 text-slate-500 uppercase font-bold">
+                  <tr>
+                    <th className="p-3">Fecha</th>
+                    <th className="p-3">Origen / Archivo</th>
+                    <th className="p-3">Usuario</th>
+                    <th className="p-3 text-center">Aceptados</th>
+                    <th className="p-3 text-center">Rechazados</th>
+                    <th className="p-3 text-center">Editados / Nuevos</th>
+                    <th className="p-3">Estado</th>
+                    <th className="p-3 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
+                  {importBatches.map(b => (
+                    <tr key={b.id}>
+                      <td className="p-3 text-slate-500 whitespace-nowrap">{new Date(b.createdAt).toLocaleString('es-CL')}</td>
+                      <td className="p-3">
+                        <div className="font-bold dark:text-white">{b.sourceName}</div>
+                        <div className="text-[10px] text-slate-400">{b.sourceType}</div>
+                      </td>
+                      <td className="p-3 dark:text-gray-300">{b.importedBy ?? 'sistema'}</td>
+                      <td className="p-3 text-center font-bold text-emerald-600">{b.acceptedCount}</td>
+                      <td className="p-3 text-center text-red-500">{b.rejectedCount}</td>
+                      <td className="p-3 text-center text-slate-500">{b.modifiedCount} / +{b.createdWorkersCount} trab.</td>
+                      <td className="p-3">
+                        <Badge className={b.status === 'ROLLED_BACK' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'}>
+                          {b.status === 'ROLLED_BACK' ? 'Revertido' : 'Aplicado'}
+                        </Badge>
+                      </td>
+                      <td className="p-3 text-right">
+                        {b.status === 'APPLIED' && user?.role === UserRole.ADMIN && (
+                          <Button size="sm" variant="danger" icon="undo" onClick={() => setRollbackTargetId(b.id)}>
+                            Rollback
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {importBatches.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="p-8 text-center text-slate-400">Aún no se han registrado lotes importados.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
       </div>
     );
   }

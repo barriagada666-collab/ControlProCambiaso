@@ -1,15 +1,16 @@
 import React, { useEffect, useId, useRef } from 'react';
 
 type IconName =
-  | 'check' | 'chart' | 'users' | 'upload' | 'history' | 'logout' | 'moon' | 'sun'
+  | 'check' | 'chart' | 'users' | 'upload' | 'download' | 'history' | 'logout' | 'moon' | 'sun'
   | 'bell' | 'plus' | 'edit' | 'archive' | 'refresh' | 'camera' | 'search'
-  | 'chevronLeft' | 'chevronRight' | 'menu' | 'trendingDown' | 'grid' | 'list' | 'alert';
+  | 'chevronLeft' | 'chevronRight' | 'menu' | 'trendingDown' | 'grid' | 'list' | 'alert' | 'mail' | 'undo' | 'file';
 
 const ICON_PATHS: Record<IconName, string> = {
   check: 'M5 13l4 4L19 7',
   chart: 'M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z',
   users: 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z',
   upload: 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12',
+  download: 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4',
   history: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
   logout: 'M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1',
   moon: 'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z',
@@ -28,6 +29,9 @@ const ICON_PATHS: Record<IconName, string> = {
   grid: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z',
   list: 'M4 6h16M4 12h16M4 18h16',
   alert: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z',
+  mail: 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
+  undo: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6',
+  file: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
 };
 
 export const Icon = ({ name, className }: { name: string; className?: string }) => {
@@ -121,15 +125,15 @@ export const Input = ({ label, error, icon, className = '', id, ...props }: Inpu
   );
 };
 
-export interface CardProps {
+export interface CardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'title'> {
   children: React.ReactNode;
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
   className?: string;
 }
 
-export const Card = ({ children, title, subtitle, className = '' }: CardProps) => (
-  <div className={`bg-white dark:bg-gray-800 rounded-3xl shadow-xs border border-slate-100 dark:border-gray-700 ${className}`}>
+export const Card = ({ children, title, subtitle, className = '', ...props }: CardProps) => (
+  <div {...props} className={`bg-white dark:bg-gray-800 rounded-3xl shadow-xs border border-slate-100 dark:border-gray-700 ${className}`}>
     {(title || subtitle) && (
       <div className="px-6 py-4 border-b border-slate-50 dark:border-gray-700">
         {title && <h3 className="font-bold text-lg text-slate-800 dark:text-white">{title}</h3>}
@@ -234,9 +238,22 @@ export interface ConfirmationModalProps {
   onConfirm: () => void;
   onCancel: () => void;
   type?: 'danger' | 'warning' | 'info';
+  confirmText?: string;
+  cancelText?: string;
+  isLoading?: boolean;
 }
 
-export const ConfirmationModal = ({ isOpen, title, message, onConfirm, onCancel, type = 'danger' }: ConfirmationModalProps) => {
+export const ConfirmationModal = ({
+  isOpen,
+  title,
+  message,
+  onConfirm,
+  onCancel,
+  type = 'danger',
+  confirmText = 'Confirmar',
+  cancelText = 'Cancelar',
+  isLoading = false,
+}: ConfirmationModalProps) => {
   const onCancelRef = useRef(onCancel);
   useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
@@ -267,8 +284,8 @@ export const ConfirmationModal = ({ isOpen, title, message, onConfirm, onCancel,
           <h3 className="text-xl font-black text-slate-800 dark:text-white mb-2">{title}</h3>
           <p className="text-sm text-slate-500 dark:text-gray-400 mb-6 leading-relaxed">{message}</p>
           <div className="flex gap-3">
-            <button type="button" onClick={onCancel} className="flex-1 py-3 text-slate-600 dark:text-gray-300 font-bold hover:bg-slate-50 dark:hover:bg-gray-700 rounded-xl transition-colors">Cancelar</button>
-            <button type="button" onClick={onConfirm} className={`flex-1 py-3 text-white font-bold rounded-xl shadow-md transition-transform active:scale-95 ${styles.btn}`}>Confirmar</button>
+            <button type="button" disabled={isLoading} onClick={onCancel} className="flex-1 py-3 text-slate-600 dark:text-gray-300 font-bold hover:bg-slate-50 dark:hover:bg-gray-700 rounded-xl transition-colors disabled:opacity-50">{cancelText}</button>
+            <button type="button" disabled={isLoading} onClick={onConfirm} className={`flex-1 py-3 text-white font-bold rounded-xl shadow-md transition-transform active:scale-95 disabled:opacity-50 ${styles.btn}`}>{isLoading ? 'Procesando…' : confirmText}</button>
           </div>
         </div>
       </div>

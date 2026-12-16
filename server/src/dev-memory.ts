@@ -6,6 +6,7 @@ import { runMigrations } from './db/migrate';
 import * as schema from './db/schema';
 import { buildApp } from './app';
 import type { AppDb } from './db/client';
+import { ensureDefaultCatalog } from './modules/catalog/repository';
 import { ensureSection } from './modules/sections/repository';
 
 const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
@@ -34,6 +35,7 @@ await runMigrations({
 const db = drizzle(client, { schema });
 const typedDb = db as unknown as AppDb;
 for (const section of DEFAULT_SECTIONS) await ensureSection(typedDb, section);
+await ensureDefaultCatalog(typedDb);
 const app = await buildApp({ db: typedDb, config, logger: true });
 
 const shutdown = async (): Promise<void> => {
