@@ -154,7 +154,20 @@ export const registerIdentityRoutes = async (
   // -------------------------------------------------------------------------
   app.post(
     '/api/v1/auth/login',
-    { schema: { tags: ['auth'], summary: 'Iniciar sesión y emitir tokens' } },
+    {
+      schema: {
+        tags: ['auth'],
+        summary: 'Iniciar sesión y emitir tokens',
+        body: {
+          type: 'object',
+          required: ['username', 'password'],
+          properties: {
+            username: { type: 'string', description: 'Nombre de usuario' },
+            password: { type: 'string', description: 'Contraseña' },
+          },
+        },
+      },
+    },
     async (request) => {
       const input = loginSchema.parse(request.body);
       const user = await repo.findByUsername(input.username);
@@ -203,7 +216,17 @@ export const registerIdentityRoutes = async (
 
   app.post(
     '/api/v1/auth/refresh',
-    { schema: { tags: ['auth'], summary: 'Renovar tokens (rotación de refresh token)' } },
+    {
+      schema: {
+        tags: ['auth'],
+        summary: 'Renovar tokens (rotación de refresh token)',
+        body: {
+          type: 'object',
+          required: ['refreshToken'],
+          properties: { refreshToken: { type: 'string', description: 'Refresh token vigente' } },
+        },
+      },
+    },
     async (request) => {
       const { refreshToken } = refreshSchema.parse(request.body);
       const stored = await repo.findRefreshToken(sha256(refreshToken));
@@ -243,7 +266,18 @@ export const registerIdentityRoutes = async (
     '/api/v1/auth/change-password',
     {
       preHandler: requirePermission('auth:read'),
-      schema: { tags: ['auth'], summary: 'Cambiar la propia contraseña' },
+      schema: {
+        tags: ['auth'],
+        summary: 'Cambiar la propia contraseña',
+        body: {
+          type: 'object',
+          required: ['currentPassword', 'newPassword'],
+          properties: {
+            currentPassword: { type: 'string', description: 'Contraseña actual' },
+            newPassword: { type: 'string', description: 'Contraseña nueva (mínimo 10 caracteres, con letra y número)' },
+          },
+        },
+      },
     },
     async (request) => {
       const actor = actorOf(request);
