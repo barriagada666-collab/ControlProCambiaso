@@ -1,7 +1,9 @@
 import { APP_CONFIG } from '../config/appConfig';
 import {
-  AttendanceCatalogItem, AttendanceData, AttendanceHistoryEntry, AttendanceRecord,
-  AttendanceStatus, ImportBatchAudit, SectionItem, UserRole, Worker,
+  AdminAuditSummary, AiConfigSummary, AppUserItem, AttendanceCatalogItem, AttendanceData,
+  AttendanceHistoryEntry, AttendanceRecord, AttendanceStatus, ImportBatchAudit,
+  RolePermissionsMap, SectionItem, SubqParseResponse, SubqTestResult,
+  SystemParameters, UserRole, Worker,
 } from '../types/domain';
 import { logEvent } from '../utils/logger';
 
@@ -44,6 +46,7 @@ interface ApiAttendanceDto {
 interface ApiSectionDto {
   id: string;
   name: string;
+  color?: string;
 }
 
 const apiUrl = (path: string): string => `${APP_CONFIG.apiBaseUrl}${path}`;
@@ -185,7 +188,7 @@ export const fetchInitialBackendData = async (token: string): Promise<{
   return {
     workers: allWorkers.map(toWorker),
     sections: sectionsList.map(s => s.name),
-    sectionItems: sectionsList.map(s => ({ id: s.id, name: s.name })),
+    sectionItems: sectionsList.map(s => ({ id: s.id, name: s.name, color: s.color })),
     catalog: catalogRows,
     attendance,
     importBatches: batchRows,
@@ -277,23 +280,30 @@ export const toggleWorkerActiveApi = async (
   return toWorker(updated);
 };
 
-export const createSectionApi = async (token: string, name: string): Promise<SectionItem> => {
+export const createSectionApi = async (token: string, name: string, color?: string): Promise<SectionItem> => {
   const created = await requestJson<ApiSectionDto>('/api/sections', {
     method: 'POST',
     token,
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...(color ? { color } : {}) }),
   });
-  return { id: created.id, name: created.name };
+  return { id: created.id, name: created.name, color: created.color };
 };
 
-export const renameSectionApi = async (token: string, id: string, name: string): Promise<SectionItem> => {
+export const updateSectionApi = async (
+  token: string,
+  id: string,
+  patch: { name?: string; color?: string }
+): Promise<SectionItem> => {
   const updated = await requestJson<ApiSectionDto>(`/api/sections/${id}`, {
     method: 'PATCH',
     token,
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(patch),
   });
-  return { id: updated.id, name: updated.name };
+  return { id: updated.id, name: updated.name, color: updated.color };
 };
+
+export const renameSectionApi = async (token: string, id: string, name: string): Promise<SectionItem> =>
+  updateSectionApi(token, id, { name });
 
 export const deleteSectionApi = async (token: string, id: string): Promise<void> => {
   await requestJson<void>(`/api/sections/${id}`, {
@@ -344,7 +354,7 @@ export const bulkDeleteAttendanceApi = async (
 
 export const fetchSectionsApi = async (token: string): Promise<SectionItem[]> => {
   const list = await requestJson<ApiSectionDto[]>('/api/sections', { token });
-  return list.map(s => ({ id: s.id, name: s.name }));
+  return list.map(s => ({ id: s.id, name: s.name, color: s.color }));
 };
 
 export interface AttendanceWriteExtras {
@@ -471,7 +481,7 @@ export const toggleCatalogApi = async (token: string, id: string): Promise<Atten
   });
 
 export interface CommitImportPayload {
-  sourceType: 'OUTLOOK_TEXT' | 'FILE_XLSX' | 'FILE_XLS' | 'FILE_CSV' | 'FILE_PDF' | 'FILE_DOCX' | 'FILE_TXT' | 'FILE_EML' | 'FILE_MSG';
+  sourceType: 'OUTLOOK_TEXT' | 'FILE_XLSX' | 'FILE_XLS' | 'FILE_CSV' | 'FILE_PDF' | 'FILE_DOCX' | 'FILE_DOC' | 'FILE_TXT' | 'FILE_EML' | 'FILE_MSG';
   sourceName: string;
   rawExcerpt?: string;
   rejectedCount: number;
@@ -541,4 +551,111 @@ export const restoreBackupApi = async (
     method: 'POST',
     token,
     body: JSON.stringify(payload),
+  });
+
+export const fetchParametersApi = async (token: string): Promise<{
+  system: SystemParameters;
+  reasons: string[];
+  rolePermissions: RolePermissionsMap;
+}> => requestJson('/api/parameters', { token });
+
+export const saveReasonsParameterApi = async (token: string, reasons: string[]): Promise<{ reasons: string[] }> =>
+  requestJson('/api/parameters/reasons', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(reasons),
+  });
+
+export const saveSystemParameterApi = async (token: string, system: SystemParameters): Promise<{ system: SystemParameters }> =>
+  requestJson('/api/parameters/system', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(system),
+  });
+
+export const saveRolePermissionsApi = async (
+  token: string,
+  rolePermissions: RolePermissionsMap
+): Promise<{ rolePermissions: RolePermissionsMap }> =>
+  requestJson('/api/parameters/rolePermissions', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(rolePermissions),
+  });
+
+export const fetchUsersApi = async (token: string): Promise<AppUserItem[]> =>
+  requestJson('/api/users', { token });
+
+export const createUserApi = async (
+  token: string,
+  input: { username: string; name: string; role: UserRole; active?: boolean }
+): Promise<AppUserItem> =>
+  requestJson('/api/users', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(input),
+  });
+
+export const updateUserApi = async (
+  token: string,
+  id: string,
+  patch: { name?: string; role?: UserRole; active?: boolean }
+): Promise<AppUserItem> =>
+  requestJson(`/api/users/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(patch),
+  });
+
+export const toggleUserActiveApi = async (token: string, id: string): Promise<AppUserItem> =>
+  requestJson(`/api/users/${id}/toggle`, {
+    method: 'POST',
+    token,
+  });
+
+export const fetchAdminAuditApi = async (token: string): Promise<AdminAuditSummary> =>
+  requestJson('/api/admin/audit', { token });
+
+export const fetchAiStatusApi = async (token: string): Promise<AiConfigSummary> =>
+  requestJson('/api/ai/status', { token });
+
+export const fetchAiConfigApi = async (token: string): Promise<AiConfigSummary> =>
+  requestJson('/api/ai/config', { token });
+
+export const saveAiConfigApi = async (
+  token: string,
+  input: { apiKey?: string; model?: string; endpointUrl?: string; enabled?: boolean }
+): Promise<AiConfigSummary> =>
+  requestJson('/api/ai/config', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(input),
+  });
+
+export const deleteAiConfigApi = async (token: string): Promise<AiConfigSummary> =>
+  requestJson('/api/ai/config', {
+    method: 'DELETE',
+    token,
+  });
+
+export const testAiConnectionApi = async (
+  token: string,
+  input: { apiKey?: string; model?: string; endpointUrl?: string; timeoutMs?: number } = {}
+): Promise<SubqTestResult> =>
+  requestJson('/api/ai/test', {
+    method: 'POST',
+    token,
+    timeoutMs: Math.max((input.timeoutMs ?? 12_000) + 3_000, 15_000),
+    body: JSON.stringify(input),
+  });
+
+export const parseWithSubqApi = async (
+  token: string,
+  input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number; timeoutMs?: number }
+): Promise<SubqParseResponse> =>
+  requestJson('/api/ai/parse', {
+    method: 'POST',
+    token,
+    timeoutMs: Math.max((input.timeoutMs ?? 25_000) + 4_000, 30_000),
+    body: JSON.stringify(input),
   });

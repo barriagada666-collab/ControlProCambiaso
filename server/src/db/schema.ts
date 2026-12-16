@@ -3,10 +3,11 @@ import {
   boolean, check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid, varchar,
 } from 'drizzle-orm/pg-core';
 
-/** Catálogo de secciones / áreas de la empresa. */
+/** Catálogo de secciones / áreas de la empresa con color único consistente. */
 export const sections = pgTable('sections', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: varchar('name', { length: 80 }).notNull(),
+  color: varchar('color', { length: 20 }).notNull().default('#0284c7'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   uniqueIndex('sections_name_uq').on(table.name),
@@ -129,6 +130,44 @@ export const importBatches = pgTable('import_batches', {
   check('import_batches_status_check', sql`${table.status} in ('APPLIED', 'ROLLED_BACK')`),
 ]);
 
+/** Usuarios administrables del sistema. */
+export const appUsers = pgTable('app_users', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  username: varchar('username', { length: 80 }).notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  role: varchar('role', { length: 20 }).notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  uniqueIndex('app_users_username_lower_uq').on(sql`lower(${table.username})`),
+  check('app_users_role_check', sql`${table.role} in ('ADMIN', 'SUPERVISOR', 'VIEWER')`),
+]);
+
+/** Parámetros del sistema, motivos frecuentes y matriz de permisos por rol. */
+export const appParameters = pgTable('app_parameters', {
+  key: varchar('key', { length: 60 }).primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: varchar('updated_by', { length: 80 }),
+});
+
+/** Configuración cifrada de motores IA externos (SubQ Savant 1.4). */
+export const aiIntegrations = pgTable('ai_integrations', {
+  provider: varchar('provider', { length: 40 }).primaryKey(),
+  model: varchar('model', { length: 80 }).notNull().default('subq-savant-1.4'),
+  endpointUrl: varchar('endpoint_url', { length: 255 }).notNull().default('https://api.subq.ai/v1'),
+  encryptedApiKey: text('encrypted_api_key'),
+  keyHint: varchar('key_hint', { length: 32 }),
+  enabled: boolean('enabled').notNull().default(true),
+  lastStatus: varchar('last_status', { length: 40 }).notNull().default('UNCONFIGURED'),
+  lastLatencyMs: integer('last_latency_ms'),
+  lastTestedAt: timestamp('last_tested_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: varchar('updated_by', { length: 80 }),
+});
+
 export type SectionRow = typeof sections.$inferSelect;
 export type AttendanceTypeRow = typeof attendanceTypes.$inferSelect;
 export type NewAttendanceTypeRow = typeof attendanceTypes.$inferInsert;
@@ -138,3 +177,6 @@ export type AttendanceRow = typeof attendanceRecords.$inferSelect;
 export type NewAttendanceRow = typeof attendanceRecords.$inferInsert;
 export type AttendanceHistoryRow = typeof attendanceHistory.$inferSelect;
 export type ImportBatchRow = typeof importBatches.$inferSelect;
+export type AppUserRow = typeof appUsers.$inferSelect;
+export type AppParameterRow = typeof appParameters.$inferSelect;
+export type AiIntegrationRow = typeof aiIntegrations.$inferSelect;

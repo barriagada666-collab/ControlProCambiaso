@@ -1,14 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { Badge, Button, ConfirmationModal, Icon } from '../../components/common/UiComponents';
+import { Badge, BaseModal, Button, ConfirmationModal, Icon } from '../../components/common/UiComponents';
 import { useApp } from '../../context/AppContext';
 import { formatDateKey } from '../../utils/dateUtils';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
+import { getSectionColor } from '../../utils/sectionColors';
 import type { SupportedSourceType } from './fileExtractors';
 import {
   type ImportClassification,
   type SmartImportRow,
   revalidateSmartRows,
 } from './outlookAiParser';
+
+export interface AiEngineMeta {
+  engine: 'subq' | 'local';
+  model?: string;
+  latencyMs?: number;
+  rawJson?: unknown;
+}
 
 interface OutlookAiPreviewProps {
   sourceType: SupportedSourceType;
@@ -17,6 +25,7 @@ interface OutlookAiPreviewProps {
   initialRows: SmartImportRow[];
   detectedSection?: string;
   dominantPeriod?: { year: number; month: number };
+  aiEngineMeta?: AiEngineMeta;
   onCancel: () => void;
   onCommitted: (summary: { accepted: number; rejected: number; createdWorkers: number; unimportedCount: number }) => void;
   onSaveUnimported: (rows: SmartImportRow[]) => void;
@@ -38,15 +47,17 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
   initialRows,
   detectedSection,
   dominantPeriod,
+  aiEngineMeta,
   onCancel,
   onCommitted,
   onSaveUnimported,
 }) => {
-  const { workers, attendance, sections, catalog, commitSmartImport } = useApp();
+  const { workers, attendance, sections, sectionItems, catalog, commitSmartImport } = useApp();
   const [rows, setRows] = useState<SmartImportRow[]>(initialRows);
   const [filter, setFilter] = useState<'ALL' | ImportClassification>('ALL');
   const [search, setSearch] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [jsonModalOpen, setJsonModalOpen] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -226,6 +237,32 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
         onCancel={() => setConfirmOpen(false)}
       />
 
+      <BaseModal
+        isOpen={jsonModalOpen}
+        onClose={() => setJsonModalOpen(false)}
+        title={`JSON estructurado — ${aiEngineMeta?.engine === 'subq' ? `SubQ ${aiEngineMeta.model ?? 'subq-savant-1.4'}` : 'Motor estructural local'}`}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void navigator.clipboard?.writeText(
+                  JSON.stringify(aiEngineMeta?.rawJson ?? revalidated.rows, null, 2)
+                );
+              }}
+            >
+              Copiar JSON
+            </Button>
+            <Button size="sm" onClick={() => setJsonModalOpen(false)}>Cerrar</Button>
+          </div>
+        }
+      >
+        <pre className="max-h-96 overflow-auto p-3 rounded-xl bg-slate-900 text-emerald-300 text-[11px] font-mono leading-relaxed">
+          {JSON.stringify(aiEngineMeta?.rawJson ?? { rows: revalidated.rows }, null, 2)}
+        </pre>
+      </BaseModal>
+
       <datalist id="ai-sections-list">
         {sections.map(s => <option key={s} value={s} />)}
       </datalist>
@@ -234,8 +271,17 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
       <div className="bg-white dark:bg-gray-800 p-4 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-black dark:text-white">Previsualización inteligente — {sourceName}</h2>
+              {aiEngineMeta?.engine === 'subq' ? (
+                <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">
+                  SubQ {aiEngineMeta.model ?? 'subq-savant-1.4'}{aiEngineMeta.latencyMs != null ? ` · ${aiEngineMeta.latencyMs} ms` : ''}
+                </Badge>
+              ) : (
+                <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                  Validación estructural local
+                </Badge>
+              )}
               {detectedSection && (
                 <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">
                   Sección detectada: {detectedSection}
@@ -248,10 +294,13 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              La IA analizó fechas, RUT, nombres, motivos y conflictos contra la base de datos sin modificar nada automáticamente. Edita, resuelve o confirma abajo.
+              Revisa fechas, RUT, nombres, motivos y conflictos contra la base de datos. Nada se guarda sin tu confirmación.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" icon="file" onClick={() => setJsonModalOpen(true)}>
+              Ver JSON
+            </Button>
             <Button size="sm" variant="soft" onClick={applyAllAiSuggestions}>Aplicar sugerencias IA</Button>
             {revalidated.summary.NEW > 0 && (
               <Button size="sm" variant="secondary" onClick={enableAllNewWorkers}>
@@ -382,14 +431,20 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
                       </button>
                     )}
                   </td>
-                  <td className="p-2 min-w-[120px]">
-                    <input
-                      type="text"
-                      list="ai-sections-list"
-                      value={row.section}
-                      onChange={e => updateRow(row.id, { section: e.target.value })}
-                      className="w-full px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
-                    />
+                  <td className="p-2 min-w-[130px]">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: getSectionColor(row.section, sectionItems) }}
+                      />
+                      <input
+                        type="text"
+                        list="ai-sections-list"
+                        value={row.section}
+                        onChange={e => updateRow(row.id, { section: e.target.value })}
+                        className="w-full px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                      />
+                    </div>
                   </td>
                   <td className="p-2 min-w-[140px]">
                     <input

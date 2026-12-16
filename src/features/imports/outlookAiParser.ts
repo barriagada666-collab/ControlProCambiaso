@@ -1,5 +1,5 @@
 import type {
-  AttendanceCatalogItem, AttendanceData, AttendanceStatus, Worker,
+  AttendanceCatalogItem, AttendanceData, AttendanceStatus, SubqExtractedRecord, Worker,
 } from '../../types/domain';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { isValidDateKey } from '../../utils/dateUtils';
@@ -978,4 +978,95 @@ const summarizeOutlookResult = (
   };
   for (const r of rows) summary[r.classification]++;
   return { rows, detectedSection, dominantPeriod, summary };
+};
+
+const VALID_STATUS_SET = new Set<string>(['PRESENT', 'ABSENT', 'LATE', 'LICENSE', 'VACATION', 'PERMIT']);
+
+/** Convierte la respuesta JSON de SubQ Savant 1.4 a filas editables validadas contra la BD. */
+export const buildSmartRowsFromSubq = (
+  subqRecords: SubqExtractedRecord[],
+  workers: Worker[],
+  attendance: AttendanceData,
+  catalog: AttendanceCatalogItem[],
+  defaultSection?: string
+): OutlookParseResult => {
+  const draftRows: SmartImportRow[] = [];
+  const workersByRut = new Map(workers.map(w => [cleanRut(w.rut), w]));
+  const workersByName = new Map(workers.map(w => [normalize(w.name), w]));
+
+  let lineCounter = 1;
+  for (const item of subqRecords) {
+    const startKey = isValidDateKey(item.dateStart) ? item.dateStart : (isValidDateKey(item.date) ? item.date : '');
+    const endKey = isValidDateKey(item.dateEnd) ? item.dateEnd : startKey;
+    const expandedDates =
+      startKey && endKey && startKey <= endKey
+        ? expandSmallRange(startKey, endKey, 60)
+        : [isValidDateKey(item.date) ? item.date : ''];
+
+    const rutClean = cleanRut(item.rut);
+    const nameKey = normalize(item.workerName);
+    const matchedWorker =
+      (rutClean ? workersByRut.get(rutClean) : undefined) ??
+      (nameKey ? workersByName.get(nameKey) : undefined);
+
+    const matchedCat =
+      catalog.find(c => c.code.toUpperCase() === item.typeCode.trim().toUpperCase()) ??
+      catalog.find(c => normalize(c.name) === normalize(item.typeName)) ??
+      catalog.find(c => c.shortCode.toUpperCase() === item.typeCode.trim().toUpperCase());
+
+    const resolvedStatus: AttendanceStatus =
+      matchedCat?.baseStatus ??
+      (VALID_STATUS_SET.has(item.status.toUpperCase())
+        ? (item.status.toUpperCase() as AttendanceStatus)
+        : ('ABSENT' as AttendanceStatus));
+
+    const resolvedTypeCode = matchedCat?.code ?? resolvedStatus;
+    const rutInfo = getRutError(item.rut);
+    const formattedRut = matchedWorker?.rut ?? (!rutInfo && item.rut ? formatRut(item.rut) : item.rut);
+    const resolvedSection = item.section.trim() || matchedWorker?.section || defaultSection || '';
+
+    for (const dateKey of expandedDates) {
+      const issues = [...(item.missingInfo ?? [])];
+      if (!dateKey) issues.push('Fecha ausente o inválida');
+      if (!matchedWorker && rutInfo) issues.push('RUT inválido o trabajador no registrado');
+
+      draftRows.push({
+        id: `subq-${lineCounter}-${dateKey || 'nodate'}`,
+        lineNumber: lineCounter,
+        rawLine: `${item.workerName} | ${item.rut} | ${dateKey} | ${item.typeName || item.status}`,
+        accepted: !matchedWorker ? false : Boolean(dateKey),
+        createNewWorker: false,
+        modified: false,
+        workerId: matchedWorker?.id,
+        workerName: matchedWorker?.name ?? item.workerName,
+        rawWorkerName: item.workerName,
+        rut: formattedRut,
+        rawRut: item.rut,
+        section: resolvedSection,
+        department: matchedWorker?.department,
+        dateKey,
+        rawDate: item.date || item.dateStart || '',
+        typeCode: resolvedTypeCode,
+        status: resolvedStatus,
+        rawNovelty: item.typeName || item.typeCode || item.status,
+        reason: item.reason,
+        comment: item.observations,
+        documentRef: item.documentRef,
+        classification: issues.length > 0 ? 'REQUIRES_REVIEW' : 'VALID',
+        proposedAction: 'Revisar',
+        issues,
+        suggestions: {
+          workerId: matchedWorker?.id,
+          workerName: matchedWorker?.name,
+          rut: matchedWorker?.rut,
+          dateKey: dateKey || undefined,
+          typeCode: resolvedTypeCode,
+          section: matchedWorker?.section ?? (resolvedSection || undefined),
+        },
+      });
+      lineCounter++;
+    }
+  }
+
+  return revalidateSmartRows(draftRows, workers, attendance, catalog);
 };

@@ -13,6 +13,7 @@ export const SOURCE_TYPES = [
   'FILE_CSV',
   'FILE_PDF',
   'FILE_DOCX',
+  'FILE_DOC',
   'FILE_TXT',
   'FILE_EML',
   'FILE_MSG',

@@ -31,8 +31,8 @@ import {
   statusLabel,
   suggestMode,
 } from './importParser';
-import { parseOutlookTextWithAI, type SmartImportRow } from './outlookAiParser';
-import { OutlookAiPreview } from './OutlookAiPreview';
+import { buildSmartRowsFromSubq, parseOutlookTextWithAI, type SmartImportRow } from './outlookAiParser';
+import { OutlookAiPreview, type AiEngineMeta } from './OutlookAiPreview';
 
 const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
   new Promise((resolve, reject) => {
@@ -81,6 +81,7 @@ interface AiSessionState {
   rows: SmartImportRow[];
   detectedSection?: string;
   dominantPeriod?: { year: number; month: number };
+  aiEngineMeta?: AiEngineMeta;
 }
 
 export const ImportsView = () => {
@@ -92,6 +93,8 @@ export const ImportsView = () => {
     sections,
     catalog,
     importBatches,
+    aiConfig,
+    analyzeWithSubq,
     addWorker,
     commitSmartImport,
     rollbackImportBatch,
@@ -101,9 +104,12 @@ export const ImportsView = () => {
   } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
-  const [uploadTab, setUploadTab] = useState<'files' | 'outlook' | 'history'>('files');
+  const [uploadTab, setUploadTab] = useState<'files' | 'outlook' | 'history'>('outlook');
   const [outlookText, setOutlookText] = useState('');
   const [outlookDefaultSection, setOutlookDefaultSection] = useState('');
+  const [preferSubqForFiles, setPreferSubqForFiles] = useState(true);
+  const [subqRunning, setSubqRunning] = useState(false);
+  const [subqError, setSubqError] = useState<string | null>(null);
   const [aiSession, setAiSession] = useState<AiSessionState | null>(null);
   const [extractedAttachments, setExtractedAttachments] = useState<ExtractedAttachment[]>([]);
   const [rollbackTargetId, setRollbackTargetId] = useState<string | null>(null);
@@ -189,12 +195,66 @@ export const ImportsView = () => {
       rows: parsed.rows,
       detectedSection: parsed.detectedSection,
       dominantPeriod: parsed.dominantPeriod,
+      aiEngineMeta: { engine: 'local', rawJson: { sourceName, rows: parsed.rows } },
     });
     setStep('ai_preview');
     return true;
   }, [workers, attendance, catalog, outlookDefaultSection, sections]);
 
+  const runSubqOnText = useCallback(async (
+    rawText: string,
+    sourceType: SupportedSourceType,
+    sourceName: string,
+    defaultSec?: string
+  ): Promise<boolean> => {
+    setSubqError(null);
+    setSubqRunning(true);
+    try {
+      const res = await analyzeWithSubq({
+        text: rawText,
+        sourceType,
+        sourceName,
+      });
+      if (!res.ok) {
+        setSubqError(res.error);
+        showToast(res.error, 'error');
+        return false;
+      }
+      if (res.data.records.length === 0) {
+        setSubqError('SubQ Savant 1.4 procesó el texto pero no identificó novedades estructuradas.');
+        showToast('SubQ Savant 1.4 no detectó registros en el texto.', 'error');
+        return false;
+      }
+      const parsed = buildSmartRowsFromSubq(
+        res.data.records,
+        workers,
+        attendance,
+        catalog,
+        defaultSec || outlookDefaultSection || undefined
+      );
+      setAiSession({
+        sourceType,
+        sourceName,
+        rawText,
+        rows: parsed.rows,
+        detectedSection: parsed.detectedSection,
+        dominantPeriod: parsed.dominantPeriod,
+        aiEngineMeta: {
+          engine: 'subq',
+          model: res.data.model,
+          latencyMs: res.data.latencyMs,
+          rawJson: res.data.rawJson,
+        },
+      });
+      setStep('ai_preview');
+      return true;
+    } finally {
+      setSubqRunning(false);
+    }
+  }, [analyzeWithSubq, workers, attendance, catalog, outlookDefaultSection, showToast]);
+
   const handleAnalyzeOutlookPaste = () => {
+    setSubqError(null);
     if (!outlookText.trim()) {
       showToast('Pega el contenido del correo o tabla de Outlook antes de analizar.', 'error');
       return;
@@ -203,6 +263,14 @@ export const ImportsView = () => {
     if (!ok) {
       showToast('No se detectaron registros de trabajadores/fechas en el texto pegado.', 'error');
     }
+  };
+
+  const handleAnalyzeOutlookWithSubq = async () => {
+    if (!outlookText.trim()) {
+      showToast('Pega el contenido del correo o tabla de Outlook antes de procesar con SubQ.', 'error');
+      return;
+    }
+    await runSubqOnText(outlookText, 'OUTLOOK_TEXT', 'Pegado Outlook (SubQ Savant 1.4)');
   };
 
   const processBuffer = useCallback(async (fileName: string, buffer: ArrayBuffer) => {
@@ -243,6 +311,10 @@ export const ImportsView = () => {
 
       if (extracted.text.trim()) {
         const label = extracted.subject ? `${fileName} (${extracted.subject})` : fileName;
+        if (preferSubqForFiles && aiConfig?.hasApiKey && aiConfig?.enabled) {
+          const okSubq = await runSubqOnText(extracted.text, extracted.sourceType, label);
+          if (okSubq) return;
+        }
         const ok = runAiOnText(extracted.text, extracted.sourceType, label);
         if (ok) return;
       }
@@ -260,11 +332,11 @@ export const ImportsView = () => {
     } finally {
       setIsProcessing(false);
     }
-  }, [applySheetMatrix, runAiOnText, showToast]);
+  }, [applySheetMatrix, runAiOnText, runSubqOnText, preferSubqForFiles, aiConfig, showToast]);
 
   const processFile = useCallback(async (file: File) => {
-    if (!/\.(xlsx|xls|csv|pdf|docx|txt|eml|msg)$/i.test(file.name)) {
-      showToast('Formatos soportados: .xlsx, .xls, .csv, .pdf, .docx, .txt, .eml, .msg', 'error');
+    if (!/\.(xlsx|xls|csv|pdf|docx|doc|txt|eml|msg)$/i.test(file.name)) {
+      showToast('Formatos soportados: .xlsx, .xls, .csv, .pdf, .docx, .doc, .txt, .eml, .msg', 'error');
       return;
     }
     if (file.size > APP_CONFIG.limits.maxImportFileBytes) {
@@ -590,6 +662,7 @@ export const ImportsView = () => {
           initialRows={aiSession.rows}
           detectedSection={aiSession.detectedSection}
           dominantPeriod={aiSession.dominantPeriod}
+          aiEngineMeta={aiSession.aiEngineMeta}
           onCancel={resetFlow}
           onSaveUnimported={rejected => {
             const converted: AttendanceImportRow[] = rejected.map((r, i) => ({
@@ -672,7 +745,7 @@ export const ImportsView = () => {
               onClick={() => setUploadTab('files')}
               className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'files' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
             >
-              <Icon name="upload" className="w-4 h-4" /> Archivos (XLSX/CSV/PDF/EML/MSG)
+              <Icon name="upload" className="w-4 h-4" /> Archivos (XLSX/CSV/PDF/DOC/DOCX/EML/MSG)
             </button>
             <button
               type="button"
@@ -714,18 +787,39 @@ export const ImportsView = () => {
             </div>
             <textarea
               value={outlookText}
-              onChange={e => setOutlookText(e.target.value)}
+              onChange={e => { setOutlookText(e.target.value); setSubqError(null); }}
               rows={12}
               placeholder={'Ejemplo:\nAsistencia sellado noviembre 2026.\n02-11-2026\nJonathan Fernández       RUT: 18.031.944-1     L / M\nLuis Apablaza   RUT: 10.445.448-8     S / Aviso\nSergio Astorga    RUT: 15.079.703-9     Se retira a las 07:46 horas'}
               className="w-full p-4 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900 dark:text-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
+            {subqError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+                <span><strong>Error SubQ Savant 1.4:</strong> {subqError}</span>
+                <Button size="sm" variant="secondary" onClick={handleAnalyzeOutlookPaste}>
+                  Analizar con motor estructural local
+                </Button>
+              </div>
+            )}
             <div className="flex flex-wrap justify-between items-center gap-3">
-              <span className="text-xs text-slate-400">
-                La IA propondrá correcciones y detectará duplicados/conflictos sin alterar la base de datos hasta que confirmes.
-              </span>
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setOutlookText('')} disabled={!outlookText}>Limpiar</Button>
-                <Button onClick={handleAnalyzeOutlookPaste} icon="check">Analizar con IA y previsualizar</Button>
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <Badge color={aiConfig?.hasApiKey && aiConfig.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                  {aiConfig?.hasApiKey && aiConfig.enabled
+                    ? `SubQ ${aiConfig.model} listo (${aiConfig.keyHint})`
+                    : 'SubQ no configurado — disponible motor local'}
+                </Badge>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={() => { setOutlookText(''); setSubqError(null); }} disabled={!outlookText}>Limpiar</Button>
+                <Button variant="soft" onClick={handleAnalyzeOutlookPaste} disabled={subqRunning}>
+                  Analizar estructura local
+                </Button>
+                <Button
+                  onClick={() => void handleAnalyzeOutlookWithSubq()}
+                  isLoading={subqRunning}
+                  icon="sparkles"
+                >
+                  Procesar con SubQ Savant 1.4
+                </Button>
               </div>
             </div>
           </Card>
@@ -738,11 +832,21 @@ export const ImportsView = () => {
                 <Icon name="upload" className="w-16 h-16 mx-auto text-indigo-500 mb-4" />
                 <h3 className="text-2xl font-bold dark:text-white">Importación multi-formato con IA</h3>
                 <p className="text-slate-500 my-3 max-w-xl mx-auto text-sm">
-                  Sube planillas (<span className="font-semibold">.xlsx, .xls, .csv</span>), documentos (<span className="font-semibold">.pdf, .docx, .txt</span>) o correos exportados de Outlook (<span className="font-semibold">.eml, .msg</span> con adjuntos).
+                  Sube planillas (<span className="font-semibold">.xlsx, .xls, .csv</span>), documentos (<span className="font-semibold">.pdf, .docx, .doc, .txt</span>) o correos exportados de Outlook (<span className="font-semibold">.eml, .msg</span> con adjuntos).
                 </p>
+                {aiConfig?.hasApiKey && aiConfig.enabled && (
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={preferSubqForFiles}
+                      onChange={e => setPreferSubqForFiles(e.target.checked)}
+                    />
+                    Interpretar documentos y correos con SubQ Savant 1.4 ({aiConfig.keyHint})
+                  </label>
+                )}
                 <p className="text-xs text-slate-400 mb-6">Máx. 5 MB · Detección de hojas, encabezados, tablas, correos y adjuntos</p>
                 <label className="cursor-pointer inline-block">
-                  <input type="file" className="hidden" accept=".xlsx,.xls,.csv,.pdf,.docx,.txt,.eml,.msg" onChange={handleFileChange} />
+                  <input type="file" className="hidden" accept=".xlsx,.xls,.csv,.pdf,.docx,.doc,.txt,.eml,.msg" onChange={handleFileChange} />
                   <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
                     {isProcessing ? 'Analizando…' : 'Seleccionar archivo'}
                   </span>

@@ -11,6 +11,7 @@ import {
   calculateTopLateWorkers
 } from '../../utils/statsUtils';
 import { useToast } from '../../hooks/useToast';
+import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
 
 const escapeCsv = (value: unknown): string => {
   const raw = String(value ?? '');
@@ -19,9 +20,10 @@ const escapeCsv = (value: unknown): string => {
 };
 
 export const Dashboard = () => {
-  const { workers, attendance, user, sections } = useApp();
+  const { workers, attendance, user, sections, sectionItems, systemParams } = useApp();
   const { toast, showToast, hideToast } = useToast();
   const [sectionFilter, setSectionFilter] = useState<string | null>(null);
+  const [tab, setTab] = useState<'overview' | 'alerts'>('overview');
   
   const todayKey = useMemo(() => formatDateKey(new Date()), []);
 
@@ -118,6 +120,24 @@ export const Dashboard = () => {
            </div>
        </div>
 
+       <div className="flex flex-wrap gap-2 bg-white dark:bg-gray-800 p-1.5 rounded-2xl border border-slate-100 dark:border-gray-700 w-fit">
+         <button
+           type="button"
+           onClick={() => setTab('overview')}
+           className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${tab === 'overview' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700'}`}
+         >
+           <Icon name="chart" className="w-4 h-4" /> Resumen general
+         </button>
+         <button
+           type="button"
+           onClick={() => setTab('alerts')}
+           className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${tab === 'alerts' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700'}`}
+         >
+           <Icon name="alert" className="w-4 h-4" />
+           Alertas operativas ({criticalWorkers.length + unmarkedCount})
+         </button>
+       </div>
+
        {/* KPI Cards Row */}
        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
            <Card className="p-5 border-l-4 border-indigo-500">
@@ -172,7 +192,47 @@ export const Dashboard = () => {
            </Card>
        </div>
 
-       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+       {tab === 'alerts' && (
+         <Card title="Monitor de Alertas y Brechas (Umbral configurado)" className="p-5 space-y-4">
+           <div className="text-xs text-slate-500">
+             Meta mínima de asistencia configurada: <strong>{Math.round(systemParams.minAttendanceThreshold * 100)}%</strong> · Alerta por ausencias consecutivas: <strong>{systemParams.maxConsecutiveAbsences} días</strong>.
+           </div>
+           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+             <div className="p-4 rounded-2xl border border-red-100 bg-red-50/40 dark:bg-red-900/10 space-y-2">
+               <h4 className="text-xs font-black uppercase text-red-700 dark:text-red-300">
+                 Secciones bajo meta ({sectionStats.filter(s => s.rate < Math.round(systemParams.minAttendanceThreshold * 100)).length})
+               </h4>
+               {sectionStats.filter(s => s.rate < Math.round(systemParams.minAttendanceThreshold * 100)).map(s => (
+                 <div key={s.name} className="flex items-center justify-between text-xs p-2 rounded-xl bg-white dark:bg-gray-800 border border-slate-100">
+                   <span className="px-2 py-0.5 rounded-full font-bold border" style={getSectionBadgeStyle(getSectionColor(s.name, sectionItems))}>
+                     {s.name}
+                   </span>
+                   <span className="font-mono font-bold text-red-600">{s.rate}% asist.</span>
+                 </div>
+               ))}
+               {sectionStats.filter(s => s.rate < Math.round(systemParams.minAttendanceThreshold * 100)).length === 0 && (
+                 <p className="text-xs text-emerald-600 font-semibold">Todas las secciones cumplen la meta mínima.</p>
+               )}
+             </div>
+             <div className="p-4 rounded-2xl border border-amber-100 bg-amber-50/40 dark:bg-amber-900/10 space-y-2">
+               <h4 className="text-xs font-black uppercase text-amber-700 dark:text-amber-300">
+                 Novedades críticas hoy ({criticalWorkers.length})
+               </h4>
+               {criticalWorkers.slice(0, 8).map(w => (
+                 <div key={w.id} className="flex items-center justify-between text-xs p-2 rounded-xl bg-white dark:bg-gray-800 border border-slate-100">
+                   <span className="font-bold truncate">{w.name} ({w.section})</span>
+                   <Badge className="bg-amber-100 text-amber-700">{w.statusLabel}</Badge>
+                 </div>
+               ))}
+               {criticalWorkers.length === 0 && (
+                 <p className="text-xs text-emerald-600 font-semibold">Sin novedades críticas registradas hoy.</p>
+               )}
+             </div>
+           </div>
+         </Card>
+       )}
+
+       <div className={tab === 'overview' ? 'grid grid-cols-1 lg:grid-cols-3 gap-6' : 'hidden'}>
            <div className="lg:col-span-2 space-y-6">
                <Card title="Tendencia Semanal (Días Laborables)" className="p-2 h-80 flex flex-col">
                    <div className="flex items-end justify-between flex-1 min-h-0 p-6 gap-2">
@@ -197,17 +257,25 @@ export const Dashboard = () => {
                <Card title={sectionFilter ? `Detalle: ${sectionFilter}` : "Desglose por Sección"}>
                    <div className="p-4 space-y-4">
                        {sectionStats.length === 0 && <p className="text-center text-slate-400 py-4">No hay datos disponibles.</p>}
-                       {sectionStats.map(s => (
+                       {sectionStats.map(s => {
+                           const secColor = getSectionColor(s.name, sectionItems);
+                           const belowTarget = s.rate < Math.round(systemParams.minAttendanceThreshold * 100);
+                           return (
                            <div key={s.name}>
-                               <div className="flex justify-between text-sm mb-1">
-                                   <span className="font-bold text-slate-700 dark:text-gray-300">{s.name}</span>
-                                   <span className="font-mono text-slate-500 dark:text-gray-400">{s.present}/{s.total} ({s.rate}%)</span>
+                               <div className="flex justify-between items-center text-sm mb-1">
+                                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border" style={getSectionBadgeStyle(secColor)}>
+                                     {s.name}
+                                   </span>
+                                   <span className={`font-mono text-xs font-bold ${belowTarget ? 'text-amber-600' : 'text-slate-500 dark:text-gray-400'}`}>
+                                     {s.present}/{s.total} ({s.rate}%)
+                                   </span>
                                </div>
-                               <div className="h-2 w-full bg-slate-100 dark:bg-gray-700 rounded-full overflow-hidden">
-                                   <div className={`h-full ${s.rate >= 90 ? 'bg-emerald-500' : s.rate >= 75 ? 'bg-amber-500' : 'bg-red-500'}`} style={{ width: `${s.rate}%` }}></div>
+                               <div className="h-2.5 w-full bg-slate-100 dark:bg-gray-700 rounded-full overflow-hidden">
+                                   <div className="h-full transition-all" style={{ width: `${s.rate}%`, backgroundColor: secColor }}></div>
                                </div>
                            </div>
-                       ))}
+                           );
+                       })}
                    </div>
                </Card>
            </div>

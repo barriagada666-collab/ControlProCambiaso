@@ -122,13 +122,37 @@ export const DEFAULT_ATTENDANCE_CATALOG: import('../types/domain').AttendanceCat
   { id: 'cat-other', code: 'OTHER', name: 'Otro', shortCode: 'OT', baseStatus: AttendanceStatus.PERMIT, color: '#64748b', requiresReason: true, requiresDocument: false, countsAsAbsence: false, active: true, isSystem: true, sortOrder: 120 },
 ];
 
+export const DEFAULT_SYSTEM_PARAMETERS = {
+  minAttendanceThreshold: 0.85,
+  maxConsecutiveAbsences: 3,
+  workingDays: [1, 2, 3, 4, 5],
+  defaultShift: 'Mañana' as const,
+};
+
+export const DEFAULT_REASONS_CATALOG: string[] = [
+  'Enfermedad / Reposo médico',
+  'Trámite personal',
+  'Permiso sindical',
+  'Emergencia familiar',
+  'Derivado a IST',
+  'Locomoción / Atraso',
+  'Capacitación interna',
+  'Comisión de servicio',
+  'Sin aviso previo',
+];
+
+export const DEFAULT_ROLE_PERMISSIONS = {
+  ADMIN: ['inicio', 'calendario', 'trabajadores', 'importacion', 'informes', 'mantenedores', 'administracion'],
+  SUPERVISOR: ['inicio', 'calendario', 'trabajadores', 'importacion', 'informes', 'mantenedores'],
+  VIEWER: ['inicio', 'calendario', 'trabajadores', 'informes'],
+};
+
 export const APP_ROUTES = [
-  { path: 'dashboard', label: 'Dashboard', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'chart' },
-  { path: 'reports', label: 'Informes', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'trendingDown' },
-  { path: 'workers', label: 'Personal', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'users' },
-  { path: 'attendance', label: 'Asistencia', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'check' },
-  { path: 'imports', label: 'Importar', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'upload' },
-  { path: 'catalog', label: 'Novedades', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'list' },
-  { path: 'crud', label: 'Gestión CRUD', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'grid' },
-  { path: 'archive', label: 'Archivo', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'archive' },
+  { path: 'inicio' as const, label: 'Inicio', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'chart' },
+  { path: 'calendario' as const, label: 'Calendario', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'calendar' },
+  { path: 'trabajadores' as const, label: 'Trabajadores', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'users' },
+  { path: 'importacion' as const, label: 'Importación IA', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'upload' },
+  { path: 'informes' as const, label: 'Informes', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'trendingDown' },
+  { path: 'mantenedores' as const, label: 'Mantenedores', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'settings' },
+  { path: 'administracion' as const, label: 'Administración', roles: [UserRole.ADMIN], icon: 'shield' },
 ];

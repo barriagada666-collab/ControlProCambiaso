@@ -8,6 +8,8 @@ import { registerAuth } from './plugins/auth';
 import { registerErrorHandler } from './plugins/errors';
 import { registerAttendanceRoutes } from './modules/attendance/routes';
 import { registerBackupRoutes } from './modules/backup/routes';
+import { registerAiRoutes } from './modules/ai/routes';
+import { registerAdminRoutes } from './modules/admin/routes';
 import { registerCatalogRoutes } from './modules/catalog/routes';
 import { registerImportRoutes } from './modules/imports/routes';
 import { registerSectionRoutes } from './modules/sections/routes';
@@ -84,6 +86,8 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
   registerAttendanceRoutes(app, db);
   registerImportRoutes(app, db);
   registerBackupRoutes(app, db);
+  registerAiRoutes(app, db, config);
+  registerAdminRoutes(app, db);
 
   return app;
 };

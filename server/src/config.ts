@@ -17,6 +17,8 @@ const EnvSchema = z.object({
   AUTH_ALLOW_DEV_LOGIN: z.enum(['true', 'false']).optional(),
   /** Secreto HS256 para desarrollo/pruebas (en producción usa Keycloak + JWKS). */
   AUTH_SECRET: z.string().min(16).optional(),
+  /** Secreto maestro para cifrar API Keys de integraciones IA (usa AUTH_SECRET si se omite). */
+  AI_ENCRYPTION_SECRET: z.string().min(16).optional(),
   /** URL JWKS de Keycloak, p. ej. http://keycloak:8080/realms/controlpro/protocol/openid-connect/certs */
   AUTH_JWKS_URL: z.string().url().optional(),
   AUTH_ISSUER: z.string().optional(),

@@ -6,6 +6,7 @@ import { addDays, formatDateKey, isHoliday, isWeekend, parseDateKey } from '../.
 import { countConsecutiveAbsences } from '../../utils/statsUtils';
 import { AttendanceStatus, UserRole, type AttendanceHistoryEntry } from '../../types/domain';
 import { useToast } from '../../hooks/useToast';
+import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
 import { AttendanceGantt } from './AttendanceGantt';
 
 interface PendingConfirmation {
@@ -47,7 +48,7 @@ const QUICK_PILLS: { status: AttendanceStatus; code: string; label: string }[] =
 ];
 
 export const AttendanceCalendar = () => {
-  const { workers, attendance, sections, catalog, markAttendance, bulkMarkAttendance, bulkDeleteAttendance, loadAttendanceHistory, user } = useApp();
+  const { workers, attendance, sections, sectionItems, catalog, reasonsCatalog, markAttendance, bulkMarkAttendance, bulkDeleteAttendance, loadAttendanceHistory, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
@@ -564,7 +565,12 @@ export const AttendanceCalendar = () => {
                           <div className="text-xs font-mono text-slate-400">{worker.rut}</div>
                         </td>
                         <td className="p-3">
-                          <Badge>{worker.section}</Badge>
+                          <span
+                            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                            style={getSectionBadgeStyle(getSectionColor(worker.section, sectionItems))}
+                          >
+                            {worker.section}
+                          </span>
                           <span className="ml-1.5 text-xs text-slate-500">{worker.shift}</span>
                         </td>
                         <td className="p-3">
@@ -925,11 +931,15 @@ export const AttendanceCalendar = () => {
                   <input
                     id="attendance-reason"
                     type="text"
+                    list="attendance-reasons-list"
                     value={modalReason}
                     onChange={e => { setModalReason(e.target.value); setValidationError(null); }}
                     placeholder="Ej. Control médico, permiso sindical, turno..."
                     className="w-full px-3 py-2 border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
                   />
+                  <datalist id="attendance-reasons-list">
+                    {reasonsCatalog.map(r => <option key={r} value={r} />)}
+                  </datalist>
                 </div>
                 <div>
                   <label htmlFor="attendance-doc" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">

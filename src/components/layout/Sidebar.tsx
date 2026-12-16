@@ -1,4 +1,5 @@
 import React from 'react';
+import { useApp } from '../../context/AppContext';
 import { APP_ROUTES } from '../../config/appConfig';
 import { Icon } from '../common/UiComponents';
 import { UserRole } from '../../types/domain';
@@ -17,7 +18,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen, setIsOpen, currentView, setView, userRole, onLogout, variant = 'desktop',
 }) => {
   const isMobile = variant === 'mobile';
-  const allowedRoutes = APP_ROUTES.filter(route => route.roles.includes(userRole));
+  const { rolePermissions } = useApp();
+  const allowedPaths = rolePermissions[userRole];
+  const allowedRoutes = APP_ROUTES.filter(route =>
+    allowedPaths ? allowedPaths.includes(route.path) : route.roles.includes(userRole)
+  );
 
   return (
     <aside

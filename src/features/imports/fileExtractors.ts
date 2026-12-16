@@ -9,6 +9,7 @@ export type SupportedSourceType =
   | 'FILE_CSV'
   | 'FILE_PDF'
   | 'FILE_DOCX'
+  | 'FILE_DOC'
   | 'FILE_TXT'
   | 'FILE_EML'
   | 'FILE_MSG';
@@ -389,6 +390,107 @@ const extractDocxContent = (buffer: ArrayBuffer): { sheets: LoadedSheetMatrix[];
   return { sheets, text: paragraphs.join('\n') };
 };
 
+const stripRtfControls = (rtf: string): string =>
+  rtf
+    .replace(/\{\\\*(?:[^{}]|\{[^{}]*\})*\}/g, ' ')
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\\line\b/g, '\n')
+    .replace(/\\tab\b/g, '  ')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => {
+      try {
+        return new TextDecoder('windows-1252').decode(new Uint8Array([parseInt(hex, 16)]));
+      } catch {
+        return '';
+      }
+    })
+    .replace(/\\u(-?\d+)\??/g, (_, code) => {
+      const n = Number(code);
+      return String.fromCharCode(n < 0 ? n + 65536 : n);
+    })
+    .replace(/\\[a-zA-Z]+-?\d* ?/g, '')
+    .replace(/[{}]/g, '')
+    .split('\n')
+    .map(l => l.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+
+const isOle2Container = (bytes: Uint8Array): boolean =>
+  bytes.length >= 8 &&
+  bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0 &&
+  bytes[4] === 0xa1 && bytes[5] === 0xb1 && bytes[6] === 0x1a && bytes[7] === 0xe1;
+
+const extractBinaryDocText = (rawBytes: Uint8Array): string => {
+  const normalized = new TextDecoder('windows-1252').decode(rawBytes)
+    .replace(/\u0007+/g, '  ')
+    .replace(/[\r\u000b\f]+/g, '\n');
+
+  const lines = normalized
+    .split('\n')
+    .map(line => line.replace(/[\x00-\x08\x0e-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter(line =>
+      line.length >= 4 &&
+      /[A-Za-zÁÉÍÓÚÑáéíóúñ0-9]/.test(line) &&
+      !/^(Root Entry|WordDocument|1Table|0Table|SummaryInformation|Microsoft Word|Normal\.dotm?)$/i.test(line)
+    );
+
+  // Deduplicar líneas consecutivas repetidas y priorizar contenido útil
+  const uniqueLines: string[] = [];
+  for (const line of lines) {
+    if (uniqueLines[uniqueLines.length - 1] !== line) uniqueLines.push(line);
+  }
+  return uniqueLines.join('\n');
+};
+
+const extractLegacyDocContent = async (
+  buffer: ArrayBuffer
+): Promise<{ sheets: LoadedSheetMatrix[]; text: string; warnings: string[] }> => {
+  const bytes = new Uint8Array(buffer);
+  const warnings: string[] = [];
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).trimStart();
+  const lowerHead = head.toLowerCase();
+
+  if (lowerHead.startsWith('<html') || lowerHead.startsWith('<!doctype') || lowerHead.includes('<table')) {
+    const html = decodeCsvBytes(buffer);
+    return { sheets: htmlToTables(html), text: htmlToPlainText(html), warnings };
+  }
+
+  if (lowerHead.startsWith('{\\rtf')) {
+    const rawRtf = new TextDecoder('latin1').decode(bytes);
+    return { sheets: [], text: stripRtfControls(rawRtf), warnings };
+  }
+
+  if (lowerHead.startsWith('<?xml') || lowerHead.includes('<w:worddocument')) {
+    const xml = decodeCsvBytes(buffer);
+    const paragraphs = [...xml.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g)]
+      .map(p => decodeHtmlEntities(p[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    return { sheets: [], text: paragraphs.join('\n'), warnings };
+  }
+
+  if (isOle2Container(bytes)) {
+    try {
+      const { default: CFB } = await import('cfb');
+      const container = CFB.read(bytes, { type: 'array' });
+      const wordDoc = CFB.find(container, '/WordDocument') ?? CFB.find(container, 'WordDocument');
+      const streamBytes = wordDoc?.content
+        ? (wordDoc.content instanceof Uint8Array ? wordDoc.content : new Uint8Array(wordDoc.content as number[]))
+        : bytes;
+      const text = extractBinaryDocText(streamBytes);
+      if (!text) {
+        warnings.push('No se encontró texto legible en el documento .doc binario; considera guardarlo como .docx.');
+      }
+      return { sheets: [], text, warnings };
+    } catch {
+      const text = extractBinaryDocText(bytes);
+      warnings.push('Extracción heurística aplicada sobre .doc binario.');
+      return { sheets: [], text, warnings };
+    }
+  }
+
+  const text = decodeCsvBytes(buffer).trim();
+  return { sheets: [], text, warnings };
+};
+
 const extractPdfText = async (buffer: ArrayBuffer): Promise<string> => {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (typeof window !== 'undefined' && !pdfjs.GlobalWorkerOptions.workerSrc) {
@@ -517,7 +619,7 @@ const extractEmlContent = (raw: string): { subject?: string; text: string; attac
       decodedBytes = new TextEncoder().encode(body);
     }
 
-    if (filename && /\.(xlsx|xls|csv|pdf|docx|txt|eml|msg)$/i.test(filename)) {
+    if (filename && /\.(xlsx|xls|csv|pdf|docx|doc|txt|eml|msg)$/i.test(filename)) {
       attachments.push({ filename, content: decodedBytes });
       return;
     }
@@ -606,6 +708,18 @@ export const extractFileContent = async (fileName: string, buffer: ArrayBuffer):
     return { fileName, sourceType: 'FILE_DOCX', sheets, text, attachments: [], warnings };
   }
 
+  if (lower.endsWith('.doc')) {
+    const { sheets, text, warnings: docWarnings } = await extractLegacyDocContent(buffer);
+    return {
+      fileName,
+      sourceType: 'FILE_DOC',
+      sheets,
+      text,
+      attachments: [],
+      warnings: [...warnings, ...docWarnings],
+    };
+  }
+
   if (lower.endsWith('.pdf')) {
     const text = await extractPdfText(buffer);
     return { fileName, sourceType: 'FILE_PDF', sheets: [], text, attachments: [], warnings };
@@ -668,5 +782,5 @@ export const extractFileContent = async (fileName: string, buffer: ArrayBuffer):
     };
   }
 
-  throw new Error('Formato no soportado. Formatos permitidos: XLSX, XLS, CSV, PDF, DOCX, TXT, EML, MSG.');
+  throw new Error('Formato no soportado. Formatos permitidos: XLSX, XLS, CSV, PDF, DOCX, DOC, TXT, EML, MSG.');
 };

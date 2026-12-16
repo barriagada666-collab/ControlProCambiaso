@@ -114,4 +114,22 @@ describe('fileExtractors & excelExportService', () => {
     expect(extracted.attachments).toHaveLength(1);
     expect(extracted.attachments[0].filename).toBe('novedad.txt');
   });
+
+  it('extrae texto y tablas desde archivos .doc heredados (RTF y HTML)', async () => {
+    const rtfBytes = new TextEncoder().encode(
+      '{\\rtf1\\ansi\\deff0 02-11-2026\\par Jonathan Fern\\\'e1ndez RUT: 18.031.944-1 L / M\\par}'
+    ).buffer;
+    const rtfRes = await extractFileContent('reporte_legacy.doc', rtfBytes);
+    expect(rtfRes.sourceType).toBe('FILE_DOC');
+    expect(rtfRes.text).toContain('Jonathan Fernández');
+    expect(rtfRes.text).toContain('18.031.944-1');
+
+    const htmlDoc = new TextEncoder().encode(
+      '<html><body><table><tr><th>Nombre</th><th>RUT</th></tr><tr><td>Carlos Perez</td><td>8.985.782-1</td></tr></table></body></html>'
+    ).buffer;
+    const htmlRes = await extractFileContent('planilla_word.doc', htmlDoc);
+    expect(htmlRes.sourceType).toBe('FILE_DOC');
+    expect(htmlRes.sheets).toHaveLength(1);
+    expect(htmlRes.text).toContain('Carlos Perez');
+  });
 });

@@ -12,17 +12,17 @@ interface AppLayoutProps {
 }
 
 export const AppLayout: React.FC<React.PropsWithChildren<AppLayoutProps>> = ({ children, currentView, setView }) => {
-  const { user, logout, theme, toggleTheme, storageError, dismissStorageError } = useApp();
+  const { user, logout, theme, toggleTheme, storageError, dismissStorageError, rolePermissions } = useApp();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true); // colapsado en escritorio
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const currentRouteLabel = APP_ROUTES.find(route => route.path === currentView)?.label ?? 'Sistema';
 
   const breadcrumbs: BreadcrumbItem[] = [
-    { label: 'Inicio', onClick: () => setView('dashboard') },
-    ...(currentView !== 'dashboard'
+    { label: 'Inicio', onClick: () => setView('inicio') },
+    ...(currentView !== 'inicio'
       ? [{ label: currentRouteLabel, active: true }]
-      : [{ label: 'Dashboard', active: true }]),
+      : [{ label: 'Dashboard y Alertas', active: true }]),
   ];
 
   const navigate = (view: string) => {
@@ -88,7 +88,7 @@ export const AppLayout: React.FC<React.PropsWithChildren<AppLayoutProps>> = ({ c
 
         {/* Navegación inferior en móvil */}
         <div className="md:hidden bg-white dark:bg-gray-850 border-t border-slate-200 dark:border-gray-800 flex justify-around p-2 pb-safe shrink-0 z-40 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
-          {APP_ROUTES.filter(route => user && route.roles.includes(user.role)).slice(0, 4).map(route => (
+          {APP_ROUTES.filter(route => user && (rolePermissions[user.role]?.includes(route.path) ?? (route.roles as readonly UserRole[]).includes(user.role))).slice(0, 4).map(route => (
             <button
               key={route.path}
               onClick={() => navigate(route.path)}

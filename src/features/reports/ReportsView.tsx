@@ -6,6 +6,7 @@ import { downloadXlsxWorkbook } from '../../services/excelExportService';
 import { generateGerencialPdfReport } from '../../services/pdfExportService';
 import { AttendanceStatus } from '../../types/domain';
 import { formatDateKey } from '../../utils/dateUtils';
+import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
 import {
   DEFAULT_REPORT_FILTERS,
   computeReportAnalytics,
@@ -26,7 +27,7 @@ const escapeCsv = (val: unknown): string => {
 };
 
 export const ReportsView = () => {
-  const { workers, attendance, sections, catalog, user } = useApp();
+  const { workers, attendance, sections, sectionItems, catalog, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
   const [filters, setFilters] = useState<ReportFilters>(DEFAULT_REPORT_FILTERS);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -403,23 +404,28 @@ export const ReportsView = () => {
         <Card className="p-5">
           <h3 className="font-bold dark:text-white text-sm mb-3">Comparación entre secciones</h3>
           <div className="space-y-3 max-h-52 overflow-y-auto pr-1">
-            {analytics.sectionComparison.map(sec => (
+            {analytics.sectionComparison.map(sec => {
+              const secColor = getSectionColor(sec.section, sectionItems);
+              return (
               <button
                 key={sec.section}
                 type="button"
                 onClick={() => drillDownToDetails({ section: sec.section })}
                 className="w-full text-left group"
               >
-                <div className="flex justify-between text-xs font-bold mb-1">
-                  <span className="dark:text-gray-200 group-hover:text-indigo-600">{sec.section} ({sec.workersCount})</span>
+                <div className="flex justify-between items-center text-xs font-bold mb-1">
+                  <span className="px-2.5 py-0.5 rounded-full border font-bold" style={getSectionBadgeStyle(secColor)}>
+                    {sec.section} ({sec.workersCount})
+                  </span>
                   <span className="text-slate-500">Asist. {sec.attendanceRate}% · Aus. {sec.absences}</span>
                 </div>
                 <div className="h-3 rounded-full bg-slate-100 dark:bg-gray-700 overflow-hidden flex">
-                  <div className="bg-emerald-500 h-full transition-all" style={{ width: `${sec.attendanceRate}%` }} />
+                  <div className="h-full transition-all" style={{ width: `${sec.attendanceRate}%`, backgroundColor: secColor }} />
                   <div className="bg-red-500 h-full transition-all" style={{ width: `${sec.absenceRate}%` }} />
                 </div>
               </button>
-            ))}
+              );
+            })}
             {analytics.sectionComparison.length === 0 && (
               <p className="text-xs text-slate-400 text-center py-10">Sin secciones para comparar.</p>
             )}
@@ -514,10 +520,12 @@ export const ReportsView = () => {
                 onClick={() => drillDownToDetails({ section: sec.section })}
                 className="w-full flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/40 hover:ring-1 hover:ring-indigo-400 text-xs text-left"
               >
-                <div>
-                  <span className="font-black text-slate-400 mr-2">#{idx + 1}</span>
-                  <span className="font-bold dark:text-white">{sec.section}</span>
-                  <span className="text-slate-400 ml-2">· {sec.workersCount} trab.</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-black text-slate-400">#{idx + 1}</span>
+                  <span className="px-2 py-0.5 rounded-full border font-bold" style={getSectionBadgeStyle(getSectionColor(sec.section, sectionItems))}>
+                    {sec.section}
+                  </span>
+                  <span className="text-slate-400">· {sec.workersCount} trab.</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge className="bg-red-100 text-red-700">{sec.absences} ausencias ({sec.absenceRate}%)</Badge>

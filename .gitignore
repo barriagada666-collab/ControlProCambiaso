@@ -23,7 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Variables de entorno
+# Variables de entorno y BD local dev
 .env
 .env.*
 !.env.example
+server/.pglite-data/
+.pglite-data/

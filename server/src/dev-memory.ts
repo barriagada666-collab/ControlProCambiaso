@@ -21,7 +21,17 @@ const config = loadConfig({
   AUTH_SECRET: process.env.AUTH_SECRET ?? 'dev-memory-secret-with-enough-length',
 });
 
-const client = new PGlite();
+const pgliteDir = process.env.PGLITE_DATA_DIR;
+let client: PGlite;
+if (pgliteDir === 'memory') {
+  client = new PGlite();
+} else {
+  const { mkdirSync } = await import('node:fs');
+  const { fileURLToPath: toPath } = await import('node:url');
+  const resolvedDir = pgliteDir ?? toPath(new URL('../.pglite-data', import.meta.url));
+  mkdirSync(resolvedDir, { recursive: true });
+  client = new PGlite(resolvedDir);
+}
 await client.waitReady;
 
 await runMigrations({

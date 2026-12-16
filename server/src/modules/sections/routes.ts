@@ -5,31 +5,47 @@ import { requireRole } from '../../plugins/auth';
 import { conflict, notFound } from '../../plugins/errors';
 import { countWorkersBySection } from '../workers/repository';
 import {
-  createSection, deleteSection, findSectionById, findSectionByName, listSections, updateSectionName,
+  createSection, deleteSection, findSectionById, findSectionByName, listSections, updateSection,
 } from './repository';
 
-const sectionBodySchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
+const hexColorRegex = /^#[0-9a-fA-F]{6}$/;
+const sectionBodySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  color: z.string().trim().regex(hexColorRegex, 'Color HEX inválido (ej: #0284c7)').optional(),
+}).strict();
+const sectionPatchSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  color: z.string().trim().regex(hexColorRegex, 'Color HEX inválido (ej: #0284c7)').optional(),
+}).strict().refine(d => d.name !== undefined || d.color !== undefined, {
+  message: 'Debes indicar al menos nombre o color.',
+});
 const sectionParamsSchema = z.object({ id: z.string().uuid('Id inválido.') });
 
 export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.get('/api/sections', async () => listSections(db));
 
   app.post('/api/sections', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
-    const { name } = sectionBodySchema.parse(request.body);
+    const { name, color } = sectionBodySchema.parse(request.body);
     if (await findSectionByName(db, name)) throw conflict('La sección ya existe.');
-    const section = await createSection(db, name);
+    const section = await createSection(db, name, color);
     return reply.code(201).send(section);
   });
 
   app.patch('/api/sections/:id', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
     const { id } = sectionParamsSchema.parse(request.params);
-    const { name } = sectionBodySchema.parse(request.body);
+    const { name, color } = sectionPatchSchema.parse(request.body);
     const updated = await db.transaction(async tx => {
       const current = await findSectionById(tx, id);
       if (!current) throw notFound('Sección no encontrada.');
-      const duplicate = await findSectionByName(tx, name);
-      if (duplicate && duplicate.id !== id) throw conflict('Ya existe otra sección con ese nombre.');
-      return updateSectionName(tx, id, name);
+      if (name !== undefined) {
+        const duplicate = await findSectionByName(tx, name);
+        if (duplicate && duplicate.id !== id) throw conflict('Ya existe otra sección con ese nombre.');
+      }
+      return updateSection(tx, id, {
+        name,
+        color,
+        previousName: current.name,
+      });
     });
     if (!updated) throw notFound('Sección no encontrada.');
     return updated;

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Button, Icon } from '../../components/common/UiComponents';
 import { downloadXlsxWorkbook } from '../../services/excelExportService';
 import { formatDateKey, isHoliday, isWeekend } from '../../utils/dateUtils';
+import { getSectionColor } from '../../utils/sectionColors';
 import {
   GANTT_MARK_ORDER,
   GANTT_TYPES,
@@ -29,7 +30,7 @@ interface AttendanceGanttProps {
 }
 
 export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = false, onCellClick }) => {
-  const { workers, attendance, catalog } = useApp();
+  const { workers, attendance, catalog, sectionItems } = useApp();
   const [month, setMonth] = useState(() => new Date());
   const [sectionFilter, setSectionFilter] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -334,11 +335,25 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
               </tr>
             </thead>
             <tbody>
-              {groups.map(group => (
+              {groups.map(group => {
+                const secColor = getSectionColor(group.section, sectionItems);
+                return (
                 <React.Fragment key={group.section}>
                   <tr>
-                    <td colSpan={dayMeta.length + 5} className="bg-indigo-50/80 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-indigo-100 dark:border-indigo-900/40">
-                      {group.section} · {group.workers.length} trabajador{group.workers.length === 1 ? '' : 'es'}
+                    <td
+                      colSpan={dayMeta.length + 5}
+                      className="font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-l-4"
+                      style={{
+                        borderLeftColor: secColor,
+                        backgroundColor: `${secColor}14`,
+                        color: secColor,
+                        borderBottomColor: `${secColor}33`,
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: secColor }} />
+                        {group.section} · {group.workers.length} trabajador{group.workers.length === 1 ? '' : 'es'}
+                      </span>
                     </td>
                   </tr>
                   {group.workers.map(worker => {
@@ -394,7 +409,8 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                     );
                   })}
                 </React.Fragment>
-              ))}
+              );
+              })}
             </tbody>
             <tfoot>
               <tr className="bg-slate-50 dark:bg-gray-900 font-bold text-[10px]">

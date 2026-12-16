@@ -112,6 +112,7 @@ export interface User {
 export interface SectionItem {
   id: string;
   name: string;
+  color?: string;
 }
 
 export interface SystemAlert {
@@ -145,4 +146,102 @@ export interface ExportConfig {
   format: 'pdf' | 'excel' | 'both';
   includeCharts: boolean;
   sections: string[];
+}
+
+
+export type MenuRouteId =
+  | 'inicio'
+  | 'calendario'
+  | 'trabajadores'
+  | 'importacion'
+  | 'informes'
+  | 'mantenedores'
+  | 'administracion';
+
+export interface AppUserItem {
+  id: string;
+  username: string;
+  name: string;
+  role: UserRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SystemParameters {
+  minAttendanceThreshold: number;
+  maxConsecutiveAbsences: number;
+  workingDays: number[];
+  defaultShift: 'Mañana' | 'Tarde';
+}
+
+export type RolePermissionsMap = Record<UserRole, MenuRouteId[]>;
+
+export type AiConnectionStatus =
+  | 'UNCONFIGURED'
+  | 'PENDING_TEST'
+  | 'CONNECTED'
+  | 'AUTH_ERROR'
+  | 'RATE_LIMIT'
+  | 'TIMEOUT'
+  | 'ERROR';
+
+export interface AiConfigSummary {
+  provider: string;
+  model: string;
+  endpointUrl: string;
+  enabled: boolean;
+  hasApiKey: boolean;
+  keyHint: string | null;
+  lastStatus: AiConnectionStatus;
+  lastLatencyMs: number | null;
+  lastTestedAt: string | null;
+  lastError: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface SubqTestResult {
+  ok: boolean;
+  status: AiConnectionStatus;
+  httpStatus?: number;
+  model: string;
+  modelAvailable: boolean;
+  availableModels: string[];
+  latencyMs: number;
+  message: string;
+  sampleReply?: string;
+  checkedAt: string;
+}
+
+export interface SubqExtractedRecord {
+  workerName: string;
+  rut: string;
+  section: string;
+  date: string;
+  dateStart: string;
+  dateEnd: string;
+  typeCode: string;
+  typeName: string;
+  status: string;
+  reason: string;
+  observations: string;
+  documentRef: string;
+  missingInfo: string[];
+  confidence: number;
+}
+
+export interface SubqParseResponse {
+  engine: 'subq';
+  model: string;
+  latencyMs: number;
+  records: SubqExtractedRecord[];
+  rawJson: unknown;
+  warnings: string[];
+  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+}
+
+export interface AdminAuditSummary {
+  changes: AttendanceHistoryEntry[];
+  batches: ImportBatchAudit[];
 }

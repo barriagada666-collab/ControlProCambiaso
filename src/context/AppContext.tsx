@@ -1,9 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  AttendanceCatalogItem, AttendanceData, AttendanceHistoryEntry, AttendanceStatus,
-  ImportBatchAudit, SectionItem, User, UserRole, Worker,
+  AdminAuditSummary, AiConfigSummary, AppUserItem, AttendanceCatalogItem, AttendanceData,
+  AttendanceHistoryEntry, AttendanceStatus, ImportBatchAudit, RolePermissionsMap, SectionItem,
+  SubqParseResponse, SubqTestResult, SystemParameters, User, UserRole, Worker,
 } from '../types/domain';
-import { APP_CONFIG, DEFAULT_ATTENDANCE_CATALOG } from '../config/appConfig';
+import {
+  APP_CONFIG, DEFAULT_ATTENDANCE_CATALOG, DEFAULT_REASONS_CATALOG,
+  DEFAULT_ROLE_PERMISSIONS, DEFAULT_SYSTEM_PARAMETERS,
+} from '../config/appConfig';
+import { getSectionColor } from '../utils/sectionColors';
 import { formatDateKey, isValidDateKey } from '../utils/dateUtils';
 import { cleanRut } from '../utils/rutUtils';
 import { logEvent } from '../utils/logger';
@@ -21,21 +26,36 @@ import {
   type CommitImportPayload,
   createCatalogApi,
   createSectionApi,
+  createUserApi,
   createWorkerApi,
+  deleteAiConfigApi,
   deleteAttendanceApi,
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
   exportBackupApi,
+  fetchAdminAuditApi,
+  fetchAiConfigApi,
+  fetchAiStatusApi,
   fetchAttendanceHistoryApi,
   fetchInitialBackendData,
+  fetchParametersApi,
   fetchSectionsApi,
-  renameSectionApi,
+  fetchUsersApi,
+  parseWithSubqApi,
   restoreBackupApi,
   rollbackImportBatchApi,
+  saveAiConfigApi,
+  saveReasonsParameterApi,
+  saveRolePermissionsApi,
+  saveSystemParameterApi,
+  testAiConnectionApi,
   toggleCatalogApi,
+  toggleUserActiveApi,
   toggleWorkerActiveApi,
   updateCatalogApi,
+  updateSectionApi,
+  updateUserApi,
   updateWorkerApi,
   upsertAttendanceApi,
 } from '../services/apiClient';
@@ -95,6 +115,12 @@ interface AppState {
   catalog: AttendanceCatalogItem[];
   attendanceHistory: AttendanceHistoryEntry[];
   importBatches: ImportBatchAudit[];
+  appUsers: AppUserItem[];
+  systemParams: SystemParameters;
+  reasonsCatalog: string[];
+  rolePermissions: RolePermissionsMap;
+  aiConfig: AiConfigSummary | null;
+  adminAudit: AdminAuditSummary | null;
   unimportedRows: ImportRow[];
   storageError: string | null;
   login: (role: UserRole, options?: { forceLocal?: boolean }) => Promise<LoginOutcome>;
@@ -116,9 +142,23 @@ interface AppState {
   bulkMarkAttendance: (items: BulkAttendanceItem[], source?: string) => Promise<number>;
   bulkDeleteAttendance: (items: BulkAttendanceDeleteItem[]) => Promise<number>;
   importWorkers: (data: Omit<Worker, 'id'>[]) => Promise<number>;
-  addSection: (name: string) => Promise<boolean>;
+  addSection: (name: string, color?: string) => Promise<boolean>;
+  updateSection: (currentNameOrId: string, patch: { name?: string; color?: string }) => Promise<boolean>;
   renameSection: (currentName: string, nextName: string) => Promise<boolean>;
   deleteSection: (name: string) => Promise<boolean>;
+  saveReasonsCatalog: (reasons: string[]) => Promise<boolean>;
+  saveSystemParams: (params: SystemParameters) => Promise<boolean>;
+  saveRolePermissions: (perms: RolePermissionsMap) => Promise<boolean>;
+  refreshUsers: () => Promise<void>;
+  createAppUser: (input: { username: string; name: string; role: UserRole; active?: boolean }) => Promise<boolean>;
+  updateAppUser: (id: string, patch: { name?: string; role?: UserRole; active?: boolean }) => Promise<boolean>;
+  toggleAppUserActive: (id: string) => Promise<boolean>;
+  refreshAiConfig: () => Promise<void>;
+  saveAiConfig: (input: { apiKey?: string; model?: string; endpointUrl?: string; enabled?: boolean }) => Promise<AiConfigSummary | null>;
+  deleteAiConfig: () => Promise<boolean>;
+  testAiConnection: (input?: { apiKey?: string; model?: string; endpointUrl?: string; timeoutMs?: number }) => Promise<SubqTestResult | null>;
+  analyzeWithSubq: (input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number }) => Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }>;
+  refreshAdminAudit: () => Promise<void>;
   addCatalogItem: (item: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>) => Promise<boolean>;
   updateCatalogItem: (id: string, patch: Partial<Omit<AttendanceCatalogItem, 'id' | 'code' | 'isSystem'>>) => Promise<boolean>;
   toggleCatalogItem: (id: string) => Promise<boolean>;
@@ -201,17 +241,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [storageError, setStorageError] = useState<string | null>(null);
   const { sections, addSection: addLocalSection, replaceSections } = useSections(backendMode === 'local');
   const [apiSections, setApiSections] = useState<SectionItem[]>([]);
+  const [localSectionColors, setLocalSectionColors] = useState<Record<string, string>>({});
   const [catalog, setCatalog] = useState<AttendanceCatalogItem[]>(() => loadCatalog());
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryEntry[]>(() => loadHistory());
   const [importBatches, setImportBatches] = useState<ImportBatchAudit[]>(() => loadImportAudit());
+  const [appUsers, setAppUsers] = useState<AppUserItem[]>([]);
+  const [systemParams, setSystemParams] = useState<SystemParameters>(DEFAULT_SYSTEM_PARAMETERS);
+  const [reasonsCatalog, setReasonsCatalog] = useState<string[]>(DEFAULT_REASONS_CATALOG);
+  const [rolePermissions, setRolePermissions] = useState<RolePermissionsMap>(
+    DEFAULT_ROLE_PERMISSIONS as unknown as RolePermissionsMap
+  );
+  const [aiConfig, setAiConfig] = useState<AiConfigSummary | null>(null);
+  const [adminAudit, setAdminAudit] = useState<AdminAuditSummary | null>(null);
   const [unimportedRows, setUnimportedRows] = useState<ImportRow[]>([]);
 
   const [workers, setWorkers] = useState<Worker[]>(() => loadWorkers(DEMO_WORKERS));
   const [attendance, setAttendance] = useState<AttendanceData>(() => loadAttendance(DEMO_ATTENDANCE));
 
   const sectionItems = useMemo<SectionItem[]>(
-    () => (backendMode === 'api' ? apiSections : sections.map(name => ({ id: name, name }))),
-    [backendMode, apiSections, sections]
+    () =>
+      backendMode === 'api'
+        ? apiSections.map(s => ({ ...s, color: s.color || getSectionColor(s.name) }))
+        : sections.map(name => ({
+            id: name,
+            name,
+            color: localSectionColors[name.toLowerCase()] ?? getSectionColor(name),
+          })),
+    [backendMode, apiSections, sections, localSectionColors]
   );
 
   useEffect(() => {
@@ -248,6 +304,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveImportAudit(importBatches);
   }, [importBatches, backendMode]);
 
+  const loadExtrasFromBackend = useCallback(async (token: string, role: UserRole) => {
+    try {
+      const params = await fetchParametersApi(token);
+      setSystemParams(params.system);
+      setReasonsCatalog(params.reasons);
+      setRolePermissions(params.rolePermissions);
+    } catch {
+      // Conservar valores por defecto si aún no responde el endpoint secundario.
+    }
+    if (role === UserRole.ADMIN || role === UserRole.SUPERVISOR) {
+      try {
+        const ai = role === UserRole.ADMIN ? await fetchAiConfigApi(token) : await fetchAiStatusApi(token);
+        setAiConfig(ai);
+      } catch {
+        setAiConfig(null);
+      }
+    } else {
+      setAiConfig(null);
+    }
+    if (role === UserRole.ADMIN) {
+      try {
+        const [usersList, audit] = await Promise.all([
+          fetchUsersApi(token),
+          fetchAdminAuditApi(token),
+        ]);
+        setAppUsers(usersList);
+        setAdminAudit(audit);
+      } catch {
+        // Sin bloqueo si falla carga secundaria de administración.
+      }
+    } else {
+      setAppUsers([]);
+      setAdminAudit(null);
+    }
+  }, []);
+
   // Restaurar sesión API existente al recargar la pestaña.
   useEffect(() => {
     if (!initialSession || initialSession.mode !== 'api' || !initialSession.token) return;
@@ -262,6 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAttendance(data.attendance);
         setImportBatches(data.importBatches);
         setUser(initialSession.user);
+        void loadExtrasFromBackend(initialSession.token!, initialSession.user.role);
       })
       .catch(error => {
         if (cancelled) return;
@@ -271,7 +364,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setBackendMode('local');
       });
     return () => { cancelled = true; };
-  }, [initialSession, replaceSections]);
+  }, [initialSession, replaceSections, loadExtrasFromBackend]);
 
   const handleApiError = useCallback((operation: string, error: unknown): void => {
     if (error instanceof ApiClientError) {
@@ -319,13 +412,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUser(nextUser);
       setStorageError(null);
       saveAuthSession({ user: nextUser, token, mode: 'api' });
+      void loadExtrasFromBackend(token, role);
       logEvent('info', 'AppContext', 'loginWithToken', 'Sesión API iniciada con token', { role });
       return { ok: true };
     } catch (error) {
       const message = error instanceof ApiClientError ? error.message : 'Token inválido o servidor no disponible.';
       return { ok: false, message };
     }
-  }, [replaceSections]);
+  }, [replaceSections, loadExtrasFromBackend]);
 
   const login = useCallback(async (role: UserRole, options?: { forceLocal?: boolean }): Promise<LoginOutcome> => {
     if (!options?.forceLocal) {
@@ -350,6 +444,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setUser(nextUser);
           setStorageError(null);
           saveAuthSession({ user: nextUser, token: auth.token, mode: 'api' });
+          void loadExtrasFromBackend(auth.token, nextUser.role);
           logEvent('info', 'AppContext', 'login', 'Sesión iniciada en modo API', { role });
           return { ok: true };
         } catch (error) {
@@ -378,16 +473,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAttendance(loadAttendance(DEMO_ATTENDANCE));
     setAttendanceHistory(loadHistory());
     setImportBatches(loadImportAudit());
+    setAppUsers([]);
+    setAiConfig(null);
+    setAdminAudit(null);
     setUser(nextUser);
     saveAuthSession({ user: nextUser, token: null, mode: 'local' });
     logEvent('info', 'AppContext', 'login', 'Sesión iniciada en modo local', { role });
     return { ok: true };
-  }, [replaceSections]);
+  }, [replaceSections, loadExtrasFromBackend]);
 
   const logout = useCallback(() => {
     clearAuthSession();
     setAuthToken(null);
     setApiSections([]);
+    setAppUsers([]);
+    setAiConfig(null);
+    setAdminAudit(null);
     setUnimportedRows([]);
     setUser(null);
     setStorageError(null);
@@ -759,7 +860,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return accepted.length;
   }, [user?.role, workers, backendMode, authToken, handleApiError, syncSectionsFromWorkers, refreshSectionsFromApi, addLocalSection]);
 
-  const addSection = useCallback(async (name: string): Promise<boolean> => {
+  const addSection = useCallback(async (name: string, color?: string): Promise<boolean> => {
     if (!canWriteRole(user?.role)) {
       logEvent('warn', 'AppContext', 'addSection', 'Intento sin permisos', { role: user?.role });
       return false;
@@ -769,7 +870,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (backendMode === 'api' && authToken) {
       try {
-        const created = await createSectionApi(authToken, trimmed);
+        const created = await createSectionApi(authToken, trimmed, color);
         setApiSections(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'es')));
         replaceSections([...sections, created.name]);
         return true;
@@ -779,39 +880,263 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    if (color) {
+      setLocalSectionColors(prev => ({ ...prev, [trimmed.toLowerCase()]: color }));
+    }
     return addLocalSection(trimmed);
   }, [user?.role, sections, backendMode, authToken, handleApiError, replaceSections, addLocalSection]);
 
-  const renameSection = useCallback(async (currentName: string, nextName: string): Promise<boolean> => {
+  const updateSection = useCallback(async (
+    currentNameOrId: string,
+    patch: { name?: string; color?: string }
+  ): Promise<boolean> => {
     if (!canWriteRole(user?.role)) return false;
-    const trimmed = nextName.trim().slice(0, 80);
-    if (!trimmed) return false;
-    if (sections.some(s => s.toLowerCase() === trimmed.toLowerCase() && s.toLowerCase() !== currentName.toLowerCase())) {
+    const trimmedName = patch.name !== undefined ? patch.name.trim().slice(0, 80) : undefined;
+    if (patch.name !== undefined && !trimmedName) return false;
+
+    const currentItem = sectionItems.find(
+      s => s.id === currentNameOrId || s.name.toLowerCase() === currentNameOrId.toLowerCase()
+    );
+    const currentName = currentItem?.name ?? currentNameOrId;
+
+    if (
+      trimmedName &&
+      sections.some(s => s.toLowerCase() === trimmedName.toLowerCase() && s.toLowerCase() !== currentName.toLowerCase())
+    ) {
       setStorageError('Ya existe otra sección con ese nombre.');
       return false;
     }
 
     if (backendMode === 'api' && authToken) {
-      const target = apiSections.find(s => s.name.toLowerCase() === currentName.toLowerCase());
+      const target = apiSections.find(
+        s => s.id === currentNameOrId || s.name.toLowerCase() === currentName.toLowerCase()
+      );
       if (!target) return false;
       try {
-        const updated = await renameSectionApi(authToken, target.id, trimmed);
+        const updated = await updateSectionApi(authToken, target.id, {
+          ...(trimmedName ? { name: trimmedName } : {}),
+          ...(patch.color ? { color: patch.color } : {}),
+        });
         setApiSections(prev =>
           prev.map(s => (s.id === updated.id ? updated : s)).sort((a, b) => a.name.localeCompare(b.name, 'es'))
         );
-        replaceSections(sections.map(s => (s === target.name ? updated.name : s)));
-        setWorkers(prev => prev.map(w => (w.section === target.name ? { ...w, section: updated.name } : w)));
+        if (updated.name !== target.name) {
+          replaceSections(sections.map(s => (s === target.name ? updated.name : s)));
+          setWorkers(prev => prev.map(w => (w.section === target.name ? { ...w, section: updated.name } : w)));
+        }
         return true;
       } catch (error) {
-        handleApiError('renameSection', error);
+        handleApiError('updateSection', error);
         return false;
       }
     }
 
-    replaceSections(sections.map(s => (s === currentName ? trimmed : s)));
-    setWorkers(prev => prev.map(w => (w.section === currentName ? { ...w, section: trimmed } : w)));
+    const nextName = trimmedName ?? currentName;
+    if (trimmedName && trimmedName !== currentName) {
+      replaceSections(sections.map(s => (s === currentName ? trimmedName : s)));
+      setWorkers(prev => prev.map(w => (w.section === currentName ? { ...w, section: trimmedName } : w)));
+    }
+    if (patch.color) {
+      const colorVal = patch.color;
+      setLocalSectionColors(prev => {
+        const copy = { ...prev };
+        if (trimmedName && trimmedName !== currentName) delete copy[currentName.toLowerCase()];
+        copy[nextName.toLowerCase()] = colorVal;
+        return copy;
+      });
+    }
     return true;
-  }, [user?.role, sections, backendMode, authToken, apiSections, replaceSections, handleApiError]);
+  }, [user?.role, sectionItems, sections, backendMode, authToken, apiSections, replaceSections, handleApiError]);
+
+  const renameSection = useCallback(
+    async (currentName: string, nextName: string): Promise<boolean> =>
+      updateSection(currentName, { name: nextName }),
+    [updateSection]
+  );
+
+  const saveReasonsCatalog = useCallback(async (reasons: string[]): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    const cleaned = Array.from(new Set(reasons.map(r => r.trim()).filter(Boolean)));
+    if (cleaned.length === 0) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await saveReasonsParameterApi(authToken, cleaned);
+        setReasonsCatalog(res.reasons);
+        return true;
+      } catch (error) {
+        handleApiError('saveReasonsCatalog', error);
+        return false;
+      }
+    }
+    setReasonsCatalog(cleaned);
+    return true;
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const saveSystemParams = useCallback(async (params: SystemParameters): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await saveSystemParameterApi(authToken, params);
+        setSystemParams(res.system);
+        return true;
+      } catch (error) {
+        handleApiError('saveSystemParams', error);
+        return false;
+      }
+    }
+    setSystemParams(params);
+    return true;
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const saveRolePermissions = useCallback(async (perms: RolePermissionsMap): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await saveRolePermissionsApi(authToken, perms);
+        setRolePermissions(res.rolePermissions);
+        return true;
+      } catch (error) {
+        handleApiError('saveRolePermissions', error);
+        return false;
+      }
+    }
+    setRolePermissions(perms);
+    return true;
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const refreshUsers = useCallback(async (): Promise<void> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) return;
+    try {
+      setAppUsers(await fetchUsersApi(authToken));
+    } catch (error) {
+      handleApiError('refreshUsers', error);
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const createAppUser = useCallback(async (input: { username: string; name: string; role: UserRole; active?: boolean }): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) {
+      setStorageError('La administración de usuarios requiere backend API conectado.');
+      return false;
+    }
+    try {
+      const created = await createUserApi(authToken, input);
+      setAppUsers(prev => [...prev, created]);
+      return true;
+    } catch (error) {
+      handleApiError('createAppUser', error);
+      return false;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const updateAppUser = useCallback(async (id: string, patch: { name?: string; role?: UserRole; active?: boolean }): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) return false;
+    try {
+      const updated = await updateUserApi(authToken, id, patch);
+      setAppUsers(prev => prev.map(u => (u.id === updated.id ? updated : u)));
+      return true;
+    } catch (error) {
+      handleApiError('updateAppUser', error);
+      return false;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const toggleAppUserActive = useCallback(async (id: string): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) return false;
+    try {
+      const updated = await toggleUserActiveApi(authToken, id);
+      setAppUsers(prev => prev.map(u => (u.id === updated.id ? updated : u)));
+      return true;
+    } catch (error) {
+      handleApiError('toggleAppUserActive', error);
+      return false;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const refreshAiConfig = useCallback(async (): Promise<void> => {
+    if (!canWriteRole(user?.role) || backendMode !== 'api' || !authToken) return;
+    try {
+      const cfg = user?.role === UserRole.ADMIN ? await fetchAiConfigApi(authToken) : await fetchAiStatusApi(authToken);
+      setAiConfig(cfg);
+    } catch (error) {
+      handleApiError('refreshAiConfig', error);
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const saveAiConfig = useCallback(async (input: {
+    apiKey?: string; model?: string; endpointUrl?: string; enabled?: boolean;
+  }): Promise<AiConfigSummary | null> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) {
+      setStorageError('Configurar SubQ Savant 1.4 requiere sesión ADMIN conectada al servidor.');
+      return null;
+    }
+    try {
+      const saved = await saveAiConfigApi(authToken, input);
+      setAiConfig(saved);
+      return saved;
+    } catch (error) {
+      handleApiError('saveAiConfig', error);
+      return null;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const deleteAiConfig = useCallback(async (): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) return false;
+    try {
+      const updated = await deleteAiConfigApi(authToken);
+      setAiConfig(updated);
+      return true;
+    } catch (error) {
+      handleApiError('deleteAiConfig', error);
+      return false;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const testAiConnection = useCallback(async (input?: {
+    apiKey?: string; model?: string; endpointUrl?: string; timeoutMs?: number;
+  }): Promise<SubqTestResult | null> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) {
+      setStorageError('La prueba real de SubQ Savant 1.4 requiere sesión ADMIN en modo API.');
+      return null;
+    }
+    try {
+      const result = await testAiConnectionApi(authToken, input);
+      const updated = await fetchAiConfigApi(authToken).catch(() => null);
+      if (updated) setAiConfig(updated);
+      return result;
+    } catch (error) {
+      handleApiError('testAiConnection', error);
+      return null;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const analyzeWithSubq = useCallback(async (input: {
+    text: string; sourceType?: string; sourceName?: string; referenceYear?: number;
+  }): Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }> => {
+    if (!canWriteRole(user?.role)) {
+      return { ok: false, error: 'Tu rol no tiene permisos para procesar con IA.' };
+    }
+    if (backendMode !== 'api' || !authToken) {
+      return { ok: false, error: 'SubQ Savant 1.4 requiere sesión conectada al backend API.' };
+    }
+    try {
+      const data = await parseWithSubqApi(authToken, input);
+      void refreshAiConfig();
+      return { ok: true, data };
+    } catch (error) {
+      void refreshAiConfig();
+      const message = error instanceof Error ? error.message : 'Fallo al invocar SubQ Savant 1.4.';
+      return { ok: false, error: message };
+    }
+  }, [user?.role, backendMode, authToken, refreshAiConfig]);
+
+  const refreshAdminAudit = useCallback(async (): Promise<void> => {
+    if (user?.role !== UserRole.ADMIN || backendMode !== 'api' || !authToken) return;
+    try {
+      setAdminAudit(await fetchAdminAuditApi(authToken));
+    } catch (error) {
+      handleApiError('refreshAdminAudit', error);
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
 
   const deleteSection = useCallback(async (name: string): Promise<boolean> => {
     if (user?.role !== UserRole.ADMIN) return false;
@@ -1098,17 +1423,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const value = useMemo<AppState>(() => ({
     user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
-    markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, renameSection, deleteSection,
+    markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
+    saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
+    refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
     exportSystemBackup, restoreSystemBackup,
     loadDemoData, setUnimportedRows, clearUnimportedRows, dismissStorageError,
   }), [
     user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
-    markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, renameSection, deleteSection,
+    markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
+    saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
+    refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
     exportSystemBackup, restoreSystemBackup,
     loadDemoData, clearUnimportedRows, dismissStorageError,

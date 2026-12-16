@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ATTENDANCE_CATALOG } from '../../config/appConfig';
 import { AttendanceData, AttendanceStatus, Worker } from '../../types/domain';
-import { parseOutlookTextWithAI, revalidateSmartRows } from './outlookAiParser';
+import { buildSmartRowsFromSubq, parseOutlookTextWithAI, revalidateSmartRows } from './outlookAiParser';
 
 const makeWorker = (id: string, name: string, rut: string, section = 'Sellado'): Worker => ({
   id,
@@ -173,5 +173,57 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     );
     expect(reval.rows[0].classification).toBe('NEW');
     expect(reval.rows[0].proposedAction).toContain('Crear trabajador');
+  });
+
+  it('convierte resultados JSON de SubQ Savant 1.4 expandiendo rangos y detectando conflictos con BD', () => {
+    const existing: AttendanceData = {
+      w1: {
+        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.PRESENT, typeCode: 'PRESENT', updatedAt: Date.now() },
+      },
+    };
+    const subqResult = buildSmartRowsFromSubq(
+      [
+        {
+          workerName: 'Jonathan Fernández',
+          rut: '18.031.944-1',
+          section: 'Sellado',
+          date: '',
+          dateStart: '2026-11-02',
+          dateEnd: '2026-11-03',
+          typeCode: 'LICENSE',
+          typeName: 'Licencia médica',
+          status: 'LICENSE',
+          reason: 'Reposo médico',
+          observations: 'L / M',
+          documentRef: '',
+          missingInfo: [],
+          confidence: 0.96,
+        },
+        {
+          workerName: 'Trabajador Nuevo Test',
+          rut: '11.222.333-9',
+          section: 'Extrusión',
+          date: '2026-11-04',
+          dateStart: '2026-11-04',
+          dateEnd: '2026-11-04',
+          typeCode: 'ABSENT',
+          typeName: 'Ausente',
+          status: 'ABSENT',
+          reason: '',
+          observations: 'Falta sin aviso',
+          documentRef: '',
+          missingInfo: [],
+          confidence: 0.91,
+        },
+      ],
+      workers,
+      existing,
+      DEFAULT_ATTENDANCE_CATALOG
+    );
+
+    expect(subqResult.rows).toHaveLength(3);
+    expect(subqResult.rows[0].classification).toBe('CONFLICT');
+    expect(subqResult.rows[1].classification).toBe('VALID');
+    expect(subqResult.rows[2].classification).toBe('NEW');
   });
 });

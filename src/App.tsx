@@ -5,25 +5,29 @@ import { AppLayout } from './components/layout/AppLayout';
 import { LoginPage } from './features/auth/LoginPage';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { APP_ROUTES } from './config/appConfig';
+import { MenuRouteId, UserRole } from './types/domain';
 
-// Vistas pesadas cargadas bajo demanda (xlsx/excel, jspdf, calendario, etc.)
-const SupervisorPanel = React.lazy(() =>
-  import('./features/workers/SupervisorPanel').then(m => ({ default: m.SupervisorPanel }))
+// Vistas consolidadas cargadas bajo demanda
+const Dashboard = React.lazy(() =>
+  import('./features/dashboard/Dashboard').then(m => ({ default: m.Dashboard }))
 );
 const AttendanceCalendar = React.lazy(() =>
   import('./features/attendance/AttendanceCalendar').then(m => ({ default: m.AttendanceCalendar }))
 );
-const Dashboard = React.lazy(() =>
-  import('./features/dashboard/Dashboard').then(m => ({ default: m.Dashboard }))
+const WorkersHubView = React.lazy(() =>
+  import('./features/workers/WorkersHubView').then(m => ({ default: m.WorkersHubView }))
+);
+const ImportsView = React.lazy(() =>
+  import('./features/imports/ImportsView').then(m => ({ default: m.ImportsView }))
 );
 const ReportsView = React.lazy(() =>
   import('./features/reports/ReportsView').then(m => ({ default: m.ReportsView }))
 );
-const CatalogView = React.lazy(() =>
-  import('./features/catalog/CatalogView').then(m => ({ default: m.CatalogView }))
+const MaintainersView = React.lazy(() =>
+  import('./features/maintainers/MaintainersView').then(m => ({ default: m.MaintainersView }))
 );
-const DataCrudView = React.lazy(() =>
-  import('./features/crud/DataCrudView').then(m => ({ default: m.DataCrudView }))
+const AdminView = React.lazy(() =>
+  import('./features/admin/AdminView').then(m => ({ default: m.AdminView }))
 );
 
 const ViewLoader = () => (
@@ -33,14 +37,17 @@ const ViewLoader = () => (
 );
 
 const AppContent = () => {
-  const { user } = useApp();
-  const [currentView, setCurrentView] = useState('dashboard');
+  const { user, rolePermissions } = useApp();
+  const [currentView, setCurrentView] = useState('inicio');
 
   const effectiveView = useMemo(() => {
-    if (!user) return 'dashboard';
+    if (!user) return 'inicio';
     const route = APP_ROUTES.find(r => r.path === currentView);
-    return route && route.roles.includes(user.role) ? currentView : 'dashboard';
-  }, [user, currentView]);
+    if (!route) return 'inicio';
+    const allowed = rolePermissions[user.role]?.includes(route.path as MenuRouteId) ??
+      (route.roles as readonly UserRole[]).includes(user.role);
+    return allowed ? currentView : 'inicio';
+  }, [user, currentView, rolePermissions]);
 
   if (!user) return <LoginPage />;
 
@@ -48,14 +55,13 @@ const AppContent = () => {
     <AppLayout currentView={effectiveView} setView={setCurrentView}>
       <ErrorBoundary resetKey={effectiveView}>
         <Suspense fallback={<ViewLoader />}>
-          {effectiveView === 'dashboard' && <Dashboard />}
-          {effectiveView === 'reports' && <ReportsView />}
-          {effectiveView === 'workers' && <SupervisorPanel key="workers" />}
-          {effectiveView === 'attendance' && <AttendanceCalendar />}
-          {effectiveView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
-          {effectiveView === 'catalog' && <CatalogView />}
-          {effectiveView === 'crud' && <DataCrudView />}
-          {effectiveView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
+          {effectiveView === 'inicio' && <Dashboard />}
+          {effectiveView === 'calendario' && <AttendanceCalendar />}
+          {effectiveView === 'trabajadores' && <WorkersHubView />}
+          {effectiveView === 'importacion' && <ImportsView />}
+          {effectiveView === 'informes' && <ReportsView />}
+          {effectiveView === 'mantenedores' && <MaintainersView />}
+          {effectiveView === 'administracion' && <AdminView />}
         </Suspense>
       </ErrorBoundary>
     </AppLayout>
