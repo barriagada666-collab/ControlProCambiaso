@@ -21,15 +21,16 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
   mes (día y número) y los tipos `AS` ausencia sin aviso, `AC` ausencia con
   aviso, `V` vacaciones, `PP` presente con permiso, `AT` atrasado,
   `PE` permiso especial y `L` licencia.
-- **Importación inteligente** de Excel/CSV:
+- **Importación inteligente** de Excel (`.xlsx`) y CSV (`.csv`):
   - Detecta la fila de encabezados aunque el archivo traiga títulos arriba.
   - Reconoce columnas de nombre, RUT, sección, fecha y tipo de ausencia.
   - Soporta formato largo (una fila por marca) y ancho (una columna por día).
   - Fechas en múltiples formatos (serial de Excel, ISO, dd/mm/aaaa, meses en español).
-  - Coincidencia de trabajadores por RUT, nombre exacto o similitud por tokens.
-  - Valida RUT, evita duplicados y genera un log de errores descargable.
-- **Persistencia local validada** de trabajadores, asistencia, secciones y tema:
-  datos corruptos o incompletos se descartan sin romper la app.
+  - Coincidencia de trabajadores por RUT, nombre exacto o similitud por tokens sin ambigüedades.
+  - Valida RUT, evita duplicados y genera un log de errores descargable (con protección CSV).
+- **Persistencia dual (API PostgreSQL / Local)**:
+  - Cuando la API en `server/` está disponible (proxy `/api` en Vite o Caddy), autentica con JWT y persiste en PostgreSQL de forma transaccional (incluidos lotes masivos).
+  - Si se ejecuta sin backend, funciona automáticamente con `localStorage` validado.
 - **Exportación PDF** del reporte diario.
 - **Modo claro/oscuro**, diseño responsive y menú móvil.
 - **Manejo de errores**: ErrorBoundary por vista, validación de almacenamiento y
@@ -92,8 +93,8 @@ src/
     attendance/       Calendario, carta Gantt y utilidades de mapeo
     imports/          ImportsView (UI) + importParser (lógica pura)
   hooks/              useSections, useToast
-  services/           Exportación PDF
-  utils/              RUT, fechas, feriados, estadísticas, imágenes y storage
+  services/           Cliente HTTP tipado (`apiClient`) y exportación PDF
+  utils/              RUT, fechas, feriados, estadísticas, imágenes, logger y storage
 public/               Recursos estáticos
 server/               API (Fastify + Drizzle + PostgreSQL) y sus pruebas
 docker-compose.yml    Infraestructura OSS completa

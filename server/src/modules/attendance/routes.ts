@@ -3,12 +3,13 @@ import type { AppDb } from '../../db/client';
 import { todayKey } from '../../domain/dates';
 import { requireRole } from '../../plugins/auth';
 import { notFound } from '../../plugins/errors';
-import { findWorkerById } from '../workers/repository';
+import { findWorkerById, findWorkerIdsIn } from '../workers/repository';
 import {
-  deleteAttendance, getAttendanceSummary, listAttendance, upsertAttendance,
+  deleteAttendance, getAttendanceSummary, listAttendance, upsertAttendance, upsertAttendanceBulk,
 } from './repository';
 import {
-  attendanceParamsSchema, attendanceSummaryQuerySchema, listAttendanceQuerySchema, upsertAttendanceSchema,
+  attendanceParamsSchema, attendanceSummaryQuerySchema, bulkUpsertAttendanceSchema,
+  listAttendanceQuerySchema, upsertAttendanceSchema,
 } from './schemas';
 
 export const registerAttendanceRoutes = (app: FastifyInstance, db: AppDb): void => {
@@ -20,6 +21,24 @@ export const registerAttendanceRoutes = (app: FastifyInstance, db: AppDb): void 
   app.get('/api/attendance/summary', async request => {
     const { date } = attendanceSummaryQuerySchema.parse(request.query);
     return getAttendanceSummary(db, date ?? todayKey());
+  });
+
+  app.put('/api/attendance/bulk', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+    const { records } = bulkUpsertAttendanceSchema.parse(request.body);
+    const updatedBy = request.user?.username;
+    const saved = await db.transaction(async tx => {
+      const uniqueIds = [...new Set(records.map(r => r.workerId))];
+      const existingIds = await findWorkerIdsIn(tx, uniqueIds);
+      const missing = uniqueIds.filter(id => !existingIds.has(id));
+      if (missing.length > 0) {
+        throw notFound(`Trabajador(es) no encontrado(s): ${missing.slice(0, 5).join(', ')}`);
+      }
+      return upsertAttendanceBulk(
+        tx,
+        records.map(record => ({ ...record, updatedBy }))
+      );
+    });
+    return { applied: saved.length, records: saved };
   });
 
   app.put('/api/attendance/:workerId/:dateKey', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {

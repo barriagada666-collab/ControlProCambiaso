@@ -6,7 +6,7 @@ import { AttendanceStatus, UserRole } from '../types/domain';
  */
 export const APP_CONFIG = {
   brandName: 'AsistenciaPro',
-  apiBaseUrl: 'https://api.app.cl/v1', 
+  apiBaseUrl: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '') : '',
   logoDimensions: { width: 150, height: 50 },
   defaultSections: ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'],
   businessRules: {
@@ -18,11 +18,14 @@ export const APP_CONFIG = {
   workersStorageKey: 'asistenciapro_workers_v1',
   attendanceStorageKey: 'asistenciapro_attendance_v1',
   sectionsStorageKey: 'asistenciapro_sections',
+  authTokenStorageKey: 'asistenciapro_auth_token',
+  authUserStorageKey: 'asistenciapro_auth_user',
   limits: {
     maxImportFileBytes: 5 * 1024 * 1024,
     maxImportRows: 20_000,
     maxCommentLength: 500,
     maxPhotoChars: 120_000,
+    workersPageSize: 24,
   },
 };
 

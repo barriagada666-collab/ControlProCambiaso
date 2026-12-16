@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, Card, Icon } from './UiComponents';
+import { logEvent } from '../../utils/logger';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -22,7 +23,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('Error no controlado en la interfaz:', error, info.componentStack);
+    logEvent('error', 'ErrorBoundary', 'render', error.message, { componentStack: info.componentStack });
   }
 
   override componentDidUpdate(prevProps: ErrorBoundaryProps): void {

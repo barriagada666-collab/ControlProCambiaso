@@ -5,14 +5,14 @@ import { loadSections, sanitizeSections, saveSections } from '../context/appStor
 /**
  * Secciones (áreas) de la empresa, persistidas y validadas.
  */
-export const useSections = () => {
+export const useSections = (persistLocal = true) => {
   const [sections, setSections] = useState<string[]>(() =>
     loadSections(APP_CONFIG.defaultSections)
   );
 
   useEffect(() => {
-    saveSections(sections);
-  }, [sections]);
+    if (persistLocal) saveSections(sections);
+  }, [sections, persistLocal]);
 
   const addSection = useCallback((newSection: string): boolean => {
     const trimmed = newSection.trim().slice(0, 80);
@@ -23,6 +23,10 @@ export const useSections = () => {
     return true;
   }, [sections]);
 
+  const replaceSections = useCallback((nextSections: string[]) => {
+    setSections(sanitizeSections(nextSections) ?? []);
+  }, []);
+
   const removeSection = useCallback((sectionToRemove: string) => {
     setSections(prev => prev.filter(s => s !== sectionToRemove));
   }, []);
@@ -31,5 +35,5 @@ export const useSections = () => {
     setSections(sanitizeSections(APP_CONFIG.defaultSections) ?? []);
   }, []);
 
-  return { sections, addSection, removeSection, resetSections };
+  return { sections, addSection, replaceSections, removeSection, resetSections };
 };

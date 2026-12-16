@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { AttendanceData, AttendanceStatus, Worker } from '../types/domain';
-import { calculateDailyOverview, calculateTopLateWorkers, calculateWeeklyStats } from './statsUtils';
+import {
+  calculateDailyOverview,
+  calculateTopLateWorkers,
+  calculateWeeklyStats,
+  countConsecutiveAbsences,
+} from './statsUtils';
 import { formatDateKey } from './dateUtils';
 
 const worker = (overrides: Partial<Worker>): Worker => ({
@@ -83,5 +88,39 @@ describe('statsUtils', () => {
       expect(day.rate).toBeGreaterThanOrEqual(0);
     });
     expect(days[6].date).toBe(formatDateKey(new Date()));
+  });
+
+  it('filtra tendencia semanal y top atrasos por sección', () => {
+    const now = new Date();
+    const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const attendance: AttendanceData = {
+      '1': { [key]: record(key, AttendanceStatus.LATE) },
+      '3': { [key]: record(key, AttendanceStatus.LATE) },
+    };
+    const topExtrusion = calculateTopLateWorkers(workers, attendance, 'Extrusión');
+    expect(topExtrusion).toHaveLength(1);
+    expect(topExtrusion[0].worker.id).toBe('1');
+
+    const weeklySellado = calculateWeeklyStats(workers, attendance, 'Sellado');
+    expect(weeklySellado).toHaveLength(7);
+  });
+
+  it('calcula 0% en feriado si hay ausencias registradas en turno especial', () => {
+    const attendance: AttendanceData = {
+      '1': { '2026-12-25': record('2026-12-25', AttendanceStatus.ABSENT) },
+    };
+    const holidayWithAbsence = calculateDailyOverview(workers, attendance, '2026-12-25');
+    expect(holidayWithAbsence.isDayHoliday).toBe(true);
+    expect(holidayWithAbsence.stats.attendanceRate).toBe(0);
+  });
+
+  it('cuenta ausencias consecutivas saltando fines de semana y Fiestas Patrias', () => {
+    // 2026-09-18 y 2026-09-19 son Fiestas Patrias; 2026-09-20 es domingo.
+    // Días laborables previos: 2026-09-17 (jue) y 2026-09-16 (mié); siguiente: 2026-09-21 (lun).
+    const records = {
+      '2026-09-16': record('2026-09-16', AttendanceStatus.ABSENT),
+      '2026-09-17': record('2026-09-17', AttendanceStatus.ABSENT),
+    };
+    expect(countConsecutiveAbsences(records, '2026-09-21', { assumeTargetAbsent: true })).toBe(3);
   });
 });

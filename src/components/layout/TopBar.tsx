@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon, Button, Badge } from '../common/UiComponents';
 import { User } from '../../types/domain';
 import { useNotifications } from '../../context/NotificationsContext';
+import { useApp } from '../../context/AppContext';
 
 export interface BreadcrumbItem {
   label: string;
@@ -21,6 +22,7 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, isDark, onMenuClick, onLogout }) => {
   const { alerts, dismissAlert } = useNotifications();
+  const { backendMode } = useApp();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const activeBreadcrumb = breadcrumbs.find(b => b.active) ?? breadcrumbs[breadcrumbs.length - 1];
@@ -50,10 +52,14 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        {/* Desktop Breadcrumbs */}
        <div className="hidden md:flex flex-col justify-center">
           <nav className="flex items-center text-xs font-bold text-slate-400 mb-1 space-x-2">
-             <div className="flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer">
+             <button
+               type="button"
+               onClick={breadcrumbs[0]?.onClick}
+               className="flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer"
+             >
                 <Icon name="grid" className="w-3 h-3" />
                 <span>Sistema</span>
-             </div>
+             </button>
              {breadcrumbs.map((item, index) => (
                <React.Fragment key={index}>
                  <Icon name="chevronRight" className="w-3 h-3 text-slate-300" />
@@ -80,6 +86,13 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        
        {/* Right Actions Area */}
        <div className="flex items-center gap-2 sm:gap-4">
+          <span
+            title={backendMode === 'api' ? 'Conectado a PostgreSQL vía API' : 'Almacenamiento local del navegador'}
+            className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${backendMode === 'api' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-gray-800 dark:text-gray-400'}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${backendMode === 'api' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+            {backendMode === 'api' ? 'API DB' : 'Local'}
+          </span>
           
           {/* Notifications */}
           <div className="relative">
@@ -120,7 +133,12 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                                     <p className="opacity-90 leading-relaxed">{a.message}</p>
                                     <span className="text-[10px] opacity-60 mt-1 block">{a.date}</span>
                                   </div>
-                                  <button onClick={(e) => { e.stopPropagation(); dismissAlert(a.id); }} className="text-slate-400 hover:text-slate-600 h-6 w-6 flex items-center justify-center rounded-full hover:bg-black/5 transition-colors opacity-0 group-hover:opacity-100">
+                                  <button
+                                    type="button"
+                                    aria-label="Descartar alerta"
+                                    onClick={(e) => { e.stopPropagation(); dismissAlert(a.id); }}
+                                    className="text-slate-400 hover:text-slate-600 h-6 w-6 flex items-center justify-center rounded-full hover:bg-black/5 transition-colors sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                  >
                                     ✕
                                   </button>
                               </div>

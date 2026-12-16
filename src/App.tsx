@@ -1,11 +1,12 @@
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { NotificationsProvider } from './context/NotificationsContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { LoginPage } from './features/auth/LoginPage';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { APP_ROUTES } from './config/appConfig';
 
-// Vistas pesadas cargadas bajo demanda (xlsx, jspdf, calendario, etc.)
+// Vistas pesadas cargadas bajo demanda (xlsx/excel, jspdf, calendario, etc.)
 const SupervisorPanel = React.lazy(() =>
   import('./features/workers/SupervisorPanel').then(m => ({ default: m.SupervisorPanel }))
 );
@@ -26,17 +27,23 @@ const AppContent = () => {
   const { user } = useApp();
   const [currentView, setCurrentView] = useState('dashboard');
 
+  const effectiveView = useMemo(() => {
+    if (!user) return 'dashboard';
+    const route = APP_ROUTES.find(r => r.path === currentView);
+    return route && route.roles.includes(user.role) ? currentView : 'dashboard';
+  }, [user, currentView]);
+
   if (!user) return <LoginPage />;
 
   return (
-    <AppLayout currentView={currentView} setView={setCurrentView}>
-      <ErrorBoundary resetKey={currentView}>
+    <AppLayout currentView={effectiveView} setView={setCurrentView}>
+      <ErrorBoundary resetKey={effectiveView}>
         <Suspense fallback={<ViewLoader />}>
-          {currentView === 'dashboard' && <Dashboard />}
-          {currentView === 'workers' && <SupervisorPanel key="workers" />}
-          {currentView === 'attendance' && <AttendanceCalendar />}
-          {currentView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
-          {currentView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
+          {effectiveView === 'dashboard' && <Dashboard />}
+          {effectiveView === 'workers' && <SupervisorPanel key="workers" />}
+          {effectiveView === 'attendance' && <AttendanceCalendar />}
+          {effectiveView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
+          {effectiveView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
         </Suspense>
       </ErrorBoundary>
     </AppLayout>

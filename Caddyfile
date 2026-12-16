@@ -1,6 +1,14 @@
 :80 {
-	root * /srv
-	encode gzip
-	try_files {path} /index.html
-	file_server
+	handle /api/* {
+		reverse_proxy api:3001
+	}
+	handle /health {
+		reverse_proxy api:3001
+	}
+	handle {
+		root * /srv
+		encode gzip
+		try_files {path} /index.html
+		file_server
+	}
 }

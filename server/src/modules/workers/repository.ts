@@ -1,59 +1,90 @@
-import { and, asc, count, eq, ilike, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import { workers, type NewWorkerRow, type WorkerRow } from '../../db/schema';
 import type { ListWorkersQuery } from './schemas';
+
+type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update'>;
 
 export interface PaginatedWorkers {
   data: WorkerRow[];
   total: number;
 }
 
-export const listWorkers = async (db: AppDb, query: ListWorkersQuery): Promise<PaginatedWorkers> => {
+const ACCENTED_CHARS = 'áéíóúüñÁÉÍÓÚÜÑ';
+const PLAIN_CHARS = 'aeiouunaeiouun';
+
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
+
+const normalizeForSearch = (value: string): string =>
+  value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+export const listWorkers = async (db: DbExecutor, query: ListWorkersQuery): Promise<PaginatedWorkers> => {
   const conditions: SQL[] = [];
   if (query.active !== undefined) conditions.push(eq(workers.active, query.active === 'true'));
-  if (query.section) conditions.push(eq(workers.section, query.section));
+  if (query.section) conditions.push(sql`lower(${workers.section}) = lower(${query.section})`);
   if (query.search) {
-    const term = `%${query.search}%`;
+    const term = `%${escapeLike(normalizeForSearch(query.search))}%`;
     const searchCondition = or(
-      ilike(workers.name, term),
-      ilike(workers.rut, term),
-      ilike(workers.section, term)
+      sql`translate(lower(${workers.name}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`,
+      sql`lower(${workers.rut}) LIKE ${term} ESCAPE '\\'`,
+      sql`translate(lower(${workers.section}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`
     );
     if (searchCondition) conditions.push(searchCondition);
   }
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-  const data = await db
-    .select()
-    .from(workers)
-    .where(where)
-    .orderBy(asc(workers.name))
-    .limit(query.pageSize)
-    .offset((query.page - 1) * query.pageSize);
+  const [data, totalRows] = await Promise.all([
+    db
+      .select()
+      .from(workers)
+      .where(where)
+      .orderBy(asc(workers.name))
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize),
+    db.select({ value: count() }).from(workers).where(where),
+  ]);
 
-  const [totalRow] = await db.select({ value: count() }).from(workers).where(where);
-
-  return { data, total: Number(totalRow?.value ?? 0) };
+  return { data, total: Number(totalRows[0]?.value ?? 0) };
 };
 
-export const findWorkerById = async (db: AppDb, id: string): Promise<WorkerRow | undefined> => {
+export const findWorkerById = async (db: DbExecutor, id: string): Promise<WorkerRow | undefined> => {
   const [row] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
   return row;
 };
 
-export const findByRut = async (db: AppDb, rut: string): Promise<WorkerRow | undefined> => {
+export const findByRut = async (db: DbExecutor, rut: string): Promise<WorkerRow | undefined> => {
   const [row] = await db.select().from(workers).where(eq(workers.rut, rut)).limit(1);
   return row;
 };
 
-export const createWorker = async (db: AppDb, input: NewWorkerRow): Promise<WorkerRow> => {
+export const findWorkerIdsIn = async (db: DbExecutor, ids: string[]): Promise<Set<string>> => {
+  if (ids.length === 0) return new Set();
+  const rows = await db.select({ id: workers.id }).from(workers).where(inArray(workers.id, ids));
+  return new Set(rows.map(r => r.id));
+};
+
+export const findExistingRutsIn = async (db: DbExecutor, ruts: string[]): Promise<Set<string>> => {
+  if (ruts.length === 0) return new Set();
+  const rows = await db.select({ rut: workers.rut }).from(workers).where(inArray(workers.rut, ruts));
+  return new Set(rows.map(r => r.rut));
+};
+
+export const createWorker = async (db: DbExecutor, input: NewWorkerRow): Promise<WorkerRow> => {
   const [row] = await db.insert(workers).values(input).returning();
   if (!row) throw new Error('No se pudo crear el trabajador.');
   return row;
 };
 
+export const createWorkersBulk = async (db: DbExecutor, inputs: NewWorkerRow[]): Promise<WorkerRow[]> => {
+  if (inputs.length === 0) return [];
+  return db.insert(workers).values(inputs).onConflictDoNothing({ target: workers.rut }).returning();
+};
+
 export const updateWorker = async (
-  db: AppDb,
+  db: DbExecutor,
   id: string,
   input: Partial<NewWorkerRow>
 ): Promise<WorkerRow | undefined> => {
@@ -65,7 +96,7 @@ export const updateWorker = async (
   return row;
 };
 
-export const setWorkerActive = async (db: AppDb, id: string, active: boolean): Promise<WorkerRow | undefined> => {
+export const setWorkerActive = async (db: DbExecutor, id: string, active: boolean): Promise<WorkerRow | undefined> => {
   const [row] = await db
     .update(workers)
     .set({ active, updatedAt: new Date() })
@@ -74,7 +105,7 @@ export const setWorkerActive = async (db: AppDb, id: string, active: boolean): P
   return row;
 };
 
-export const countWorkersBySection = async (db: AppDb, section: string): Promise<number> => {
+export const countWorkersBySection = async (db: DbExecutor, section: string): Promise<number> => {
   const [row] = await db
     .select({ value: count() })
     .from(workers)

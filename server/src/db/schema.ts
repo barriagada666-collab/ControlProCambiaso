@@ -10,6 +10,7 @@ export const sections = pgTable('sections', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   uniqueIndex('sections_name_uq').on(table.name),
+  uniqueIndex('sections_name_lower_uq').on(sql`lower(${table.name})`),
 ]);
 
 /** Trabajadores. */
@@ -17,7 +18,9 @@ export const workers = pgTable('workers', {
   id: uuid('id').defaultRandom().primaryKey(),
   rut: varchar('rut', { length: 20 }).notNull(),
   name: varchar('name', { length: 120 }).notNull(),
-  section: varchar('section', { length: 80 }).notNull(),
+  section: varchar('section', { length: 80 })
+    .notNull()
+    .references(() => sections.name, { onDelete: 'restrict', onUpdate: 'cascade' }),
   jobTitle: varchar('job_title', { length: 80 }).notNull().default(''),
   hireDate: date('hire_date').notNull(),
   photo: text('photo'),
@@ -29,7 +32,10 @@ export const workers = pgTable('workers', {
   uniqueIndex('workers_rut_uq').on(table.rut),
   index('workers_section_idx').on(table.section),
   index('workers_active_idx').on(table.active),
+  index('workers_active_name_idx').on(table.active, table.name),
+  index('workers_active_section_idx').on(table.active, table.section),
   check('workers_shift_check', sql`${table.shift} in ('Mañana', 'Tarde')`),
+  check('workers_hire_date_check', sql`${table.hireDate} >= DATE '1900-01-01'`),
 ]);
 
 /** Registros de asistencia: uno por trabajador y día. */
@@ -44,6 +50,7 @@ export const attendanceRecords = pgTable('attendance_records', {
 }, table => [
   uniqueIndex('attendance_worker_date_uq').on(table.workerId, table.dateKey),
   index('attendance_date_idx').on(table.dateKey),
+  index('attendance_date_status_idx').on(table.dateKey, table.status),
   check('attendance_status_check', sql`${table.status} in ('PRESENT', 'ABSENT', 'LATE', 'LICENSE', 'VACATION', 'PERMIT')`),
 ]);
 

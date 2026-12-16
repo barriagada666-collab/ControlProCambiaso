@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getRutError } from '../../domain/rut';
-import { isValidDateKey, todayKey } from '../../domain/dates';
+import { isValidDateKey, MIN_DATE_KEY, todayKey } from '../../domain/dates';
 
 const rutSchema = z.string().trim().min(8).max(20).superRefine((value, ctx) => {
   const error = getRutError(value);
@@ -9,11 +9,14 @@ const rutSchema = z.string().trim().min(8).max(20).superRefine((value, ctx) => {
 
 const hireDateSchema = z.string()
   .refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).')
+  .refine(value => value >= MIN_DATE_KEY, 'La fecha de contratación debe ser desde 1900 en adelante.')
   .refine(value => value <= todayKey(), 'La fecha de contratación no puede ser futura.');
+
+const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const photoSchema = z.string()
   .max(200_000, 'La foto es demasiado grande.')
-  .refine(value => value.startsWith('data:image/'), 'Formato de imagen inválido.');
+  .refine(value => SAFE_IMAGE_DATA_URL.test(value), 'Formato de imagen inválido (usa PNG, JPEG o WebP en base64).');
 
 export const createWorkerSchema = z.object({
   rut: rutSchema,
@@ -26,7 +29,13 @@ export const createWorkerSchema = z.object({
   active: z.boolean().default(true),
 }).strict();
 
-export const updateWorkerSchema = createWorkerSchema.partial().strict();
+export const updateWorkerSchema = createWorkerSchema.extend({
+  photo: photoSchema.nullable().optional(),
+}).partial().strict();
+
+export const bulkCreateWorkersSchema = z.object({
+  workers: z.array(createWorkerSchema).min(1, 'Debes enviar al menos un trabajador.').max(2000, 'Máximo 2000 trabajadores por lote.'),
+}).strict();
 
 export const workerIdParamsSchema = z.object({
   id: z.string().uuid('Id inválido.'),
@@ -37,7 +46,7 @@ export const listWorkersQuerySchema = z.object({
   section: z.string().trim().max(80).optional(),
   search: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  pageSize: z.coerce.number().int().min(1).max(200).default(20),
 });
 
 export type CreateWorkerInput = z.infer<typeof createWorkerSchema>;

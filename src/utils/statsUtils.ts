@@ -1,6 +1,6 @@
-import { Worker, AttendanceData, KpiStats, SectionStat, AttendanceStatus } from '../types/domain';
+import { Worker, AttendanceData, AttendanceRecord, KpiStats, SectionStat, AttendanceStatus } from '../types/domain';
 import { STATUS_CONFIG } from '../config/appConfig';
-import { formatDateKey, isHoliday, isWeekend, parseDateKey } from './dateUtils';
+import { addDays, formatDateKey, isHoliday, isWeekend, parseDateKey } from './dateUtils';
 
 /**
  * Calcula el resumen diario con una sola iteración sobre los trabajadores.
@@ -8,9 +8,9 @@ import { formatDateKey, isHoliday, isWeekend, parseDateKey } from './dateUtils';
  * Soporta filtrado por sección.
  */
 export const calculateDailyOverview = (
-  workers: Worker[], 
-  attendance: AttendanceData, 
-  dateKey: string, 
+  workers: Worker[],
+  attendance: AttendanceData,
+  dateKey: string,
   sectionFilter: string | null = null
 ) => {
   // parseDateKey crea la fecha en hora local; `new Date('YYYY-MM-DD')` sería UTC
@@ -27,7 +27,7 @@ export const calculateDailyOverview = (
   let lateCount = 0;
 
   const sectionMap: Record<string, { total: number; present: number }> = {};
-  
+
   // Lista de trabajadores con novedades (Atrasos o Ausencias) para el dashboard
   const criticalWorkers: (Worker & { status: AttendanceStatus; statusLabel: string; category: string; time?: number })[] = [];
 
@@ -35,17 +35,16 @@ export const calculateDailyOverview = (
   const len = workers.length;
   for (let i = 0; i < len; i++) {
     const w = workers[i];
-    
+
     // 1. Filtrar inactivos
     if (!w.active) continue;
-    
+
     // 2. Filtrar por sección si aplica
     if (sectionFilter && w.section !== sectionFilter) continue;
 
     totalWorkers++;
     const section = w.section;
 
-    // Inicializar acumuladores de sección
     if (!sectionMap[section]) {
       sectionMap[section] = { total: 0, present: 0 };
     }
@@ -78,20 +77,17 @@ export const calculateDailyOverview = (
             break;
         }
       }
-    } else {
-      // Sin marcar: Si es día laboral efectivo y ya pasó la hora de entrada, podría considerarse crítico
-      // Por ahora no se agrega a criticalWorkers para no saturar el dashboard si es temprano
     }
   }
 
-  // Cálculo de Tasa de Asistencia
+  // Cálculo de Tasa de Asistencia: solo 100% automático en día libre cuando no hay marcas registradas.
   let attendanceRate = 0;
+  const hasAnyMarks = presentCount > 0 || absentCount > 0 || justifiedCount > 0;
   if (totalWorkers > 0) {
-    // Si es festivo/finde, la tasa es 100% si no hay trabajo programado, o calculada si hubo turnos especiales
-    if (!isEffectiveWorkDay && presentCount === 0) {
-        attendanceRate = 100; 
+    if (!isEffectiveWorkDay && !hasAnyMarks) {
+      attendanceRate = 100;
     } else {
-        attendanceRate = Math.round((presentCount / totalWorkers) * 100);
+      attendanceRate = Math.round((presentCount / totalWorkers) * 100);
     }
   }
 
@@ -101,31 +97,36 @@ export const calculateDailyOverview = (
     absentCount,
     lateCount,
     workersOnLeave: justifiedCount,
-    attendanceRate
+    attendanceRate,
   };
 
   // Transformar mapa a array y ordenar por tasa de asistencia
-  const sections: SectionStat[] = Object.entries(sectionMap).map(([name, data]) => ({
-    name,
-    total: data.total,
-    present: data.present,
-    rate: data.total > 0 ? Math.round((data.present / data.total) * 100) : 0
-  })).sort((a, b) => b.rate - a.rate);
+  const sections: SectionStat[] = Object.entries(sectionMap)
+    .map(([name, data]) => ({
+      name,
+      total: data.total,
+      present: data.present,
+      rate: data.total > 0 ? Math.round((data.present / data.total) * 100) : 0,
+    }))
+    .sort((a, b) => b.rate - a.rate);
 
   return { stats, sections, criticalWorkers, isDayHoliday, isDayWeekend };
 };
 
-export const calculateWeeklyStats = (workers: Worker[], attendance: AttendanceData) => {
-  const activeWorkers = workers.filter(w => w.active);
+export const calculateWeeklyStats = (
+  workers: Worker[],
+  attendance: AttendanceData,
+  sectionFilter: string | null = null
+) => {
+  const activeWorkers = workers.filter(w => w.active && (!sectionFilter || w.section === sectionFilter));
   const totalWorkers = activeWorkers.length;
   const days = [];
   const today = new Date();
 
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
+    const d = addDays(today, -i);
     const key = formatDateKey(d);
-    
+
     const isOff = isHoliday(key) || isWeekend(d);
     let present = 0;
 
@@ -145,17 +146,21 @@ export const calculateWeeklyStats = (workers: Worker[], attendance: AttendanceDa
       label: d.toLocaleDateString('es-ES', { weekday: 'short' }),
       fullDate: d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' }),
       rate: !isOff && totalWorkers > 0 ? Math.round((present / totalWorkers) * 100) : 0,
-      isOff
+      isOff,
     });
   }
   return days;
 };
 
-export const calculateTopLateWorkers = (workers: Worker[], attendance: AttendanceData) => {
-  const activeWorkers = workers.filter(w => w.active);
+export const calculateTopLateWorkers = (
+  workers: Worker[],
+  attendance: AttendanceData,
+  sectionFilter: string | null = null
+) => {
+  const activeWorkers = workers.filter(w => w.active && (!sectionFilter || w.section === sectionFilter));
   const now = new Date();
   const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  
+
   const results = [];
 
   for (const w of activeWorkers) {
@@ -172,4 +177,44 @@ export const calculateTopLateWorkers = (workers: Worker[], attendance: Attendanc
   }
 
   return results.sort((a, b) => b.count - a.count).slice(0, 3);
+};
+
+/**
+ * Cuenta ausencias consecutivas en días laborables (salta fines de semana y feriados).
+ * Cuando `includeForward` es true, suma también la racha posterior a `targetDateKey`
+ * (útil al editar un día pasado en medio de una racha existente).
+ */
+export const countConsecutiveAbsences = (
+  records: Record<string, AttendanceRecord> | undefined,
+  targetDateKey: string,
+  options: { assumeTargetAbsent?: boolean; includeForward?: boolean; lookbackDays?: number } = {}
+): number => {
+  const targetDate = parseDateKey(targetDateKey);
+  if (!targetDate) return 0;
+
+  const { assumeTargetAbsent = false, includeForward = false, lookbackDays = 30 } = options;
+  const targetStatus = assumeTargetAbsent ? AttendanceStatus.ABSENT : records?.[targetDateKey]?.status;
+  if (targetStatus !== AttendanceStatus.ABSENT) return 0;
+
+  let consecutive = 1;
+
+  for (let i = 1; i <= lookbackDays; i++) {
+    const prev = addDays(targetDate, -i);
+    const key = formatDateKey(prev);
+    if (isWeekend(prev) || isHoliday(key)) continue;
+    if (records?.[key]?.status === AttendanceStatus.ABSENT) consecutive++;
+    else break;
+  }
+
+  if (includeForward) {
+    for (let i = 1; i <= lookbackDays; i++) {
+      const next = addDays(targetDate, i);
+      const key = formatDateKey(next);
+      if (isWeekend(next) || isHoliday(key)) continue;
+      if (records?.[key]?.status === AttendanceStatus.ABSENT) consecutive++;
+      else break;
+    }
+  }
+
+  return consecutive;
 };

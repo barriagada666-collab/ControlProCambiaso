@@ -13,12 +13,39 @@ export const AttendanceGantt = () => {
 
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const days = useMemo(
-    () => Array.from({ length: daysInMonth }, (_, i) => i + 1),
-    [daysInMonth]
-  );
   const todayKey = formatDateKey(new Date());
+
+  // Precalcula los metadatos de los días una vez por mes (evita W*D cálculos repetidos por celda).
+  const dayMeta = useMemo(() => {
+    const count = new Date(year, monthIndex + 1, 0).getDate();
+    return Array.from({ length: count }, (_, i) => {
+      const day = i + 1;
+      const date = new Date(year, monthIndex, day);
+      const dateKey = formatDateKey(date);
+      const weekend = isWeekend(date);
+      const holiday = isHoliday(dateKey);
+      const isToday = dateKey === todayKey;
+      const headerBg = isToday
+        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200'
+        : holiday
+          ? 'bg-red-50 text-red-500 dark:bg-red-900/20 dark:text-red-300'
+          : weekend
+            ? 'bg-slate-100 text-slate-400 dark:bg-gray-700/60 dark:text-gray-400'
+            : 'bg-white text-slate-500 dark:bg-gray-800 dark:text-gray-300';
+      const emptyBg = holiday
+        ? 'bg-red-50/60 dark:bg-red-900/10'
+        : weekend
+          ? 'bg-slate-50 dark:bg-gray-800/60'
+          : 'bg-white dark:bg-gray-800';
+      return {
+        day,
+        dateKey,
+        weekdayShort: WEEKDAY_SHORT[date.getDay()],
+        headerBg,
+        emptyBg,
+      };
+    });
+  }, [year, monthIndex, todayKey]);
 
   const groups = useMemo(
     () => groupWorkersBySection(workers, sectionFilter),
@@ -27,7 +54,7 @@ export const AttendanceGantt = () => {
   const totalWorkers = groups.reduce((total, group) => total + group.workers.length, 0);
 
   const sectionOptions = useMemo(
-    () => [...new Set(workers.map(w => w.section).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
+    () => [...new Set(workers.filter(w => w.active).map(w => w.section).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
     [workers]
   );
 
@@ -92,38 +119,24 @@ export const AttendanceGantt = () => {
                 <th className="sticky left-0 top-0 z-30 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-200 dark:border-gray-700 min-w-[190px] max-w-[190px]">
                   <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Trabajador</span>
                 </th>
-                {days.map(day => {
-                  const date = new Date(year, monthIndex, day);
-                  const dateKey = formatDateKey(date);
-                  const weekend = isWeekend(date);
-                  const holiday = isHoliday(dateKey);
-                  const isToday = dateKey === todayKey;
-                  const background = isToday
-                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200'
-                    : holiday
-                      ? 'bg-red-50 text-red-500 dark:bg-red-900/20 dark:text-red-300'
-                      : weekend
-                        ? 'bg-slate-100 text-slate-400 dark:bg-gray-700/60 dark:text-gray-400'
-                        : 'bg-white text-slate-500 dark:bg-gray-800 dark:text-gray-300';
-                  return (
+                {dayMeta.map(meta => (
                     <th
-                      key={day}
+                      key={meta.day}
                       scope="col"
-                      title={dateKey}
-                      className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200 dark:border-gray-700 text-center ${background}`}
+                      title={meta.dateKey}
+                      className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200 dark:border-gray-700 text-center ${meta.headerBg}`}
                     >
-                      <div className="text-[11px] font-black leading-none">{day}</div>
-                      <div className="text-[9px] uppercase mt-0.5">{WEEKDAY_SHORT[date.getDay()]}</div>
+                      <div className="text-[11px] font-black leading-none">{meta.day}</div>
+                      <div className="text-[9px] uppercase mt-0.5">{meta.weekdayShort}</div>
                     </th>
-                  );
-                })}
+                ))}
               </tr>
             </thead>
             <tbody>
               {groups.map(group => (
                 <React.Fragment key={group.section}>
                   <tr>
-                    <td colSpan={days.length + 1} className="bg-indigo-50/80 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-indigo-100 dark:border-indigo-900/40">
+                    <td colSpan={dayMeta.length + 1} className="bg-indigo-50/80 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-indigo-100 dark:border-indigo-900/40">
                       {group.section} · {group.workers.length} trabajador{group.workers.length === 1 ? '' : 'es'}
                     </td>
                   </tr>
@@ -144,26 +157,17 @@ export const AttendanceGantt = () => {
                             </div>
                           </div>
                         </th>
-                        {days.map(day => {
-                          const date = new Date(year, monthIndex, day);
-                          const dateKey = formatDateKey(date);
-                          const weekend = isWeekend(date);
-                          const holiday = isHoliday(dateKey);
-                          const record = records[dateKey];
+                        {dayMeta.map(meta => {
+                          const record = records[meta.dateKey];
                           const mark = resolveGanttMark(record);
                           const config = mark ? GANTT_TYPES[mark] : null;
-                          const emptyBackground = holiday
-                            ? 'bg-red-50/60 dark:bg-red-900/10'
-                            : weekend
-                              ? 'bg-slate-50 dark:bg-gray-800/60'
-                              : 'bg-white dark:bg-gray-800';
-                          const label = `${worker.name} · ${dateKey} · ${config ? config.label : 'Sin registro'}`;
+                          const label = `${worker.name} · ${meta.dateKey} · ${config ? config.label : 'Sin registro'}`;
                           return (
                             <td
-                              key={day}
+                              key={meta.day}
                               title={record?.comment ? `${label} · ${record.comment}` : label}
                               aria-label={label}
-                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${config ? config.cell : emptyBackground}`}
+                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${config ? config.cell : meta.emptyBg}`}
                             >
                               {mark === 'P' ? '✓' : mark ?? ''}
                             </td>

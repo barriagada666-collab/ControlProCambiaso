@@ -9,12 +9,12 @@ export const cleanRut = (rut: string): string => {
 };
 
 export const calculateDv = (rutBody: string | number): string => {
-  let body = typeof rutBody === 'string' ? rutBody : rutBody.toString();
+  const body = typeof rutBody === 'string' ? rutBody : rutBody.toString();
   let suma = 0;
   let multiplicador = 2;
 
   for (let i = body.length - 1; i >= 0; i--) {
-    suma += multiplicador * parseInt(body.charAt(i));
+    suma += multiplicador * Number(body.charAt(i));
     multiplicador = multiplicador === 7 ? 2 : multiplicador + 1;
   }
 
@@ -28,15 +28,15 @@ export const calculateDv = (rutBody: string | number): string => {
 
 export const validateRut = (rut: string): boolean => {
   if (!rut || rut.trim().length < 3) return false;
-  
+
   const clean = cleanRut(rut);
   if (clean.length < 8) return false; // Mínimo aceptable: 1.111.111-1
 
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
-  
-  // Validar que el cuerpo sea numérico
-  if (!/^\d+$/.test(body)) return false;
+
+  // Validar que el cuerpo sea numérico y no todo ceros (00.000.000-0).
+  if (!/^\d+$/.test(body) || /^0+$/.test(body)) return false;
 
   const calculatedDv = calculateDv(body);
   return calculatedDv === dv;

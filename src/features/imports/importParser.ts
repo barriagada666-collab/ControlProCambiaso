@@ -118,13 +118,37 @@ export const findHeaderRow = (rows: unknown[][]): number => {
 // Lectura de hojas
 // ---------------------------------------------------------------------------
 
-/** Parser CSV propio: detecta delimitador y respeta comillas. No convierte tipos. */
+/** Parser CSV propio: detecta delimitador fuera de comillas y respeta comillas. No convierte tipos. */
 export const parseCsv = (text: string): string[][] => {
-  const sample = text.split(/\r?\n/).slice(0, 5).join('\n');
   const candidates = [',', ';', '\t', '|'];
-  const counts = candidates.map(delimiter => ({ delimiter, count: sample.split(delimiter).length - 1 }));
-  counts.sort((a, b) => b.count - a.count);
-  const delimiter = counts[0].count > 0 ? counts[0].delimiter : ',';
+  const sampleCounts: Record<string, number> = { ',': 0, ';': 0, '\t': 0, '|': 0 };
+  let sampleLines = 0;
+  let sampleInQuotes = false;
+
+  for (let i = 0; i < text.length && sampleLines < 5; i++) {
+    const ch = text[i];
+    if (sampleInQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') i++;
+        else sampleInQuotes = false;
+      }
+    } else if (ch === '"') {
+      sampleInQuotes = true;
+    } else if (ch === '\n') {
+      sampleLines++;
+    } else if (ch in sampleCounts) {
+      sampleCounts[ch]++;
+    }
+  }
+
+  let delimiter = ',';
+  let bestCount = 0;
+  for (const candidate of candidates) {
+    if (sampleCounts[candidate] > bestCount) {
+      bestCount = sampleCounts[candidate];
+      delimiter = candidate;
+    }
+  }
 
   const rows: string[][] = [];
   let row: string[] = [];
@@ -235,10 +259,16 @@ export const parseExcelDate = (value: unknown): string | null => {
   const text = String(value).trim();
   if (!text) return null;
 
-  let match = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})/.exec(text);
+  // Serial Excel numérico convertido a string (rango razonable 1982–2064, no confunde con RUT de 8 dígitos).
+  if (/^\d{5}$/.test(text)) {
+    const serial = Number(text);
+    if (serial >= 30_000 && serial <= 60_000) return excelSerialToKey(serial);
+  }
+
+  let match = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[T\s].*)?$/.exec(text);
   if (match) return validKey(Number(match[1]), Number(match[2]), Number(match[3]));
 
-  match = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})/.exec(text);
+  match = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/.exec(text);
   if (match) {
     const year = match[3].length === 2
       ? (Number(match[3]) > 50 ? 1900 + Number(match[3]) : 2000 + Number(match[3]))
@@ -247,7 +277,7 @@ export const parseExcelDate = (value: unknown): string | null => {
   }
 
   const normalized = normalize(text);
-  const monthMatch = normalized.match(/(\d{1,2})\s*(?:de\s*)?([a-z]+)(?:\s*(?:de\s*)?(\d{2,4}))?/);
+  const monthMatch = normalized.match(/^(\d{1,2})[\s\-\/]*(?:de\s+)?([a-z]+)(?:[\s\-\/]*(?:de\s+)?(\d{2,4}))?$/);
   if (monthMatch && MONTHS_ES[monthMatch[2].slice(0, 3)] !== undefined) {
     const month = MONTHS_ES[monthMatch[2].slice(0, 3)];
     const year = monthMatch[3]
@@ -260,11 +290,6 @@ export const parseExcelDate = (value: unknown): string | null => {
   match = /^(\d{1,2})[/\-](\d{1,2})$/.exec(text);
   if (match) return validKey(new Date().getFullYear(), Number(match[2]), Number(match[1]));
 
-  // Último recurso: parseo nativo (ISO con hora, etc.)
-  if (text.length >= 8) {
-    const date = new Date(text);
-    if (!Number.isNaN(date.getTime())) return validKey(date.getFullYear(), date.getMonth() + 1, date.getDate());
-  }
   return null;
 };
 
@@ -275,25 +300,25 @@ export const parseExcelDate = (value: unknown): string | null => {
 export const parseStatus = (value: unknown): AttendanceStatus | null => {
   const text = normalize(value);
   if (!text) return null;
-  if (includesAny(text, ['presente', 'asistio', 'present', 'ok', 'trabajado', 'normal'])) return AttendanceStatus.PRESENT;
-  if (includesAny(text, ['ausente', 'absent', 'inasistencia', 'falta', 'no asistio', 'no se present', 'suspend', 'suspension', 'retiro'])) return AttendanceStatus.ABSENT;
+
+  if (text === 'pp' || text.includes('presente con permiso')) return AttendanceStatus.PRESENT;
+  // Evaluar negaciones y causales específicas antes de coincidencias positivas genéricas.
+  if (includesAny(text, ['no asistio', 'no se present', 'no presente', 'ausente', 'absent', 'inasistencia', 'ausencia', 'falta', 'suspend', 'suspension', 'retiro'])) {
+    return AttendanceStatus.ABSENT;
+  }
   if (includesAny(text, ['atraso', 'tarde', 'late', 'retraso', 'tardanza'])) return AttendanceStatus.LATE;
   if (includesAny(text, ['licencia', 'medica', 'license', 'reposo', 'enfermo', 'enfermedad'])) return AttendanceStatus.LICENSE;
   if (includesAny(text, ['vacacion', 'vacation', 'feriado legal'])) return AttendanceStatus.VACATION;
   if (includesAny(text, ['permiso', 'permit', 'administrativo', 'personal', 'sin goce'])) return AttendanceStatus.PERMIT;
-  if (text.includes('ausencia')) return AttendanceStatus.ABSENT;
-  // Códigos de planilla (AS/AC/V/PP/AT/PE/L)
-  if (text === 'as' || text === 'ac') return AttendanceStatus.ABSENT;
-  if (text === 'pp') return AttendanceStatus.PRESENT;
-  if (text === 'at') return AttendanceStatus.LATE;
+  if (includesAny(text, ['presente', 'asistio', 'present', 'ok', 'trabajado', 'normal'])) return AttendanceStatus.PRESENT;
+
+  // Códigos de planilla (AS/AC/V/PP/AT/PE/L) y de una letra
+  if (text === 'as' || text === 'ac' || text === 'a' || text === 'f') return AttendanceStatus.ABSENT;
+  if (text === 'at' || text === 't') return AttendanceStatus.LATE;
   if (text === 'pe') return AttendanceStatus.PERMIT;
-  // Códigos de una letra usados en planillas
-  if (text === 'p' || text === 'x') return AttendanceStatus.PRESENT;
-  if (text === 'a' || text === 'f') return AttendanceStatus.ABSENT;
-  if (text === 't') return AttendanceStatus.LATE;
   if (text === 'l') return AttendanceStatus.LICENSE;
   if (text === 'v') return AttendanceStatus.VACATION;
-  if (text === 'pe') return AttendanceStatus.PERMIT;
+  if (text === 'p' || text === 'x') return AttendanceStatus.PRESENT;
   return null;
 };
 
@@ -329,32 +354,76 @@ export const buildImportComment = (status: AttendanceStatus, rawStatus: string):
 // Coincidencia de trabajadores
 // ---------------------------------------------------------------------------
 
-/** RUT exacto → nombre exacto → similitud por tokens (nombres invertidos, sin RUT). */
-export const matchWorker = (rawRut: string, rawName: string, workers: Worker[]): Worker | undefined => {
+interface WorkerIndex {
+  byRut: Map<string, Worker>;
+  byExactName: Map<string, Worker | null>;
+  tokenized: { worker: Worker; words: Set<string> }[];
+}
+
+const buildWorkerIndex = (workers: Worker[]): WorkerIndex => {
+  const byRut = new Map<string, Worker>();
+  const byExactName = new Map<string, Worker | null>();
+  const tokenized: { worker: Worker; words: Set<string> }[] = [];
+
+  for (const worker of workers) {
+    const rut = cleanRut(worker.rut);
+    if (rut && !byRut.has(rut)) byRut.set(rut, worker);
+
+    const exact = normalize(worker.name);
+    if (exact) {
+      byExactName.set(exact, byExactName.has(exact) ? null : worker);
+      tokenized.push({
+        worker,
+        words: new Set(exact.split(/\s+/).filter(Boolean)),
+      });
+    }
+  }
+  return { byRut, byExactName, tokenized };
+};
+
+const matchWorkerWithIndex = (rawRut: string, rawName: string, index: WorkerIndex): Worker | undefined => {
   const clean = cleanRut(rawRut);
   if (clean) {
-    const byRut = workers.find(w => cleanRut(w.rut) === clean);
+    const byRut = index.byRut.get(clean);
     if (byRut) return byRut;
+    // Si la fila entrega un RUT estructurado que no existe, no arriesgar falso positivo por homónimo.
+    if (clean.length >= 7) return undefined;
   }
+
   const name = normalize(rawName);
   if (!name) return undefined;
-  const exact = workers.find(w => normalize(w.name) === name);
+  const exact = index.byExactName.get(name);
   if (exact) return exact;
+  if (exact === null) return undefined; // nombres duplicados exactos → ambiguo
 
   const tokens = name.split(/\s+/).filter(t => t.length > 2);
   if (!tokens.length) return undefined;
+
   let best: Worker | undefined;
   let bestScore = 0;
-  for (const worker of workers) {
-    const workerName = normalize(worker.name);
-    const score = tokens.filter(token => workerName.includes(token)).length;
+  let tie = false;
+
+  for (const entry of index.tokenized) {
+    let score = 0;
+    for (const token of tokens) {
+      if (entry.words.has(token)) score++;
+    }
     if (score > bestScore) {
       bestScore = score;
-      best = worker;
+      best = entry.worker;
+      tie = false;
+    } else if (score > 0 && score === bestScore) {
+      tie = true;
     }
   }
+
+  if (tie) return undefined;
   return best && (bestScore >= 2 || (tokens.length === 1 && bestScore === 1)) ? best : undefined;
 };
+
+/** RUT exacto → nombre exacto → similitud por palabras completas sin empates. */
+export const matchWorker = (rawRut: string, rawName: string, workers: Worker[]): Worker | undefined =>
+  matchWorkerWithIndex(rawRut, rawName, buildWorkerIndex(workers));
 
 // ---------------------------------------------------------------------------
 // Análisis
@@ -380,11 +449,13 @@ export interface AnalyzeParams {
   mapping: ColumnMapping;
   mode: ImportMode;
   workers: Worker[];
+  headerRowIndex?: number;
 }
 
-export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzeParams): ImportAnalysis => {
+export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIndex = 0 }: AnalyzeParams): ImportAnalysis => {
   let sequence = 0;
   const nextId = (prefix: string) => `${prefix}-${++sequence}`;
+  const rowOffset = headerRowIndex + 2;
 
   if (mode === 'workers') {
     const existingRuts = new Set(workers.map(w => cleanRut(w.rut)));
@@ -400,7 +471,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
       const errors: string[] = [];
       const clean = cleanRut(rawRut);
       if (!rawName) errors.push('Nombre vacío');
-      else if (rawName.length < 3) errors.push('Nombre muy corto');
+      else if (rawName.length < 4) errors.push('Nombre muy corto (mín. 4 caracteres)');
       if (mapping.rut === NO_COLUMN) errors.push('Columna RUT no asignada');
       else if (!rawRut) errors.push('RUT vacío');
       else if (getRutError(rawRut)) errors.push('RUT inválido');
@@ -411,7 +482,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
       result.push({
         kind: 'worker',
         id: nextId('w'),
-        index: i + 2,
+        index: i + rowOffset,
         rawName,
         rawRut,
         rawSection: rawSection || 'Sin Sección',
@@ -423,7 +494,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
           section: rawSection || 'Sin Sección',
           active: true,
           jobTitle: 'Importado',
-          hireDate: new Date().toISOString().split('T')[0],
+          hireDate: toKey(new Date()),
           shift: 'Mañana',
         } : undefined,
       });
@@ -439,6 +510,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
   }
 
   // --- Asistencia / ausencias ---
+  const workerIndex = buildWorkerIndex(workers);
   const dateColumns = dateColumnsOf(headers);
   const wideFormat = mapping.date === NO_COLUMN && mapping.status === NO_COLUMN && dateColumns.length >= 2;
   const result: AttendanceImportRow[] = [];
@@ -448,11 +520,11 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
     const rawRut = mapping.rut !== NO_COLUMN ? String(cell(row, mapping.rut) ?? '').trim() : '';
 
     if (wideFormat) {
-      const matched = matchWorker(rawRut, rawName, workers);
+      const matched = matchWorkerWithIndex(rawRut, rawName, workerIndex);
       if (!matched) {
         if (rawName || rawRut) {
           result.push({
-            kind: 'attendance', id: nextId('a'), index: i + 2,
+            kind: 'attendance', id: nextId('a'), index: i + rowOffset,
             rawName, rawRut, rawDate: '', rawStatus: '',
             status: 'error', errors: ['Trabajador no encontrado (RUT/nombre)'],
           });
@@ -468,7 +540,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
         if (!parsed) {
           if (/^\d+([.,]\d+)?$/.test(rawStatus)) return; // totales u horas
           result.push({
-            kind: 'attendance', id: nextId('a'), index: i + 2,
+            kind: 'attendance', id: nextId('a'), index: i + rowOffset,
             rawName: matched.name, rawRut: matched.rut, rawDate: dateKey, rawStatus,
             dateKey, workerId: matched.id, workerName: matched.name,
             status: 'error', errors: [`Tipo no reconocido: "${rawStatus}"`],
@@ -476,7 +548,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
           return;
         }
         result.push({
-          kind: 'attendance', id: nextId('a'), index: i + 2,
+          kind: 'attendance', id: nextId('a'), index: i + rowOffset,
           rawName: matched.name, rawRut: matched.rut, rawDate: dateKey, rawStatus,
           dateKey, parsedStatus: parsed, workerId: matched.id, workerName: matched.name,
           status: 'valid', errors: [],
@@ -494,7 +566,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
     const errors: string[] = [];
     const dateKey = parseExcelDate(rawDateValue);
     const parsedStatus = parseStatus(rawStatusValue);
-    const matched = matchWorker(rawRut, rawName, workers);
+    const matched = matchWorkerWithIndex(rawRut, rawName, workerIndex);
 
     if (!matched) errors.push('Trabajador no encontrado (RUT/nombre)');
     if (mapping.date === NO_COLUMN) errors.push('Columna fecha no asignada');
@@ -503,7 +575,7 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers }: AnalyzePa
     else if (!parsedStatus) errors.push('Tipo de ausencia no reconocido');
 
     result.push({
-      kind: 'attendance', id: nextId('a'), index: i + 2,
+      kind: 'attendance', id: nextId('a'), index: i + rowOffset,
       rawName: rawName || matched?.name || '', rawRut, rawDate, rawStatus,
       dateKey: dateKey ?? undefined,
       parsedStatus: parsedStatus ?? undefined,

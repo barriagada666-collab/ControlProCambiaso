@@ -18,10 +18,11 @@ describe('rutUtils', () => {
     expect(calculateDv('30686957')).toBe('4');
   });
 
-  it('valida RUT correctos y rechaza incorrectos', () => {
+  it('valida RUT correctos y rechaza incorrectos o todo ceros', () => {
     expect(validateRut('12.345.678-5')).toBe(true);
     expect(validateRut('30.686.957-4')).toBe(true);
     expect(validateRut('12.345.678-9')).toBe(false);
+    expect(validateRut('00.000.000-0')).toBe(false);
     expect(validateRut('')).toBe(false);
     expect(validateRut('abc')).toBe(false);
   });

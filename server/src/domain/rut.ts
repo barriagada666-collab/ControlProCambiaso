@@ -27,7 +27,7 @@ export const validateRut = (rut: string): boolean => {
   if (clean.length < 8) return false;
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
-  if (!/^\d+$/.test(body)) return false;
+  if (!/^\d+$/.test(body) || /^0+$/.test(body)) return false;
   return calculateDv(body) === dv;
 };
 

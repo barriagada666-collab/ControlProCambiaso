@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Card, Icon, Button, Badge, Toast } from '../../components/common/UiComponents';
 import { formatDateKey } from '../../utils/dateUtils';
 import { generatePDFReport } from '../../services/pdfExportService';
+import { logEvent } from '../../utils/logger';
 import { 
   calculateDailyOverview, 
   calculateWeeklyStats, 
@@ -23,24 +24,25 @@ export const Dashboard = () => {
   }, [workers, attendance, todayKey, sectionFilter]);
 
   const weeklyStats = useMemo(() => {
-    return calculateWeeklyStats(workers, attendance);
-  }, [workers, attendance]);
+    return calculateWeeklyStats(workers, attendance, sectionFilter);
+  }, [workers, attendance, sectionFilter]);
 
   const topLateWorkers = useMemo(() => {
-    return calculateTopLateWorkers(workers, attendance);
-  }, [workers, attendance]);
+    return calculateTopLateWorkers(workers, attendance, sectionFilter);
+  }, [workers, attendance, sectionFilter]);
 
   const handleExportPDF = () => {
       try {
           generatePDFReport(
-              workers, // Pasar workers completos, el servicio filtrará por activos/sección si se desea lógica adicional allá
+              workers,
               attendance, 
               'Reporte Diario de Asistencia', 
               { start: new Date(), end: new Date() }, 
-              user?.name || 'Usuario'
+              user?.name || 'Usuario',
+              sectionFilter
           );
       } catch (error) {
-          console.error(error);
+          logEvent('error', 'Dashboard', 'exportPDF', 'Error generando reporte PDF', { err: error });
           showToast('No se pudo generar el PDF. Intenta nuevamente.', 'error');
       }
   };
@@ -117,12 +119,19 @@ export const Dashboard = () => {
 
        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
            <div className="lg:col-span-2 space-y-6">
-               <Card title="Tendencia Semanal (Días Laborables)" className="p-2 h-80">
-                   <div className="flex items-end justify-between h-full p-6 gap-2">
+               <Card title="Tendencia Semanal (Días Laborables)" className="p-2 h-80 flex flex-col">
+                   <div className="flex items-end justify-between flex-1 min-h-0 p-6 gap-2">
                        {weeklyStats.map((d, i) => (
-                           <div key={i} className={`flex-1 flex flex-col justify-end items-center gap-2 group relative h-full ${d.isOff ? 'opacity-50' : ''}`}>
-                               <div className="w-full bg-slate-100 dark:bg-gray-700 rounded-t-lg relative overflow-hidden h-full">
-                                   <div className={`absolute bottom-0 w-full transition-all duration-1000 ${d.rate > 90 ? 'bg-indigo-500' : 'bg-amber-500'}`} style={{ height: `${d.rate}%` }}></div>
+                           <div
+                             key={i}
+                             title={`${d.fullDate}: ${d.isOff ? 'Día no laboral' : `${d.rate}%`}`}
+                             className={`flex-1 flex flex-col justify-end items-center gap-1.5 group relative h-full ${d.isOff ? 'opacity-50' : ''}`}
+                           >
+                               <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-gray-400">
+                                 {d.isOff ? '—' : `${d.rate}%`}
+                               </span>
+                               <div className="w-full bg-slate-100 dark:bg-gray-700 rounded-t-lg relative overflow-hidden flex-1 min-h-0">
+                                   <div className={`absolute bottom-0 w-full transition-all duration-700 ${d.rate > 90 ? 'bg-indigo-500' : 'bg-amber-500'}`} style={{ height: `${d.rate}%` }}></div>
                                </div>
                                <span className={`text-[10px] font-bold uppercase ${d.isOff ? 'text-red-300' : 'text-slate-400'}`}>{d.label}</span>
                            </div>

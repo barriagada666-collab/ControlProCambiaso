@@ -1,9 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/universal-single-thread';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG } from '../../config/appConfig';
 import { useToast } from '../../hooks/useToast';
+import { logEvent } from '../../utils/logger';
 import {
   AttendanceImportRow, ColumnMapping, ImportField, ImportMode,
   NO_COLUMN, WorkerImportRow,
@@ -19,13 +20,22 @@ const readAsText = (file: File): Promise<string> =>
     reader.readAsText(file, 'UTF-8');
   });
 
-const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.readAsArrayBuffer(file);
-  });
+const normalizeXlsxCell = (value: unknown): unknown => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    // read-excel-file devuelve fechas de Excel en medianoche UTC+0; convertir en UTC evita desfase en UTC-3.
+    const y = value.getUTCFullYear();
+    const m = String(value.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(value.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return value ?? '';
+};
+
+const escapeCsvCell = (value: unknown): string => {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
 
 const FIELD_LABELS: Record<ImportField, string> = {
   name: 'Nombre',
@@ -36,17 +46,19 @@ const FIELD_LABELS: Record<ImportField, string> = {
 };
 
 export const ImportsView = () => {
-  const { importWorkers, workers, markAttendance } = useApp();
+  const { importWorkers, workers, bulkMarkAttendance } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [dragActive, setDragActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [step, setStep] = useState<'upload' | 'preview'>('upload');
   const [showResultModal, setShowResultModal] = useState(false);
   const [result, setResult] = useState<{ applied: number; kind: ImportMode } | null>(null);
 
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<unknown[][]>([]);
+  const [headerRowIndex, setHeaderRowIndex] = useState(0);
   const [mapping, setMapping] = useState<ColumnMapping>({ name: NO_COLUMN, rut: NO_COLUMN, section: NO_COLUMN, date: NO_COLUMN, status: NO_COLUMN });
   const [mode, setMode] = useState<ImportMode>('workers');
 
@@ -54,14 +66,19 @@ export const ImportsView = () => {
     setStep('upload');
     setHeaders([]);
     setRows([]);
+    setHeaderRowIndex(0);
     setMapping({ name: NO_COLUMN, rut: NO_COLUMN, section: NO_COLUMN, date: NO_COLUMN, status: NO_COLUMN });
     setResult(null);
     setShowResultModal(false);
   }, []);
 
   const processFile = useCallback(async (file: File) => {
-    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
-      showToast('Formatos soportados: .xlsx, .xls y .csv', 'error');
+    if (/\.xls$/i.test(file.name)) {
+      showToast('El formato antiguo .xls no es soportado por seguridad. Guarda la planilla como .xlsx o .csv.', 'error');
+      return;
+    }
+    if (!/\.(xlsx|csv)$/i.test(file.name)) {
+      showToast('Formatos soportados: .xlsx y .csv', 'error');
       return;
     }
     if (file.size > APP_CONFIG.limits.maxImportFileBytes) {
@@ -75,15 +92,12 @@ export const ImportsView = () => {
       if (/\.csv$/i.test(file.name)) {
         matrix = parseCsv(await readAsText(file));
       } else {
-        const buffer = await readAsArrayBuffer(file);
-        const workbook = XLSX.read(new Uint8Array(buffer), { type: 'array' });
-        const sheetName = workbook.SheetNames[0];
-        const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
-        if (!sheet) throw new Error('El archivo no contiene hojas de datos.');
-        matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true }) as unknown[][];
+        const sheetRows = await readSheet(file);
+        if (!sheetRows.length) throw new Error('El archivo no contiene hojas de datos.');
+        matrix = sheetRows.map(row => row.map(normalizeXlsxCell));
       }
 
-      const { headers: detectedHeaders, rows: body } = prepareSheet(matrix);
+      const { headers: detectedHeaders, rows: body, headerRowIndex: detectedHeaderRow } = prepareSheet(matrix);
       if (body.length > APP_CONFIG.limits.maxImportRows) {
         throw new Error(`Máximo ${APP_CONFIG.limits.maxImportRows.toLocaleString('es-CL')} filas por archivo.`);
       }
@@ -91,10 +105,12 @@ export const ImportsView = () => {
       const detectedMapping = guessMapping(detectedHeaders);
       setHeaders(detectedHeaders);
       setRows(body);
+      setHeaderRowIndex(detectedHeaderRow);
       setMapping(detectedMapping);
       setMode(suggestMode(detectedMapping, detectedHeaders));
       setStep('preview');
     } catch (error) {
+      logEvent('warn', 'ImportsView', 'processFile', 'Error leyendo archivo de importación', { err: error });
       showToast(error instanceof Error ? error.message : 'No se pudo leer el archivo.', 'error');
     } finally {
       setIsProcessing(false);
@@ -123,39 +139,51 @@ export const ImportsView = () => {
   };
 
   const analysis = useMemo(
-    () => analyzeRows({ headers, rows, mapping, mode, workers }),
-    [headers, rows, mapping, mode, workers]
+    () => analyzeRows({ headers, rows, mapping, mode, workers, headerRowIndex }),
+    [headers, rows, mapping, mode, workers, headerRowIndex]
   );
 
   const setField = (field: ImportField, value: number) => setMapping(prev => ({ ...prev, [field]: value }));
 
-  const confirmImport = () => {
-    if (analysis.kind === 'workers') {
-      const valid = analysis.rows
-        .filter((row): row is WorkerImportRow => row.status === 'valid' && !!row.parsedWorker)
-        .map(row => row.parsedWorker!);
-      if (!valid.length) return;
-      const applied = importWorkers(valid);
-      setResult({ applied, kind: 'workers' });
-    } else {
-      const valid = analysis.rows.filter(
-        (row): row is AttendanceImportRow =>
-          row.status === 'valid' && !!row.workerId && !!row.dateKey && !!row.parsedStatus
-      );
-      if (!valid.length) return;
-      let applied = 0;
-      valid.forEach(row => {
-        const ok = markAttendance(
-          row.workerId!,
-          row.dateKey!,
-          row.parsedStatus!,
-          buildImportComment(row.parsedStatus!, row.rawStatus)
+  const confirmImport = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      if (analysis.kind === 'workers') {
+        const valid = analysis.rows
+          .filter((row): row is WorkerImportRow => row.status === 'valid' && !!row.parsedWorker)
+          .map(row => row.parsedWorker!);
+        if (!valid.length) return;
+        const applied = await importWorkers(valid);
+        if (applied === 0) {
+          showToast('No se pudieron importar los trabajadores.', 'error');
+          return;
+        }
+        setResult({ applied, kind: 'workers' });
+      } else {
+        const valid = analysis.rows.filter(
+          (row): row is AttendanceImportRow =>
+            row.status === 'valid' && !!row.workerId && !!row.dateKey && !!row.parsedStatus
         );
-        if (ok) applied++;
-      });
-      setResult({ applied, kind: 'attendance' });
+        if (!valid.length) return;
+        const applied = await bulkMarkAttendance(
+          valid.map(row => ({
+            workerId: row.workerId!,
+            dateKey: row.dateKey!,
+            status: row.parsedStatus!,
+            comment: buildImportComment(row.parsedStatus!, row.rawStatus),
+          }))
+        );
+        if (applied === 0) {
+          showToast('No se pudieron aplicar los registros de asistencia.', 'error');
+          return;
+        }
+        setResult({ applied, kind: 'attendance' });
+      }
+      setShowResultModal(true);
+    } finally {
+      setIsSubmitting(false);
     }
-    setShowResultModal(true);
   };
 
   const downloadLog = () => {
@@ -165,12 +193,19 @@ export const ImportsView = () => {
       header = 'Fila,Nombre,RUT,Errores';
       lines = analysis.rows
         .filter(row => row.status === 'error')
-        .map(row => `${row.index},"${row.rawName}","${row.rawRut}","${row.errors.join('; ')}"`);
+        .map(row => [row.index, escapeCsvCell(row.rawName), escapeCsvCell(row.rawRut), escapeCsvCell(row.errors.join('; '))].join(','));
     } else {
       header = 'Fila,Nombre,RUT,Fecha,Tipo,Errores';
       lines = analysis.rows
         .filter(row => row.status === 'error')
-        .map(row => `${row.index},"${row.rawName}","${row.rawRut}","${row.rawDate}","${row.rawStatus}","${row.errors.join('; ')}"`);
+        .map(row => [
+          row.index,
+          escapeCsvCell(row.rawName),
+          escapeCsvCell(row.rawRut),
+          escapeCsvCell(row.rawDate),
+          escapeCsvCell(row.rawStatus),
+          escapeCsvCell(row.errors.join('; ')),
+        ].join(','));
     }
     const blob = new Blob([`${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -210,9 +245,9 @@ export const ImportsView = () => {
               Sube un Excel o CSV y el sistema <span className="font-semibold text-slate-700 dark:text-slate-200">detecta automáticamente</span> las columnas
               (nombre, RUT, fecha, tipo de ausencia). Podrás revisar y ajustar el mapeo antes de importar.
             </p>
-            <p className="text-xs text-slate-400 mb-6">Formatos: .xlsx, .xls, .csv · máx. 5 MB</p>
+            <p className="text-xs text-slate-400 mb-6">Formatos: .xlsx, .csv · máx. 5 MB</p>
             <label className="cursor-pointer inline-block">
-              <input type="file" className="hidden" accept=".xlsx,.xls,.csv" onChange={handleFileChange} />
+              <input type="file" className="hidden" accept=".xlsx,.csv" onChange={handleFileChange} />
               <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
                 {isProcessing ? 'Analizando…' : 'Seleccionar archivo'}
               </span>
@@ -347,8 +382,8 @@ export const ImportsView = () => {
       </div>
 
       <div className="mt-4 flex justify-end gap-3">
-        <Button variant="secondary" onClick={resetFlow}>Cancelar</Button>
-        <Button onClick={confirmImport} disabled={analysis.valid === 0} className="bg-indigo-600 text-white hover:bg-indigo-700">
+        <Button variant="secondary" onClick={resetFlow} disabled={isSubmitting}>Cancelar</Button>
+        <Button onClick={() => void confirmImport()} isLoading={isSubmitting} disabled={analysis.valid === 0} className="bg-indigo-600 text-white hover:bg-indigo-700">
           {analysis.kind === 'workers'
             ? `Importar ${analysis.valid} trabajador${analysis.valid === 1 ? '' : 'es'}`
             : `Aplicar ${analysis.valid} registro${analysis.valid === 1 ? '' : 's'}`}

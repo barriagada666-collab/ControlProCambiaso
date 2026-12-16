@@ -23,11 +23,13 @@ export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => 
 
   app.delete('/api/sections/:id', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
     const { id } = sectionParamsSchema.parse(request.params);
-    const section = await findSectionById(db, id);
-    if (!section) throw notFound('Sección no encontrada.');
-    const inUse = await countWorkersBySection(db, section.name);
-    if (inUse > 0) throw conflict(`No se puede eliminar: ${inUse} trabajador(es) usan esta sección.`);
-    await deleteSection(db, id);
+    await db.transaction(async tx => {
+      const section = await findSectionById(tx, id);
+      if (!section) throw notFound('Sección no encontrada.');
+      const inUse = await countWorkersBySection(tx, section.name);
+      if (inUse > 0) throw conflict(`No se puede eliminar: ${inUse} trabajador(es) usan esta sección.`);
+      await deleteSection(tx, id);
+    });
     return reply.code(204).send();
   });
 };

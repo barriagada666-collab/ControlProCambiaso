@@ -34,6 +34,14 @@ describe('parseCsv', () => {
   it('soporta tabulaciones y saltos CRLF', () => {
     expect(parseCsv('A\tB\r\n1\t2\r\n')).toEqual([['A', 'B'], ['1', '2']]);
   });
+
+  it('ignora delimitadores dentro de comillas al detectar el separador', () => {
+    const csv = 'Nombre,RUT,Nota\n"Juan","12.345.678-5","a;b;c;d;e"\n';
+    expect(parseCsv(csv)).toEqual([
+      ['Nombre', 'RUT', 'Nota'],
+      ['Juan', '12.345.678-5', 'a;b;c;d;e'],
+    ]);
+  });
 });
 
 describe('prepareSheet', () => {
@@ -68,13 +76,16 @@ describe('parseExcelDate', () => {
     expect(parseExcelDate('10 dic 2026')).toBe('2026-12-10');
   });
 
-  it('interpreta seriales de Excel (incluida la fracción horaria)', () => {
+  it('interpreta seriales de Excel (incluida la fracción horaria y texto 5 dígitos)', () => {
     expect(parseExcelDate(46361)).toBe('2026-12-05');
+    expect(parseExcelDate('46361')).toBe('2026-12-05');
     expect(parseExcelDate(46360.999)).toBe('2026-12-05');
+    expect(parseExcelDate('10-dic-2026')).toBe('2026-12-10');
   });
 
-  it('rechaza fechas imposibles', () => {
+  it('rechaza fechas imposibles o formato MM-DD ambiguo inválido en DD-MM', () => {
     expect(parseExcelDate('31/02/2026')).toBeNull();
+    expect(parseExcelDate('12-31-2026')).toBeNull();
     expect(parseExcelDate('')).toBeNull();
     expect(parseExcelDate('sin fecha')).toBeNull();
   });
@@ -83,6 +94,10 @@ describe('parseExcelDate', () => {
 describe('parseStatus', () => {
   it('reconoce sinónimos y códigos', () => {
     expect(parseStatus('Presente')).toBe('PRESENT');
+    expect(parseStatus('No asistió')).toBe('ABSENT');
+    expect(parseStatus('No se presentó')).toBe('ABSENT');
+    expect(parseStatus('Presente con atraso')).toBe('LATE');
+    expect(parseStatus('Presente con permiso')).toBe('PRESENT');
     expect(parseStatus('Licencia médica')).toBe('LICENSE');
     expect(parseStatus('vacaciones')).toBe('VACATION');
     expect(parseStatus('Permiso administrativo')).toBe('PERMIT');
@@ -134,12 +149,20 @@ describe('mapping', () => {
 });
 
 describe('matchWorker', () => {
-  it('coincide por RUT, nombre exacto y tokens', () => {
+  it('coincide por RUT, nombre exacto y tokens sin ambigüedad', () => {
     expect(matchWorker('12345678-5', '', workers)?.id).toBe('1');
     expect(matchWorker('', 'Juan Pérez', workers)?.id).toBe('1');
     expect(matchWorker('', 'Perez Juan', workers)?.id).toBe('1');
     expect(matchWorker('', 'Soto Maria Jose', workers)?.id).toBe('2');
     expect(matchWorker('', 'Pedro Silva', workers)).toBeUndefined();
+    // Si se entrega un RUT no registrado, no debe hacer falso positivo por nombre homónimo.
+    expect(matchWorker('99.999.999-9', 'Juan Pérez', workers)).toBeUndefined();
+    // Empate ambiguo de token único debe devolverse como no encontrado.
+    const homonyms = [
+      worker({ id: '1', name: 'Juan Pérez', rut: '12.345.678-5' }),
+      worker({ id: '2', name: 'Ana Pérez', rut: '98.765.432-5' }),
+    ];
+    expect(matchWorker('', 'Pérez', homonyms)).toBeUndefined();
   });
 });
 

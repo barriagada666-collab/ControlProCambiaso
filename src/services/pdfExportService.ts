@@ -9,12 +9,13 @@ export const generatePDFReport = (
     attendance: AttendanceData, 
     title: string, 
     dateRange: { start: Date; end: Date },
-    user: string
+    user: string,
+    sectionFilter: string | null = null
 ) => {
     const doc = new jsPDF();
 
     const companyName = APP_CONFIG.brandName;
-    const generatedDate = new Date().toLocaleString();
+    const generatedDate = new Date().toLocaleString('es-CL');
     const dateKey = formatDateKey(dateRange.start);
     const isDayHoliday = isHoliday(dateKey);
 
@@ -38,17 +39,19 @@ export const generatePDFReport = (
     
     doc.setFontSize(10);
     doc.setTextColor(107, 114, 128);
-    doc.text(`Solicitado por: ${user}`, 14, 52);
+    doc.text(`Solicitado por: ${user}${sectionFilter ? ` | Sección: ${sectionFilter}` : ''}`, 14, 52);
     doc.text(`Fecha reporte: ${dateKey}`, 14, 57);
     
     if (isDayHoliday) {
         doc.setTextColor(185, 28, 28); // Red 700
         doc.setFont("helvetica", "bold");
-        doc.text("⚠️ NOTA: Esta fecha corresponde a un Feriado Oficial en Chile.", 14, 64);
+        doc.text("AVISO: Esta fecha corresponde a un Feriado Oficial en Chile.", 14, 64);
     }
 
     // --- Tabla ---
-    const activeWorkers = workers.filter(w => w.active).sort((a, b) => a.section.localeCompare(b.section));
+    const activeWorkers = workers
+      .filter(w => w.active && (!sectionFilter || w.section === sectionFilter))
+      .sort((a, b) => a.section.localeCompare(b.section, 'es') || a.name.localeCompare(b.name, 'es'));
     const tableBody = activeWorkers.map(w => {
         const record = attendance[w.id]?.[dateKey];
         let statusLabel = 'Sin Registro';

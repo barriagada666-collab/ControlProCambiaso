@@ -44,6 +44,28 @@ describe('appStorage: validación de datos persistidos', () => {
     expect(result?.w2['2026-12-10'].comment).toBeUndefined();
   });
 
+  it('rechaza fotos SVG/XSS y conserva imágenes base64 válidas', () => {
+    const result = sanitizeWorkers([
+      {
+        id: '1',
+        name: 'Ana Pérez',
+        rut: '12.345.678-5',
+        section: 'A',
+        photo: 'data:image/svg+xml,<svg onload=alert(1)>',
+      },
+      {
+        id: '2',
+        name: 'Beto Díaz',
+        rut: '11.222.333-9',
+        section: 'B',
+        photo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+      },
+    ]);
+    expect(result).toHaveLength(2);
+    expect(result?.[0].photo).toBeUndefined();
+    expect(result?.[1].photo).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==');
+  });
+
   it('normaliza secciones: recorta, limita y deduplica', () => {
     expect(sanitizeSections([' Extrusión ', 'extrusión', 'Sellado', '', 42])).toEqual(['Extrusión', 'Sellado']);
     expect(sanitizeSections('no')).toBeNull();

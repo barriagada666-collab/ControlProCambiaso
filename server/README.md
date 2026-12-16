@@ -27,7 +27,9 @@ npm run dev            # http://localhost:3001
 | `HOST` | Interfaz de escucha | `0.0.0.0` |
 | `DATABASE_URL` | Conexión PostgreSQL | `postgres://controlpro:controlpro@localhost:5432/controlpro` |
 | `CORS_ORIGIN` | Orígenes permitidos (separados por coma) | `http://localhost:3000` |
-| `AUTH_SECRET` | Secreto HS256 para desarrollo (mín. 16 caracteres) | — |
+| `AUTH_SECRET` | Secreto HS256 (mín. 16 chars en dev; mín. 32 en producción) | — |
+| `AUTH_ALLOW_DEV_LOGIN` | Habilita `/api/auth/dev-login` (`true`/`false`) | `true` fuera de prod |
+| `APP_TIMEZONE` | Zona horaria para cálculo de fecha actual | `America/Santiago` |
 | `AUTH_JWKS_URL` | JWKS de Keycloak (producción) | — |
 | `AUTH_ISSUER` / `AUTH_AUDIENCE` | Validación del token | — |
 | `LOG_LEVEL` | `fatal`…`silent` | `info` |
@@ -52,6 +54,7 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`.
 | GET | `/api/workers?active=&section=&search=&page=&pageSize=` | todos | Lista paginada |
 | GET | `/api/workers/:id` | todos | Detalle |
 | POST | `/api/workers` | Admin, Supervisor | Crear (valida RUT y duplicados) |
+| POST | `/api/workers/bulk` | Admin, Supervisor | Importación masiva transaccional (hasta 2.000) |
 | PATCH | `/api/workers/:id` | Admin, Supervisor | Actualizar |
 | POST | `/api/workers/:id/archive` | Admin, Supervisor | Archivar |
 | POST | `/api/workers/:id/restore` | Admin, Supervisor | Restaurar |
@@ -60,16 +63,17 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`.
 | DELETE | `/api/sections/:id` | Admin | Eliminar si no está en uso |
 | GET | `/api/attendance?from=&to=&workerId=` | todos | Registros por rango |
 | GET | `/api/attendance/summary?date=` | todos | KPIs del día |
+| PUT | `/api/attendance/bulk` | Admin, Supervisor | Registro masivo transaccional (hasta 5.000) |
 | PUT | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Crear/actualizar marca |
 | DELETE | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Borrar marca |
 
-Errores: `{ "error": "mensaje", "details": ... }` con códigos 400, 401, 403, 404, 409 y 500.
+Errores: `{ "error": "mensaje", "details": ... }` con códigos 400, 401, 403, 404, 409, 429 y 500.
 
 ## Base de datos
 
 - Esquema: `src/db/schema.ts` (Drizzle).
-- Migraciones SQL: `drizzle/` (generadas con `npm run db:generate`).
-- Se aplican con un runner idempotente y se registran en `_migrations`.
+- Migraciones SQL: `drizzle/` (`0000_fixed_paibok.sql`, `0001_integrity_and_indexes.sql`).
+- Se aplican con un runner transaccional e idempotente (`pg_advisory_lock`) y se registran en `_migrations`.
 
 ## Pruebas
 
@@ -77,7 +81,7 @@ Errores: `{ "error": "mensaje", "details": ... }` con códigos 400, 401, 403, 40
 npm test
 ```
 
-12 pruebas de integración con PGlite (PostgreSQL real en memoria): migraciones, auth, roles, CRUD de trabajadores, duplicados, asistencia, resumen y secciones.
+Pruebas de configuración e integración con PGlite (PostgreSQL real en memoria): migraciones, auth, roles, concurrencia, búsqueda, lotes, CRUD de trabajadores, duplicados, asistencia, resumen y secciones.
 
 ## Estructura
 

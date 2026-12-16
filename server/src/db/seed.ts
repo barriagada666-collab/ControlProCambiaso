@@ -20,23 +20,25 @@ const pool = createPool(config.DATABASE_URL);
 const db = createDb(pool);
 
 try {
-  for (const section of DEFAULT_SECTIONS) await ensureSection(db, section);
+  await db.transaction(async tx => {
+    for (const section of DEFAULT_SECTIONS) await ensureSection(tx, section);
 
-  const [workerCount] = await db.select({ value: count() }).from(workers);
-  if (Number(workerCount?.value ?? 0) === 0) {
-    const inserted = await db.insert(workers).values(DEMO_WORKERS).returning();
-    const today = todayKey();
-    if (inserted[0] && inserted[1]) {
-      await db.insert(attendanceRecords).values([
-        { workerId: inserted[0].id, dateKey: today, status: 'PRESENT' },
-        { workerId: inserted[1].id, dateKey: today, status: 'LATE', comment: 'Llegó 20 minutos tarde' },
-      ]);
+    const [workerCount] = await tx.select({ value: count() }).from(workers);
+    if (Number(workerCount?.value ?? 0) === 0) {
+      const inserted = await tx.insert(workers).values(DEMO_WORKERS).returning();
+      const today = todayKey();
+      if (inserted[0] && inserted[1]) {
+        await tx.insert(attendanceRecords).values([
+          { workerId: inserted[0].id, dateKey: today, status: 'PRESENT' },
+          { workerId: inserted[1].id, dateKey: today, status: 'LATE', comment: 'Llegó 20 minutos tarde' },
+        ]);
+      }
+      console.log(`Datos demo creados: ${inserted.length} trabajadores.`);
+    } else {
+      console.log('Ya existen trabajadores; no se sobrescribieron.');
     }
-    console.log(`Datos demo creados: ${inserted.length} trabajadores.`);
-  } else {
-    console.log('Ya existen trabajadores; no se sobrescribieron.');
-  }
-  console.log('Secciones aseguradas.');
+    console.log('Secciones aseguradas.');
+  });
 } catch (error) {
   console.error('Error en el seed:', error);
   process.exitCode = 1;

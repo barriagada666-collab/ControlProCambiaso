@@ -16,9 +16,16 @@ export interface BuildAppOptions {
   logger?: boolean;
 }
 
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 export const buildApp = async ({ db, config, logger = false }: BuildAppOptions): Promise<FastifyInstance> => {
   const app = Fastify({
-    logger: logger ? { level: config.LOG_LEVEL } : false,
+    logger: logger
+      ? {
+          level: config.LOG_LEVEL,
+          redact: ['req.headers.authorization', 'req.headers.cookie'],
+        }
+      : false,
     trustProxy: true,
     bodyLimit: 2 * 1024 * 1024,
   });
@@ -32,14 +39,40 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
   registerErrorHandler(app);
   await registerAuth(app, config);
 
-  app.get('/health', async () => {
-    await db.execute(sql`select 1`);
-    return {
-      status: 'ok',
-      db: 'up',
-      uptime: Math.round(process.uptime()),
-      timestamp: new Date().toISOString(),
-    };
+  // Registro de auditoría y tiempos de respuesta para operaciones de escritura.
+  app.addHook('onResponse', async (request, reply) => {
+    if (!MUTATION_METHODS.has(request.method)) return;
+    request.log.info(
+      {
+        audit: true,
+        method: request.method,
+        route: request.routeOptions?.url ?? request.url,
+        statusCode: reply.statusCode,
+        durationMs: Math.round(reply.elapsedTime * 100) / 100,
+        actor: request.user?.username ?? 'anonymous',
+        role: request.user?.role ?? null,
+      },
+      'Operación de escritura procesada'
+    );
+  });
+
+  app.get('/health', async (_request, reply) => {
+    try {
+      await db.execute(sql`select 1`);
+      return {
+        status: 'ok',
+        db: 'up',
+        uptime: Math.round(process.uptime()),
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      app.log.error({ err: error }, 'Fallo de verificación de base de datos en /health');
+      return reply.code(503).send({
+        status: 'error',
+        db: 'down',
+        timestamp: new Date().toISOString(),
+      });
+    }
   });
 
   registerWorkerRoutes(app, db);

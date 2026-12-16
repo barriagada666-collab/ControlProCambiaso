@@ -23,6 +23,17 @@ export const upsertAttendanceSchema = z.object({
   comment: z.string().trim().max(500).optional(),
 }).strict();
 
+export const bulkUpsertAttendanceSchema = z.object({
+  records: z.array(
+    z.object({
+      workerId: z.string().uuid('Id de trabajador inválido.'),
+      dateKey: dateKeySchema,
+      status: z.enum(ATTENDANCE_STATUSES),
+      comment: z.string().trim().max(500).optional(),
+    }).strict()
+  ).min(1, 'Debes enviar al menos un registro.').max(5000, 'Máximo 5000 registros por lote.'),
+}).strict();
+
 export const attendanceSummaryQuerySchema = z.object({
   date: dateKeySchema.optional(),
 });

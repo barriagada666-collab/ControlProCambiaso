@@ -1,5 +1,6 @@
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { authHeaders, createTestContext, type TestContext } from './helpers';
+import { authHeaders, createTestContext, TEST_SECRET, type TestContext } from './helpers';
 
 let ctx: TestContext;
 
@@ -46,6 +47,33 @@ describe('salud y autenticación', () => {
     const { token } = login.json<{ token: string }>();
     const response = await ctx.app.inject({ method: 'GET', url: '/api/workers', headers: { authorization: `Bearer ${token}` } });
     expect(response.statusCode).toBe(200);
+  });
+
+  it('prioriza el rol de mayor privilegio en tokens multi-rol y protege rutas con query string', async () => {
+    const multiRoleToken = await new SignJWT({
+      realm_access: { roles: ['VIEWER', 'ADMIN'] },
+      preferred_username: 'a'.repeat(120),
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject('multi-user')
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(new TextEncoder().encode(TEST_SECRET));
+
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/sections',
+      headers: { authorization: `Bearer ${multiRoleToken}` },
+      payload: { name: 'Calidad' },
+    });
+    expect(res.statusCode).toBe(201);
+
+    const badDevLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/dev-login',
+      payload: { role: 'SUPERADMIN' },
+    });
+    expect(badDevLogin.statusCode).toBe(400);
   });
 
   it('aplica permisos por rol', async () => {
@@ -207,5 +235,157 @@ describe('secciones', () => {
     const freeSection = free.json<{ id: string }>();
     const deleted = await ctx.app.inject({ method: 'DELETE', url: `/api/sections/${freeSection.id}`, headers });
     expect(deleted.statusCode).toBe(204);
+  });
+
+  it('evita duplicados case-insensitive y normaliza el nombre canónico al crear trabajadores', async () => {
+    const headers = await authHeaders();
+    const created = await ctx.app.inject({ method: 'POST', url: '/api/sections', headers, payload: { name: 'Extrusión' } });
+    expect(created.statusCode).toBe(201);
+
+    const dupCase = await ctx.app.inject({ method: 'POST', url: '/api/sections', headers, payload: { name: 'extrusión' } });
+    expect(dupCase.statusCode).toBe(409);
+
+    const workerRes = await createWorker({ section: 'extrusión' });
+    expect(workerRes.statusCode).toBe(201);
+    expect(workerRes.json<{ section: string }>().section).toBe('Extrusión');
+  });
+});
+
+describe('seguridad, búsqueda, lotes e integridad', () => {
+  it('rechaza RUT todo ceros, fechas anteriores a 1900 y fotos SVG/XSS', async () => {
+    const zeroRut = await createWorker({ rut: '00.000.000-0' });
+    expect(zeroRut.statusCode).toBe(400);
+
+    const oldDate = await createWorker({ hireDate: '1850-01-01' });
+    expect(oldDate.statusCode).toBe(400);
+
+    const svgPhoto = await createWorker({ photo: 'data:image/svg+xml,<svg onload=alert(1)>' });
+    expect(svgPhoto.statusCode).toBe(400);
+
+    const validPng = await createWorker({
+      photo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    });
+    expect(validPng.statusCode).toBe(201);
+    const id = validPng.json<{ id: string }>().id;
+
+    const cleared = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/workers/${id}`,
+      headers: await authHeaders(),
+      payload: { photo: null },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json<{ photo: string | null }>().photo).toBeNull();
+  });
+
+  it('busca sin distinguir acentos y escapa comodines LIKE (% y _)', async () => {
+    await createWorker({ rut: '12.345.678-5', name: 'María José Pérez', section: 'Extrusión' });
+    await createWorker({ rut: '98.765.432-5', name: 'Carlos Díaz', section: 'Sellado' });
+    const headers = await authHeaders();
+
+    const noAccent = await ctx.app.inject({ method: 'GET', url: '/api/workers?search=perez', headers });
+    expect(noAccent.json<{ data: { name: string }[] }>().data.map(w => w.name)).toEqual(['María José Pérez']);
+
+    const wildcard = await ctx.app.inject({ method: 'GET', url: '/api/workers?search=%25', headers });
+    expect(wildcard.json<{ data: unknown[] }>().data).toHaveLength(0);
+  });
+
+  it('limpia el comentario al cambiar de estado sin enviar comentario', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    const headers = await authHeaders();
+
+    await ctx.app.inject({
+      method: 'PUT', url: `/api/attendance/${worker.id}/2026-12-10`, headers,
+      payload: { status: 'LICENSE', comment: 'Licencia médica 5 días' },
+    });
+
+    const updated = await ctx.app.inject({
+      method: 'PUT', url: `/api/attendance/${worker.id}/2026-12-10`, headers,
+      payload: { status: 'PRESENT' },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json<{ status: string; comment: string | null }>()).toMatchObject({
+      status: 'PRESENT',
+      comment: null,
+    });
+  });
+
+  it('importa trabajadores y asistencia en lotes transaccionales', async () => {
+    const headers = await authHeaders();
+    const bulkWorkers = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/workers/bulk',
+      headers,
+      payload: {
+        workers: [
+          { rut: '20.111.222-2', name: 'Lote Uno', section: 'Bodega', hireDate: '2024-01-10', shift: 'Mañana' },
+          { rut: '12.345.678-5', name: 'Lote Dos', section: 'bodega', hireDate: '2024-02-10', shift: 'Tarde' },
+          { rut: '20.111.222-2', name: 'Lote Duplicado', section: 'Bodega', hireDate: '2024-03-10' },
+        ],
+      },
+    });
+    expect(bulkWorkers.statusCode).toBe(201);
+    const body = bulkWorkers.json<{ created: { id: string; section: string }[]; skipped: { rut: string }[] }>();
+    expect(body.created).toHaveLength(2);
+    expect(body.created[1].section).toBe('Bodega');
+    expect(body.skipped).toHaveLength(1);
+
+    const bulkAttendance = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/attendance/bulk',
+      headers,
+      payload: {
+        records: [
+          { workerId: body.created[0].id, dateKey: '2026-12-10', status: 'PRESENT' },
+          { workerId: body.created[1].id, dateKey: '2026-12-10', status: 'LATE', comment: 'Llegó tarde' },
+        ],
+      },
+    });
+    expect(bulkAttendance.statusCode).toBe(200);
+    expect(bulkAttendance.json<{ applied: number }>().applied).toBe(2);
+
+    const viewerForbidden = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/attendance/bulk',
+      headers: await authHeaders('VIEWER'),
+      payload: {
+        records: [{ workerId: body.created[0].id, dateKey: '2026-12-11', status: 'PRESENT' }],
+      },
+    });
+    expect(viewerForbidden.statusCode).toBe(403);
+  });
+
+  it('maneja creación concurrente duplicada devolviendo 409 en vez de 500', async () => {
+    const headers = await authHeaders();
+    const payload = {
+      rut: '20.111.222-2',
+      name: 'Concurrente Uno',
+      section: 'Extrusión',
+      hireDate: '2024-01-15',
+    };
+    const [r1, r2] = await Promise.all([
+      ctx.app.inject({ method: 'POST', url: '/api/workers', headers, payload }),
+      ctx.app.inject({ method: 'POST', url: '/api/workers', headers, payload }),
+    ]);
+    const codes = [r1.statusCode, r2.statusCode].sort((a, b) => a - b);
+    expect(codes).toEqual([201, 409]);
+  });
+
+  it('permite actualización masiva repetida (upsert) con duplicados en el mismo lote', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    const headers = await authHeaders();
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/attendance/bulk',
+      headers,
+      payload: {
+        records: [
+          { workerId: worker.id, dateKey: '2026-12-10', status: 'ABSENT' },
+          { workerId: worker.id, dateKey: '2026-12-10', status: 'PRESENT' },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ applied: number; records: { status: string }[] }>().records[0].status).toBe('PRESENT');
   });
 });

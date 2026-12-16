@@ -1,9 +1,12 @@
 import { APP_CONFIG } from '../config/appConfig';
-import { AttendanceData, AttendanceRecord, AttendanceStatus, Worker } from '../types/domain';
-import { isValidDateKey } from '../utils/dateUtils';
-import { readJson, readString, writeJson, writeString } from '../utils/storage';
+import { AttendanceData, AttendanceRecord, AttendanceStatus, User, UserRole, Worker } from '../types/domain';
+import { formatDateKey, isValidDateKey } from '../utils/dateUtils';
+import { readJson, readString, writeJson, writeString, type KeyValueStorage } from '../utils/storage';
 
 export type Theme = 'light' | 'dark';
+
+const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+const USER_ROLES = new Set<string>(Object.values(UserRole));
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -13,20 +16,33 @@ const isNonEmptyString = (value: unknown): value is string =>
 
 const ATTENDANCE_STATUSES = new Set<string>(Object.values(AttendanceStatus));
 
+const getSessionStorage = (): KeyValueStorage | null => {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
 const sanitizeWorker = (value: unknown): Worker | null => {
   if (!isRecord(value)) return null;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.name) || !isNonEmptyString(value.section)) return null;
   if (typeof value.rut !== 'string') return null;
+
+  const hireDate =
+    typeof value.hireDate === 'string' && isValidDateKey(value.hireDate) && value.hireDate >= '1900-01-01'
+      ? value.hireDate
+      : formatDateKey(new Date());
+
   return {
     id: value.id.trim().slice(0, 64),
     name: value.name.trim().slice(0, 120),
     rut: value.rut.trim().slice(0, 20),
     section: value.section.trim().slice(0, 80),
     jobTitle: typeof value.jobTitle === 'string' ? value.jobTitle.trim().slice(0, 80) : '',
-    hireDate: typeof value.hireDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.hireDate)
-      ? value.hireDate
-      : new Date().toISOString().slice(0, 10),
-    photo: typeof value.photo === 'string' && value.photo.startsWith('data:image/') ? value.photo : undefined,
+    hireDate,
+    photo: typeof value.photo === 'string' && SAFE_IMAGE_DATA_URL.test(value.photo) ? value.photo : undefined,
     active: value.active !== false,
     shift: value.shift === 'Tarde' ? 'Tarde' : 'Mañana',
   };
@@ -65,14 +81,15 @@ export const sanitizeAttendance = (value: unknown): AttendanceData | null => {
   if (!isRecord(value)) return null;
   const result: AttendanceData = {};
   for (const [workerId, records] of Object.entries(value)) {
-    if (!isRecord(records)) continue;
+    const cleanWorkerId = workerId.trim().slice(0, 64);
+    if (!cleanWorkerId || !isRecord(records)) continue;
     const cleanRecords: Record<string, AttendanceRecord> = {};
     for (const [dateKey, record] of Object.entries(records)) {
       if (!isValidDateKey(dateKey)) continue;
       const clean = sanitizeAttendanceRecord(dateKey, record);
       if (clean) cleanRecords[dateKey] = clean;
     }
-    if (Object.keys(cleanRecords).length > 0) result[workerId] = cleanRecords;
+    if (Object.keys(cleanRecords).length > 0) result[cleanWorkerId] = cleanRecords;
   }
   return result;
 };
@@ -90,6 +107,50 @@ export const sanitizeSections = (value: unknown): string[] | null => {
     result.push(name);
   }
   return result;
+};
+
+export interface AuthSession {
+  user: User;
+  token: string | null;
+  mode: 'api' | 'local';
+}
+
+export const loadAuthSession = (): AuthSession | null => {
+  const session = getSessionStorage();
+  if (!session) return null;
+  const rawUser = readJson<unknown>(APP_CONFIG.authUserStorageKey, null, undefined, session);
+  if (!isRecord(rawUser) || !isNonEmptyString(rawUser.username) || !isNonEmptyString(rawUser.name)) return null;
+  if (typeof rawUser.role !== 'string' || !USER_ROLES.has(rawUser.role)) return null;
+  const token = readString(APP_CONFIG.authTokenStorageKey, '', session) || null;
+  const mode: 'api' | 'local' = rawUser.mode === 'api' && token ? 'api' : 'local';
+  return {
+    user: {
+      username: rawUser.username.slice(0, 80),
+      name: rawUser.name.slice(0, 120),
+      role: rawUser.role as UserRole,
+    },
+    token,
+    mode,
+  };
+};
+
+export const saveAuthSession = (sessionData: AuthSession): void => {
+  const session = getSessionStorage();
+  if (!session) return;
+  writeJson(APP_CONFIG.authUserStorageKey, { ...sessionData.user, mode: sessionData.mode }, session);
+  if (sessionData.token) writeString(APP_CONFIG.authTokenStorageKey, sessionData.token, session);
+  else session.removeItem(APP_CONFIG.authTokenStorageKey);
+};
+
+export const clearAuthSession = (): void => {
+  const session = getSessionStorage();
+  if (!session) return;
+  try {
+    session.removeItem(APP_CONFIG.authUserStorageKey);
+    session.removeItem(APP_CONFIG.authTokenStorageKey);
+  } catch {
+    // Modo privado/bloqueado: ignorar.
+  }
 };
 
 export const loadWorkers = (fallback: Worker[]): Worker[] =>

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { formatDateKey, isHoliday, isWeekend, parseDateKey } from '../../utils/dateUtils';
+import { countConsecutiveAbsences } from '../../utils/statsUtils';
 import { AttendanceStatus, UserRole } from '../../types/domain';
 import { useToast } from '../../hooks/useToast';
 import { AttendanceGantt } from './AttendanceGantt';
@@ -12,18 +13,23 @@ interface PendingConfirmation {
   title: string;
   message: string;
   type: 'danger' | 'warning' | 'info';
-  action: () => void;
+  action: () => void | Promise<void>;
 }
+
+const normalizeSearch = (value: string): string =>
+  value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
 export const AttendanceCalendar = () => {
   const { workers, attendance, markAttendance, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
+  const [workerSearch, setWorkerSearch] = useState('');
   const [month, setMonth] = useState(() => new Date());
   const [view, setView] = useState<'calendar' | 'gantt'>('calendar');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [draftStatus, setDraftStatus] = useState<AttendanceStatus | null>(null);
   const [comment, setComment] = useState('');
@@ -31,13 +37,26 @@ export const AttendanceCalendar = () => {
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
 
   const activeWorkers = useMemo(() => workers.filter(w => w.active), [workers]);
+  const visibleWorkers = useMemo(() => {
+    const term = normalizeSearch(workerSearch);
+    if (!term) return activeWorkers;
+    return activeWorkers.filter(
+      w =>
+        normalizeSearch(w.name).includes(term) ||
+        normalizeSearch(w.section).includes(term) ||
+        w.rut.toLowerCase().includes(term)
+    );
+  }, [activeWorkers, workerSearch]);
+
   const selectedWorker = useMemo(() => {
     if (activeWorkers.length === 0) return undefined;
-    return activeWorkers.find(w => w.id === selectedWorkerId) ?? activeWorkers[0];
-  }, [activeWorkers, selectedWorkerId]);
+    return activeWorkers.find(w => w.id === selectedWorkerId) ?? visibleWorkers[0] ?? activeWorkers[0];
+  }, [activeWorkers, visibleWorkers, selectedWorkerId]);
 
-  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+  const year = month.getFullYear();
+  const monthIndex = month.getMonth();
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const days = useMemo(() => Array.from({ length: daysInMonth }, (_, i) => i + 1), [daysInMonth]);
   const canEdit = user?.role === UserRole.ADMIN || user?.role === UserRole.SUPERVISOR;
 
   const validationWarning = useMemo(() => {
@@ -53,15 +72,10 @@ export const AttendanceCalendar = () => {
 
     const config = STATUS_CONFIG[draftStatus];
     if (config.category === 'ABSENT') {
-      let count = 1;
-      for (let i = 1; i <= 5; i++) {
-        const previous = new Date(date);
-        previous.setDate(previous.getDate() - i);
-        const key = formatDateKey(previous);
-        if (isWeekend(previous) || isHoliday(key)) continue;
-        if (attendance[selectedWorker.id]?.[key]?.status === AttendanceStatus.ABSENT) count++;
-        else break;
-      }
+      const count = countConsecutiveAbsences(attendance[selectedWorker.id], selectedDate, {
+        assumeTargetAbsent: true,
+        includeForward: true,
+      });
       if (count >= APP_CONFIG.businessRules.maxConsecutiveAbsences) {
         return `⚠️ Alerta: alcanzará ${count} ausencias consecutivas.`;
       }
@@ -79,16 +93,21 @@ export const AttendanceCalendar = () => {
     setIsModalOpen(true);
   };
 
-  const executeSave = (status: AttendanceStatus | null, text: string) => {
-    if (!selectedWorker || !selectedDate) return;
-    const ok = markAttendance(selectedWorker.id, selectedDate, status, text);
-    if (!ok) {
-      setValidationError('No se pudo guardar el registro. Revisa los datos.');
-      return;
+  const executeSave = async (status: AttendanceStatus | null, text: string) => {
+    if (!selectedWorker || !selectedDate || isSaving) return;
+    setIsSaving(true);
+    try {
+      const ok = await markAttendance(selectedWorker.id, selectedDate, status, text);
+      if (!ok) {
+        setValidationError('No se pudo guardar el registro. Revisa los datos o la conexión.');
+        return;
+      }
+      showToast(status === null ? 'Registro eliminado' : 'Asistencia guardada', 'success');
+      setIsModalOpen(false);
+      setPendingConfirmation(null);
+    } finally {
+      setIsSaving(false);
     }
-    showToast(status === null ? 'Registro eliminado' : 'Asistencia guardada', 'success');
-    setIsModalOpen(false);
-    setPendingConfirmation(null);
   };
 
   const handleSaveAttempt = () => {
@@ -128,7 +147,7 @@ export const AttendanceCalendar = () => {
       });
       return;
     }
-    executeSave(draftStatus, comment);
+    void executeSave(draftStatus, comment);
   };
 
   // Navegación sin mutar el Date del estado (React no detecta mutaciones).
@@ -137,9 +156,9 @@ export const AttendanceCalendar = () => {
 
   const changeYear = (delta: number) =>
     setMonth(prev => {
-      const year = prev.getFullYear() + delta;
-      if (year < 1900 || year > 2050) return prev;
-      return new Date(year, prev.getMonth(), 1);
+      const nextYear = prev.getFullYear() + delta;
+      if (nextYear < 1900 || nextYear > 2050) return prev;
+      return new Date(nextYear, prev.getMonth(), 1);
     });
 
   const currentRecord = selectedWorker && selectedDate ? attendance[selectedWorker.id]?.[selectedDate] : undefined;
@@ -154,7 +173,7 @@ export const AttendanceCalendar = () => {
           title={pendingConfirmation.title}
           message={pendingConfirmation.message}
           type={pendingConfirmation.type}
-          onConfirm={pendingConfirmation.action}
+          onConfirm={() => void pendingConfirmation.action()}
           onCancel={() => setPendingConfirmation(null)}
         />
       )}
@@ -179,14 +198,24 @@ export const AttendanceCalendar = () => {
       ) : (
       <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
       <Card className="w-full lg:w-80 flex flex-col overflow-hidden h-full border-none shadow-lg shrink-0">
-        <div className="p-4 bg-slate-50 dark:bg-gray-900/50 font-bold text-slate-500 uppercase text-xs tracking-wider border-b dark:border-gray-700">
-          Personal ({activeWorkers.length})
+        <div className="p-4 bg-slate-50 dark:bg-gray-900/50 border-b dark:border-gray-700 space-y-2">
+          <div className="font-bold text-slate-500 uppercase text-xs tracking-wider">
+            Personal ({visibleWorkers.length}/{activeWorkers.length})
+          </div>
+          <input
+            type="search"
+            value={workerSearch}
+            onChange={e => setWorkerSearch(e.target.value)}
+            placeholder="Filtrar trabajador…"
+            aria-label="Filtrar trabajadores en calendario"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white outline-none focus:border-indigo-500"
+          />
         </div>
         <div className="flex-1 overflow-y-auto">
-          {activeWorkers.length === 0 && (
-            <p className="p-6 text-sm text-slate-400 text-center">No hay trabajadores activos.</p>
+          {visibleWorkers.length === 0 && (
+            <p className="p-6 text-sm text-slate-400 text-center">No hay trabajadores coincidentes.</p>
           )}
-          {activeWorkers.map(worker => (
+          {visibleWorkers.map(worker => (
             <button
               key={worker.id}
               onClick={() => setSelectedWorkerId(worker.id)}
@@ -230,7 +259,7 @@ export const AttendanceCalendar = () => {
             </div>
             <div className="flex items-center gap-1 text-xs">
               <button onClick={() => changeYear(-1)} className="px-2 py-1 hover:bg-slate-100 dark:hover:bg-gray-700 rounded" aria-label="Año anterior">◀</button>
-              <span className="font-mono font-bold text-slate-600 dark:text-gray-400">{month.getFullYear()}</span>
+              <span className="font-mono font-bold text-slate-600 dark:text-gray-400">{year}</span>
               <button onClick={() => changeYear(1)} className="px-2 py-1 hover:bg-slate-100 dark:hover:bg-gray-700 rounded" aria-label="Año siguiente">▶</button>
             </div>
           </div>
@@ -241,12 +270,12 @@ export const AttendanceCalendar = () => {
             <div key={day} className="text-center font-bold text-slate-400 uppercase text-xs">{day}</div>
           ))}
 
-          {Array.from({ length: new Date(month.getFullYear(), month.getMonth(), 1).getDay() }).map((_, i) => (
+          {Array.from({ length: new Date(year, monthIndex, 1).getDay() }).map((_, i) => (
             <div key={`empty-${i}`} />
           ))}
 
           {days.map(day => {
-            const date = new Date(month.getFullYear(), month.getMonth(), day);
+            const date = new Date(year, monthIndex, day);
             const dateKey = formatDateKey(date);
             const record = selectedWorker ? attendance[selectedWorker.id]?.[dateKey] : undefined;
             const config = record?.status ? STATUS_CONFIG[record.status] : null;
@@ -298,27 +327,23 @@ export const AttendanceCalendar = () => {
             <Button
               variant="danger"
               onClick={() => {
-                setDraftStatus(null);
-                setComment('');
+                if (!currentRecord) return;
                 setValidationError(null);
-                // Borrar usa el estado actual (no el recién seteado): se decide con el registro existente.
-                if (currentRecord) {
-                  setPendingConfirmation({
-                    isOpen: true,
-                    title: 'Eliminar registro',
-                    message: `¿Borrar el registro del ${selectedDate} para ${selectedWorker?.name}?`,
-                    type: 'danger',
-                    action: () => executeSave(null, ''),
-                  });
-                }
+                setPendingConfirmation({
+                  isOpen: true,
+                  title: 'Eliminar registro',
+                  message: `¿Borrar el registro del ${selectedDate} para ${selectedWorker?.name}?`,
+                  type: 'danger',
+                  action: () => executeSave(null, ''),
+                });
               }}
-              disabled={!currentRecord}
+              disabled={!currentRecord || isSaving}
             >
               Borrar
             </Button>
             <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
-              <Button onClick={handleSaveAttempt} icon="check">Guardar</Button>
+              <Button variant="ghost" onClick={() => setIsModalOpen(false)} disabled={isSaving}>Cancelar</Button>
+              <Button onClick={handleSaveAttempt} icon="check" isLoading={isSaving}>Guardar</Button>
             </div>
           </div>
         }

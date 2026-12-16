@@ -1,26 +1,42 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types/domain';
 import { APP_CONFIG } from '../../config/appConfig';
-import { Card, Icon } from '../../components/common/UiComponents';
+import { Button, Card, Icon } from '../../components/common/UiComponents';
 
 export const LoginPage = () => {
-  const { login } = useApp();
-  const [isLoading, setIsLoading] = useState<UserRole | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { login, loginWithToken } = useApp();
+  const [isLoading, setIsLoading] = useState<UserRole | 'TOKEN' | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [showTokenForm, setShowTokenForm] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-
-  const handleLogin = (role: UserRole) => {
+  const handleLogin = async (role: UserRole, forceLocal = false) => {
     if (isLoading) return;
     setIsLoading(role);
-    // Pequeña transición visual; el login real es local e inmediato.
-    timer.current = setTimeout(() => {
-      login(role);
+    setAuthError(null);
+    try {
+      const outcome = await login(role, { forceLocal });
+      if (!outcome.ok) {
+        if (outcome.requiresToken) setShowTokenForm(true);
+        setAuthError(outcome.message ?? 'No se pudo iniciar sesión.');
+      }
+    } finally {
       setIsLoading(null);
-    }, 250);
+    }
+  };
+
+  const handleTokenSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isLoading) return;
+    setIsLoading('TOKEN');
+    setAuthError(null);
+    try {
+      const outcome = await loginWithToken(tokenInput);
+      if (!outcome.ok) setAuthError(outcome.message ?? 'Token inválido.');
+    } finally {
+      setIsLoading(null);
+    }
   };
 
   return (
@@ -32,8 +48,33 @@ export const LoginPage = () => {
           </div>
           
           <div className="p-8 pt-4 space-y-4 bg-slate-50 dark:bg-gray-900/50">
+             {authError && (
+               <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                 {authError}
+               </div>
+             )}
+
+             {showTokenForm ? (
+               <form onSubmit={e => void handleTokenSubmit(e)} className="space-y-3 bg-white dark:bg-gray-800 p-4 rounded-2xl border border-slate-200 dark:border-gray-700">
+                 <label htmlFor="oidc-token" className="block text-xs font-bold text-slate-600 dark:text-gray-300 uppercase">
+                   Token Bearer (OIDC / JWT)
+                 </label>
+                 <textarea
+                   id="oidc-token"
+                   className="w-full p-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900 text-xs font-mono h-24 outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white"
+                   placeholder="Pega aquí tu token JWT emitido por Keycloak…"
+                   value={tokenInput}
+                   onChange={e => setTokenInput(e.target.value)}
+                 />
+                 <div className="flex gap-2">
+                   <Button type="submit" isLoading={isLoading === 'TOKEN'} className="flex-1">Ingresar con token</Button>
+                   <Button type="button" variant="secondary" onClick={() => void handleLogin(UserRole.ADMIN, true)}>Modo local</Button>
+                 </div>
+               </form>
+             ) : (
+             <>
              <button 
-                onClick={() => handleLogin(UserRole.ADMIN)} 
+                onClick={() => void handleLogin(UserRole.ADMIN)} 
                 disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
@@ -50,7 +91,7 @@ export const LoginPage = () => {
              </button>
 
              <button 
-                onClick={() => handleLogin(UserRole.SUPERVISOR)} 
+                onClick={() => void handleLogin(UserRole.SUPERVISOR)} 
                 disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
@@ -67,7 +108,7 @@ export const LoginPage = () => {
              </button>
 
              <button 
-                onClick={() => handleLogin(UserRole.VIEWER)} 
+                onClick={() => void handleLogin(UserRole.VIEWER)} 
                 disabled={isLoading !== null}
                 className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-sky-500 hover:shadow-xl hover:shadow-sky-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
@@ -82,6 +123,8 @@ export const LoginPage = () => {
                 </div>
                 <Icon name="chevronRight" className="w-5 h-5 text-slate-300 group-hover:text-sky-500 transform group-hover:translate-x-1 transition-all" />
              </button>
+             </>
+             )}
           </div>
           
           <div className="p-5 text-center border-t border-slate-100 dark:border-gray-800 bg-white dark:bg-gray-800">

@@ -8,10 +8,16 @@ const db = createDb(pool);
 
 const app = await buildApp({ db, config, logger: true });
 
+let shuttingDown = false;
 const shutdown = async (signal: string): Promise<void> => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   app.log.info({ signal }, 'Cerrando servidor…');
-  await app.close();
-  await pool.end();
+  try {
+    await app.close();
+  } finally {
+    await pool.end();
+  }
   process.exit(0);
 };
 
