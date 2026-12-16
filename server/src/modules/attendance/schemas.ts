@@ -34,6 +34,10 @@ export const bulkUpsertAttendanceSchema = z.object({
   ).min(1, 'Debes enviar al menos un registro.').max(5000, 'Máximo 5000 registros por lote.'),
 }).strict();
 
+export const bulkDeleteAttendanceSchema = z.object({
+  items: z.array(attendanceParamsSchema).min(1, 'Debes enviar al menos un registro.').max(2000),
+}).strict();
+
 export const attendanceSummaryQuerySchema = z.object({
   date: dateKeySchema.optional(),
 });

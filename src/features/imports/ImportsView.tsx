@@ -1,28 +1,44 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { readSheet } from 'read-excel-file/universal-single-thread';
+import readXlsxFile from 'read-excel-file/universal-single-thread';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, Icon, Toast } from '../../components/common/UiComponents';
-import { APP_CONFIG } from '../../config/appConfig';
+import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { useToast } from '../../hooks/useToast';
 import { logEvent } from '../../utils/logger';
+import { AttendanceStatus } from '../../types/domain';
+import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
+import { formatDateKey } from '../../utils/dateUtils';
 import {
-  AttendanceImportRow, ColumnMapping, ImportField, ImportMode,
-  NO_COLUMN, WorkerImportRow,
-  analyzeRows, buildImportComment, dateColumnsOf, guessMapping, parseCsv, prepareSheet,
-  statusLabel, suggestMode,
+  AttendanceImportRow,
+  ColumnMapping,
+  ImportField,
+  ImportMode,
+  ImportRow,
+  NO_COLUMN,
+  PeriodHint,
+  WorkerImportRow,
+  analyzeRows,
+  buildImportComment,
+  dateColumnsOf,
+  decodeCsvBytes,
+  guessMapping,
+  parseCsv,
+  prepareSheet,
+  revalidateRows,
+  statusLabel,
+  suggestMode,
 } from './importParser';
 
-const readAsText = (file: File): Promise<string> =>
+const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.readAsText(file, 'UTF-8');
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.readAsArrayBuffer(file);
   });
 
 const normalizeXlsxCell = (value: unknown): unknown => {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    // read-excel-file devuelve fechas de Excel en medianoche UTC+0; convertir en UTC evita desfase en UTC-3.
     const y = value.getUTCFullYear();
     const m = String(value.getUTCMonth() + 1).padStart(2, '0');
     const d = String(value.getUTCDate()).padStart(2, '0');
@@ -37,39 +53,104 @@ const escapeCsvCell = (value: unknown): string => {
   return `"${safe.replace(/"/g, '""')}"`;
 };
 
+const EMPTY_MAPPING: ColumnMapping = {
+  name: NO_COLUMN,
+  rut: NO_COLUMN,
+  section: NO_COLUMN,
+  jobTitle: NO_COLUMN,
+  shift: NO_COLUMN,
+  hireDate: NO_COLUMN,
+  date: NO_COLUMN,
+  status: NO_COLUMN,
+  comment: NO_COLUMN,
+};
+
 const FIELD_LABELS: Record<ImportField, string> = {
   name: 'Nombre',
   rut: 'RUT',
   section: 'Sección',
+  jobTitle: 'Cargo',
+  shift: 'Turno',
+  hireDate: 'Fecha contrato',
   date: 'Fecha / día',
   status: 'Tipo / estado',
+  comment: 'Observación',
 };
 
+interface LoadedSheet {
+  name: string;
+  matrix: unknown[][];
+}
+
 export const ImportsView = () => {
-  const { importWorkers, workers, bulkMarkAttendance } = useApp();
+  const {
+    importWorkers,
+    workers,
+    sections,
+    addWorker,
+    bulkMarkAttendance,
+    unimportedRows,
+    setUnimportedRows,
+    clearUnimportedRows,
+  } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [dragActive, setDragActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [step, setStep] = useState<'upload' | 'preview'>('upload');
+  const [step, setStep] = useState<'upload' | 'preview' | 'unimported'>(() =>
+    unimportedRows.length > 0 ? 'unimported' : 'upload'
+  );
   const [showResultModal, setShowResultModal] = useState(false);
-  const [result, setResult] = useState<{ applied: number; kind: ImportMode } | null>(null);
+  const [result, setResult] = useState<{ applied: number; remainingErrors: number; kind: ImportMode } | null>(null);
 
+  const [sheets, setSheets] = useState<LoadedSheet[]>([]);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<unknown[][]>([]);
   const [headerRowIndex, setHeaderRowIndex] = useState(0);
-  const [mapping, setMapping] = useState<ColumnMapping>({ name: NO_COLUMN, rut: NO_COLUMN, section: NO_COLUMN, date: NO_COLUMN, status: NO_COLUMN });
+  const [periodHint, setPeriodHint] = useState<PeriodHint | undefined>(undefined);
+  const [sectionHint, setSectionHint] = useState<string | undefined>(undefined);
+  const [mapping, setMapping] = useState<ColumnMapping>(EMPTY_MAPPING);
   const [mode, setMode] = useState<ImportMode>('workers');
+
+  // Ediciones manuales sobre filas de previsualización (clave = row.id) y filtro de estado.
+  const [editedRows, setEditedRows] = useState<ImportRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'error'>('all');
+  const [creatingRowId, setCreatingRowId] = useState<string | null>(null);
+  const [unimportedTab, setUnimportedTab] = useState<ImportMode>('attendance');
 
   const resetFlow = useCallback(() => {
     setStep('upload');
+    setSheets([]);
+    setActiveSheetIdx(0);
     setHeaders([]);
     setRows([]);
     setHeaderRowIndex(0);
-    setMapping({ name: NO_COLUMN, rut: NO_COLUMN, section: NO_COLUMN, date: NO_COLUMN, status: NO_COLUMN });
+    setPeriodHint(undefined);
+    setSectionHint(undefined);
+    setMapping(EMPTY_MAPPING);
+    setEditedRows(null);
+    setStatusFilter('all');
     setResult(null);
     setShowResultModal(false);
+  }, []);
+
+  const applySheetMatrix = useCallback((matrix: unknown[][], sheetName?: string) => {
+    const { headers: detectedHeaders, rows: body, headerRowIndex: detectedHeaderRow, periodHint: detectedPeriod, sectionHint: detectedSection } = prepareSheet(matrix, sheetName);
+    if (body.length > APP_CONFIG.limits.maxImportRows) {
+      throw new Error(`Máximo ${APP_CONFIG.limits.maxImportRows.toLocaleString('es-CL')} filas por archivo.`);
+    }
+    const detectedMapping = { ...EMPTY_MAPPING, ...guessMapping(detectedHeaders, body) };
+    setHeaders(detectedHeaders);
+    setRows(body);
+    setHeaderRowIndex(detectedHeaderRow);
+    setPeriodHint(detectedPeriod);
+    setSectionHint(detectedSection);
+    setMapping(detectedMapping);
+    setMode(suggestMode(detectedMapping, detectedHeaders, detectedPeriod));
+    setEditedRows(null);
+    setStatusFilter('all');
   }, []);
 
   const processFile = useCallback(async (file: File) => {
@@ -88,26 +169,43 @@ export const ImportsView = () => {
 
     setIsProcessing(true);
     try {
-      let matrix: unknown[][];
+      let loadedSheets: LoadedSheet[];
       if (/\.csv$/i.test(file.name)) {
-        matrix = parseCsv(await readAsText(file));
+        const buffer = await readAsArrayBuffer(file);
+        const csvText = decodeCsvBytes(buffer);
+        loadedSheets = [{ name: file.name, matrix: parseCsv(csvText) }];
       } else {
-        const sheetRows = await readSheet(file);
-        if (!sheetRows.length) throw new Error('El archivo no contiene hojas de datos.');
-        matrix = sheetRows.map(row => row.map(normalizeXlsxCell));
+        const parsedSheets = await readXlsxFile(file);
+        if (!parsedSheets.length) throw new Error('El archivo no contiene hojas de datos.');
+        loadedSheets = parsedSheets
+          .filter(s => s.data.length > 0)
+          .map((s, idx) => ({
+            name: s.sheet || `Hoja ${idx + 1}`,
+            matrix: s.data.map(row => row.map(normalizeXlsxCell)),
+          }));
+        if (!loadedSheets.length) throw new Error('Todas las hojas del archivo están vacías.');
       }
 
-      const { headers: detectedHeaders, rows: body, headerRowIndex: detectedHeaderRow } = prepareSheet(matrix);
-      if (body.length > APP_CONFIG.limits.maxImportRows) {
-        throw new Error(`Máximo ${APP_CONFIG.limits.maxImportRows.toLocaleString('es-CL')} filas por archivo.`);
+      // Elegir la primera hoja que pase prepareSheet sin error.
+      let chosenIdx = 0;
+      let loaded = false;
+      let lastError: unknown = null;
+      for (let i = 0; i < loadedSheets.length; i++) {
+        try {
+          applySheetMatrix(loadedSheets[i].matrix, loadedSheets[i].name);
+          chosenIdx = i;
+          loaded = true;
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (!loaded) {
+        throw lastError instanceof Error ? lastError : new Error('No se encontraron datos válidos en el archivo.');
       }
 
-      const detectedMapping = guessMapping(detectedHeaders);
-      setHeaders(detectedHeaders);
-      setRows(body);
-      setHeaderRowIndex(detectedHeaderRow);
-      setMapping(detectedMapping);
-      setMode(suggestMode(detectedMapping, detectedHeaders));
+      setSheets(loadedSheets);
+      setActiveSheetIdx(chosenIdx);
       setStep('preview');
     } catch (error) {
       logEvent('warn', 'ImportsView', 'processFile', 'Error leyendo archivo de importación', { err: error });
@@ -115,7 +213,18 @@ export const ImportsView = () => {
     } finally {
       setIsProcessing(false);
     }
-  }, [showToast]);
+  }, [applySheetMatrix, showToast]);
+
+  const handleSheetChange = (idx: number) => {
+    const target = sheets[idx];
+    if (!target) return;
+    try {
+      applySheetMatrix(target.matrix, target.name);
+      setActiveSheetIdx(idx);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'La hoja seleccionada no tiene datos válidos.', 'error');
+    }
+  };
 
   const handleDrag = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -138,17 +247,102 @@ export const ImportsView = () => {
     event.target.value = '';
   };
 
-  const analysis = useMemo(
-    () => analyzeRows({ headers, rows, mapping, mode, workers, headerRowIndex }),
-    [headers, rows, mapping, mode, workers, headerRowIndex]
+  // Análisis base derivado del archivo/mapeo cuando aún no hay ediciones manuales.
+  const baseAnalysis = useMemo(
+    () => analyzeRows({ headers, rows, mapping, mode, workers, headerRowIndex, periodHint, defaultSection: sectionHint }),
+    [headers, rows, mapping, mode, workers, headerRowIndex, periodHint, sectionHint]
   );
 
-  const setField = (field: ImportField, value: number) => setMapping(prev => ({ ...prev, [field]: value }));
+  const hasUnimportedWorkers = unimportedRows.some(r => r.kind === 'worker');
+  const hasUnimportedAttendance = unimportedRows.some(r => r.kind === 'attendance');
+  const effectiveQueueMode: ImportMode =
+    hasUnimportedWorkers && hasUnimportedAttendance
+      ? unimportedTab
+      : hasUnimportedWorkers
+        ? 'workers'
+        : 'attendance';
+
+  // Análisis activo en previsualización o en cola de "No importados".
+  const analysis = useMemo(() => {
+    if (step === 'unimported') {
+      return revalidateRows(unimportedRows, effectiveQueueMode, workers);
+    }
+    if (editedRows) {
+      return revalidateRows(editedRows, mode, workers);
+    }
+    return baseAnalysis;
+  }, [step, unimportedRows, effectiveQueueMode, editedRows, mode, workers, baseAnalysis]);
+
+  const setField = (field: ImportField, value: number) => {
+    setEditedRows(null);
+    setMapping(prev => ({ ...prev, [field]: value }));
+  };
+
+  const handleModeChange = (nextMode: ImportMode) => {
+    setEditedRows(null);
+    setMode(nextMode);
+  };
+
+  const updateRowInActiveList = (rowId: string, updater: (row: ImportRow) => ImportRow) => {
+    if (step === 'unimported') {
+      setUnimportedRows(prev => prev.map(r => (r.id === rowId ? updater(r) : r)));
+      return;
+    }
+    const source = editedRows ?? baseAnalysis.rows;
+    setEditedRows(source.map(r => (r.id === rowId ? updater(r) : r)));
+  };
+
+  const removeRowFromActiveList = (rowId: string) => {
+    if (step === 'unimported') {
+      setUnimportedRows(prev => prev.filter(r => r.id !== rowId));
+      return;
+    }
+    const source = editedRows ?? baseAnalysis.rows;
+    setEditedRows(source.filter(r => r.id !== rowId));
+  };
+
+  const handleQuickCreateWorker = async (row: AttendanceImportRow) => {
+    const name = row.rawName.trim();
+    const rut = row.rawRut.trim();
+    if (name.length < 4) {
+      showToast('Completa un nombre de al menos 4 caracteres antes de crear el trabajador.', 'error');
+      return;
+    }
+    const rutError = getRutError(rut);
+    if (rutError) {
+      showToast(`RUT inválido para crear trabajador: ${rutError}`, 'error');
+      return;
+    }
+    if (workers.some(w => cleanRut(w.rut) === cleanRut(rut))) {
+      showToast('Ya existe un trabajador con ese RUT.', 'error');
+      return;
+    }
+
+    setCreatingRowId(row.id);
+    try {
+      const ok = await addWorker({
+        name,
+        rut: formatRut(rut),
+        section: sectionHint ?? sections[0] ?? 'Sin Sección',
+        jobTitle: 'Importado',
+        hireDate: formatDateKey(new Date()),
+        shift: 'Mañana',
+      });
+      if (ok) {
+        showToast(`Trabajador "${name}" creado y vinculado.`, 'success');
+      } else {
+        showToast('No se pudo crear el trabajador.', 'error');
+      }
+    } finally {
+      setCreatingRowId(null);
+    }
+  };
 
   const confirmImport = async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const remainingErrors = analysis.rows.filter(r => r.status === 'error');
       if (analysis.kind === 'workers') {
         const valid = analysis.rows
           .filter((row): row is WorkerImportRow => row.status === 'valid' && !!row.parsedWorker)
@@ -159,7 +353,18 @@ export const ImportsView = () => {
           showToast('No se pudieron importar los trabajadores.', 'error');
           return;
         }
-        setResult({ applied, kind: 'workers' });
+        if (step === 'unimported') {
+          setUnimportedRows(prev => [
+            ...prev.filter(r => r.kind !== 'worker'),
+            ...remainingErrors,
+          ]);
+        } else if (remainingErrors.length > 0) {
+          setUnimportedRows(prev => [
+            ...prev,
+            ...remainingErrors.map((r, i) => ({ ...r, id: `pend-w-${Date.now()}-${i}` })),
+          ]);
+        }
+        setResult({ applied, remainingErrors: remainingErrors.length, kind: 'workers' });
       } else {
         const valid = analysis.rows.filter(
           (row): row is AttendanceImportRow =>
@@ -171,14 +376,25 @@ export const ImportsView = () => {
             workerId: row.workerId!,
             dateKey: row.dateKey!,
             status: row.parsedStatus!,
-            comment: buildImportComment(row.parsedStatus!, row.rawStatus),
+            comment: buildImportComment(row.parsedStatus!, row.rawStatus, row.rawComment),
           }))
         );
         if (applied === 0) {
           showToast('No se pudieron aplicar los registros de asistencia.', 'error');
           return;
         }
-        setResult({ applied, kind: 'attendance' });
+        if (step === 'unimported') {
+          setUnimportedRows(prev => [
+            ...prev.filter(r => r.kind !== 'attendance'),
+            ...remainingErrors,
+          ]);
+        } else if (remainingErrors.length > 0) {
+          setUnimportedRows(prev => [
+            ...prev,
+            ...remainingErrors.map((r, i) => ({ ...r, id: `pend-a-${Date.now()}-${i}` })),
+          ]);
+        }
+        setResult({ applied, remainingErrors: remainingErrors.length, kind: 'attendance' });
       }
       setShowResultModal(true);
     } finally {
@@ -190,12 +406,18 @@ export const ImportsView = () => {
     let header: string;
     let lines: string[];
     if (analysis.kind === 'workers') {
-      header = 'Fila,Nombre,RUT,Errores';
+      header = 'Fila,Nombre,RUT,Sección,Errores';
       lines = analysis.rows
         .filter(row => row.status === 'error')
-        .map(row => [row.index, escapeCsvCell(row.rawName), escapeCsvCell(row.rawRut), escapeCsvCell(row.errors.join('; '))].join(','));
+        .map(row => [
+          row.index,
+          escapeCsvCell(row.rawName),
+          escapeCsvCell(row.rawRut),
+          escapeCsvCell(row.rawSection),
+          escapeCsvCell(row.errors.join('; ')),
+        ].join(','));
     } else {
-      header = 'Fila,Nombre,RUT,Fecha,Tipo,Errores';
+      header = 'Fila,Nombre,RUT,Fecha,Tipo,Observación,Errores';
       lines = analysis.rows
         .filter(row => row.status === 'error')
         .map(row => [
@@ -204,10 +426,11 @@ export const ImportsView = () => {
           escapeCsvCell(row.rawRut),
           escapeCsvCell(row.rawDate),
           escapeCsvCell(row.rawStatus),
+          escapeCsvCell(row.rawComment ?? ''),
           escapeCsvCell(row.errors.join('; ')),
         ].join(','));
     }
-    const blob = new Blob([`${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -221,7 +444,7 @@ export const ImportsView = () => {
       <span>{FIELD_LABELS[field]} {required && <span className="text-red-500">*</span>}</span>
       <select
         className="px-3 py-2 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-normal"
-        value={mapping[field]}
+        value={mapping[field] ?? NO_COLUMN}
         onChange={event => setField(field, Number(event.target.value))}
         aria-label={`Columna para ${FIELD_LABELS[field]}`}
       >
@@ -235,17 +458,37 @@ export const ImportsView = () => {
 
   if (step === 'upload') {
     return (
-      <div className="p-6 max-w-4xl mx-auto animate-fadeIn">
+      <div className="p-6 max-w-4xl mx-auto animate-fadeIn space-y-6">
         {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+
+        {unimportedRows.length > 0 && (
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Icon name="alert" className="w-6 h-6 text-amber-600 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                  Tienes {unimportedRows.length} registro{unimportedRows.length === 1 ? '' : 's'} pendiente{unimportedRows.length === 1 ? '' : 's'} por corregir
+                </p>
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  Puedes editarlos directamente en la app y reintentar la importación sin volver a subir el archivo.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={clearUnimportedRows}>Descartar</Button>
+              <Button size="sm" onClick={() => setStep('unimported')}>Editar no importados ({unimportedRows.length})</Button>
+            </div>
+          </div>
+        )}
+
         <Card className={`p-10 text-center border-2 border-dashed transition-all ${dragActive ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-slate-300 dark:border-gray-700'}`}>
           <div onDragEnter={handleDrag} onDragLeave={handleDrag} onDragOver={handleDrag} onDrop={handleDrop} className="py-12">
             <Icon name="upload" className="w-16 h-16 mx-auto text-indigo-500 mb-4" />
             <h3 className="text-2xl font-bold dark:text-white">Importación inteligente</h3>
             <p className="text-slate-500 my-3 max-w-xl mx-auto">
-              Sube un Excel o CSV y el sistema <span className="font-semibold text-slate-700 dark:text-slate-200">detecta automáticamente</span> las columnas
-              (nombre, RUT, fecha, tipo de ausencia). Podrás revisar y ajustar el mapeo antes de importar.
+              Sube un Excel (<span className="font-semibold">.xlsx</span>) o <span className="font-semibold">.csv</span> y el sistema detecta hojas, encabezados, fechas, trabajadores y ausencias. Si alguna fila falla, podrás editarla directo en la vista previa o en la cola de pendientes.
             </p>
-            <p className="text-xs text-slate-400 mb-6">Formatos: .xlsx, .csv · máx. 5 MB</p>
+            <p className="text-xs text-slate-400 mb-6">Formatos: .xlsx, .csv (UTF-8 / Excel Windows) · máx. 5 MB</p>
             <label className="cursor-pointer inline-block">
               <input type="file" className="hidden" accept=".xlsx,.csv" onChange={handleFileChange} />
               <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
@@ -258,13 +501,24 @@ export const ImportsView = () => {
     );
   }
 
-  const wideColumns = analysis.kind === 'attendance' && analysis.wideFormat ? dateColumnsOf(headers).length : 0;
+  const wideColumns = step === 'preview' && analysis.kind === 'attendance' && analysis.wideFormat
+    ? dateColumnsOf(headers, periodHint).length
+    : 0;
+  const displayedRows = analysis.rows.filter(r => statusFilter === 'all' || r.status === statusFilter);
 
   return (
-    <div className="p-6 max-w-6xl mx-auto animate-fadeIn h-[calc(100vh-100px)] flex flex-col">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-100px)] flex flex-col">
       {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
 
-      <BaseModal isOpen={showResultModal} onClose={resetFlow} title="Importación completada">
+      <datalist id="import-sections-list">
+        {sections.map(s => <option key={s} value={s} />)}
+      </datalist>
+
+      <BaseModal isOpen={showResultModal} onClose={() => {
+        setShowResultModal(false);
+        if ((result?.remainingErrors ?? 0) > 0) setStep('unimported');
+        else resetFlow();
+      }} title="Importación completada">
         <div className="text-center p-6">
           <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
             <Icon name="check" className="w-8 h-8" />
@@ -275,119 +529,371 @@ export const ImportsView = () => {
               ? `Se importaron ${result.applied} trabajador${result.applied === 1 ? '' : 'es'}.`
               : `Se aplicaron ${result?.applied ?? 0} registro${result?.applied === 1 ? '' : 's'} de asistencia/ausencia.`}
           </p>
-          {analysis.error > 0 && (
-            <Button variant="ghost" onClick={downloadLog} className="text-red-600 underline">
-              Descargar {analysis.error} error{analysis.error === 1 ? '' : 'es'}
-            </Button>
+          {(result?.remainingErrors ?? 0) > 0 && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+              Quedaron {result?.remainingErrors} fila(s) sin importar guardadas en la cola de corrección para que las edites sin perder nada.
+            </div>
           )}
-          <Button onClick={resetFlow} className="w-full mt-4">Finalizar</Button>
+          <div className="flex flex-col gap-2 mt-4">
+            {(result?.remainingErrors ?? 0) > 0 && (
+              <Button onClick={() => { setShowResultModal(false); setStep('unimported'); }}>
+                Editar {result?.remainingErrors} no importado(s) ahora
+              </Button>
+            )}
+            <Button variant={(result?.remainingErrors ?? 0) > 0 ? 'secondary' : 'primary'} onClick={resetFlow}>
+              Subir otro archivo
+            </Button>
+          </div>
         </div>
       </BaseModal>
 
-      <div className="bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-xs border border-slate-100 dark:border-gray-700 mb-4">
+      <div className="bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-xs border border-slate-100 dark:border-gray-700 mb-4 space-y-3">
         <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
-            <h2 className="text-xl font-black dark:text-white">Previsualización y mapeo</h2>
-            <p className="text-xs text-slate-500 mt-1">Revisa las columnas detectadas. Puedes cambiarlas si el archivo usa otros nombres.</p>
+            <h2 className="text-xl font-black dark:text-white">
+              {step === 'unimported' ? 'Registros no importados — Editor en vivo' : 'Previsualización, mapeo y edición en línea'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {step === 'unimported'
+                ? 'Corrige directamente cada campo con error o crea trabajadores faltantes y vuelve a importar.'
+                : 'Puedes corregir cualquier celda directamente en la tabla antes de confirmar. Las filas con error que queden se guardarán para corregirlas después.'}
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="import-mode" className="text-xs font-bold text-slate-500">Tipo:</label>
-            <select
-              id="import-mode"
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm"
-              value={mode}
-              onChange={event => setMode(event.target.value as ImportMode)}
-            >
-              <option value="workers">Importar trabajadores</option>
-              <option value="attendance">Importar asistencia/ausencias</option>
-            </select>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {step === 'preview' && sheets.length > 1 && (
+              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                Hoja:
+                <select
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs font-normal"
+                  value={activeSheetIdx}
+                  onChange={e => handleSheetChange(Number(e.target.value))}
+                >
+                  {sheets.map((s, idx) => <option key={idx} value={idx}>{s.name}</option>)}
+                </select>
+              </label>
+            )}
+
+            {step === 'preview' && (
+              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                Tipo:
+                <select
+                  id="import-mode"
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-normal"
+                  value={mode}
+                  onChange={event => handleModeChange(event.target.value as ImportMode)}
+                >
+                  <option value="workers">Importar trabajadores</option>
+                  <option value="attendance">Importar asistencia/ausencias</option>
+                </select>
+              </label>
+            )}
+
+            {step === 'unimported' && hasUnimportedWorkers && hasUnimportedAttendance && (
+              <div className="flex p-1 bg-slate-100 dark:bg-gray-900 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setUnimportedTab('workers')}
+                  className={`px-3 py-1 rounded text-xs font-bold ${effectiveQueueMode === 'workers' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+                >
+                  Trabajadores
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUnimportedTab('attendance')}
+                  className={`px-3 py-1 rounded text-xs font-bold ${effectiveQueueMode === 'attendance' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+                >
+                  Asistencia
+                </button>
+              </div>
+            )}
+
+            {step === 'unimported' && (
+              <Button size="sm" variant="secondary" onClick={resetFlow}>Volver a subir archivo</Button>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-4">
-          {mappingSelect('name', mode === 'workers')}
-          {mappingSelect('rut', mode === 'workers')}
-          {mappingSelect('section', false)}
-          {mappingSelect('date', mode === 'attendance')}
-          {mappingSelect('status', mode === 'attendance')}
-        </div>
+        {step === 'preview' && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+            {mappingSelect('name', mode === 'workers')}
+            {mappingSelect('rut', mode === 'workers')}
+            {mode === 'workers' ? (
+              <>
+                {mappingSelect('section', false)}
+                {mappingSelect('jobTitle', false)}
+                {mappingSelect('shift', false)}
+                {mappingSelect('hireDate', false)}
+              </>
+            ) : (
+              <>
+                {mappingSelect('date', wideColumns === 0)}
+                {mappingSelect('status', wideColumns === 0)}
+                {mappingSelect('comment', false)}
+                <div className="flex flex-col gap-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                  <span>Período (si columnas son 1..31)</span>
+                  <input
+                    type="month"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-normal"
+                    value={periodHint ? `${periodHint.year}-${String(periodHint.month).padStart(2, '0')}` : ''}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (!val) { setPeriodHint(undefined); return; }
+                      const [y, m] = val.split('-').map(Number);
+                      if (y && m) setPeriodHint({ year: y, month: m });
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {wideColumns > 0 && (
-          <p className="mt-3 text-xs font-bold text-indigo-600 dark:text-indigo-300">
-            Formato ancho detectado: {wideColumns} columnas de días. No necesitas asignar fecha ni tipo.
+          <p className="text-xs font-bold text-indigo-600 dark:text-indigo-300">
+            Formato ancho detectado: {wideColumns} columnas de días.
           </p>
         )}
 
-        <div className="flex flex-wrap gap-3 mt-4 items-center">
-          <Badge className="bg-emerald-100 text-emerald-700">Válidos: {analysis.valid}</Badge>
-          <Badge className="bg-red-100 text-red-700">Con error: {analysis.error}</Badge>
-          <span className="text-xs text-slate-400">Filas analizadas: {analysis.rows.length}</span>
+        <div className="flex flex-wrap gap-2 items-center pt-1">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'all' ? 'bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900' : 'border-slate-200 text-slate-600 dark:border-gray-700 dark:text-gray-300'}`}
+          >
+            Todas ({analysis.rows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('valid')}
+            className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'valid' ? 'bg-emerald-600 text-white border-emerald-600' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'}`}
+          >
+            Válidas ({analysis.valid})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('error')}
+            className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'error' ? 'bg-red-600 text-white border-red-600' : 'border-red-200 bg-red-50 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}
+          >
+            Con error ({analysis.error})
+          </button>
+
           {analysis.error > 0 && (
-            <button onClick={downloadLog} className="ml-auto text-xs text-red-600 underline">Descargar log de errores</button>
+            <button onClick={downloadLog} className="ml-auto text-xs font-bold text-red-600 hover:underline">
+              Descargar {analysis.error} error(es) CSV
+            </button>
           )}
         </div>
       </div>
 
       <div className="flex-1 overflow-hidden border border-slate-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-xs flex flex-col">
         <div className="overflow-auto flex-1">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 dark:bg-gray-900 text-xs uppercase font-bold text-slate-500 sticky top-0 z-10">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 sticky top-0 z-10">
               <tr>
-                <th className="p-3 text-center">#</th>
-                <th className="p-3">Nombre</th>
-                <th className="p-3">RUT</th>
-                {analysis.kind === 'workers'
-                  ? <th className="p-3">Sección</th>
-                  : <th className="p-3">Fecha</th>}
-                {analysis.kind === 'attendance' && <th className="p-3">Tipo detectado</th>}
-                <th className="p-3">Coincidencia</th>
-                <th className="p-3 text-center">Estado</th>
-                <th className="p-3">Detalle</th>
+                <th className="p-2.5 text-center">#</th>
+                <th className="p-2.5">Nombre</th>
+                <th className="p-2.5">RUT</th>
+                {analysis.kind === 'workers' ? (
+                  <>
+                    <th className="p-2.5">Sección</th>
+                    <th className="p-2.5">Cargo</th>
+                    <th className="p-2.5">Turno</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="p-2.5">Trabajador asignado</th>
+                    <th className="p-2.5">Fecha</th>
+                    <th className="p-2.5">Estado</th>
+                    <th className="p-2.5">Observación</th>
+                  </>
+                )}
+                <th className="p-2.5 text-center">Validación</th>
+                <th className="p-2.5">Detalle / Acción</th>
+                <th className="p-2.5 text-center">Quitar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
-              {analysis.rows.slice(0, 200).map(row => (
+              {displayedRows.slice(0, 200).map(row => (
                 <tr key={row.id} className={row.status === 'error' ? 'bg-red-50/40 dark:bg-red-900/10' : ''}>
-                  <td className="p-3 text-center text-slate-400">{row.index}</td>
-                  <td className="p-3 font-semibold dark:text-white">{row.rawName || <span className="text-slate-300">—</span>}</td>
-                  <td className="p-3 font-mono text-xs">{row.rawRut || <span className="text-slate-300">—</span>}</td>
-                  {row.kind === 'worker'
-                    ? <td className="p-3 text-xs">{row.rawSection}</td>
-                    : <td className="p-3 text-xs">{row.dateKey || row.rawDate || <span className="text-slate-300">—</span>}</td>}
-                  {analysis.kind === 'attendance' && (
-                    <td className="p-3 text-xs">
-                      {row.kind === 'attendance' && row.parsedStatus
-                        ? statusLabel(row.parsedStatus)
-                        : (row.kind === 'attendance' && row.rawStatus) || <span className="text-slate-300">—</span>}
-                    </td>
-                  )}
-                  <td className="p-3 text-xs text-slate-500">
-                    {row.kind === 'attendance'
-                      ? (row.workerName || '—')
-                      : (row.status === 'valid' ? 'Nuevo' : '—')}
+                  <td className="p-2 text-center text-slate-400">{row.index}</td>
+                  <td className="p-2">
+                    <input
+                      type="text"
+                      value={row.rawName}
+                      onChange={e => updateRowInActiveList(row.id, cur => ({ ...cur, rawName: e.target.value, ...(cur.kind === 'attendance' ? { workerId: undefined } : {}) }))}
+                      className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                      placeholder="Nombre completo"
+                    />
                   </td>
-                  <td className="p-3 text-center">{row.status === 'valid' ? '✅' : '⚠️'}</td>
-                  <td className="p-3 text-xs text-red-600">{row.errors.join(', ')}</td>
+                  <td className="p-2">
+                    <input
+                      type="text"
+                      value={row.rawRut}
+                      onChange={e => updateRowInActiveList(row.id, cur => ({ ...cur, rawRut: e.target.value, ...(cur.kind === 'attendance' ? { workerId: undefined } : {}) }))}
+                      className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-mono dark:text-white"
+                      placeholder="12.345.678-9"
+                    />
+                  </td>
+
+                  {row.kind === 'worker' ? (
+                    <>
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          list="import-sections-list"
+                          value={row.rawSection}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'worker' ? { ...cur, rawSection: e.target.value } : cur))}
+                          className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={row.rawJobTitle ?? ''}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'worker' ? { ...cur, rawJobTitle: e.target.value } : cur))}
+                          className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                          placeholder="Cargo"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <select
+                          value={row.rawShift === 'Tarde' ? 'Tarde' : 'Mañana'}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'worker' ? { ...cur, rawShift: e.target.value } : cur))}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                        >
+                          <option value="Mañana">Mañana</option>
+                          <option value="Tarde">Tarde</option>
+                        </select>
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="p-2">
+                        <select
+                          value={row.workerId ?? ''}
+                          onChange={e => {
+                            const selected = workers.find(w => w.id === e.target.value);
+                            updateRowInActiveList(row.id, cur =>
+                              cur.kind === 'attendance'
+                                ? {
+                                    ...cur,
+                                    workerId: selected?.id,
+                                    rawName: selected?.name ?? cur.rawName,
+                                    rawRut: selected?.rut ?? cur.rawRut,
+                                  }
+                                : cur
+                            );
+                          }}
+                          className="w-40 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                        >
+                          <option value="">— Auto / No encontrado —</option>
+                          {workers.map(w => (
+                            <option key={w.id} value={w.id}>{w.name} ({w.rut})</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="date"
+                          value={row.dateKey ?? ''}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'attendance' ? { ...cur, rawDate: e.target.value } : cur))}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                        />
+                        {!row.dateKey && row.rawDate && (
+                          <div className="text-[10px] text-red-500 mt-0.5">Orig: {row.rawDate}</div>
+                        )}
+                      </td>
+                      <td className="p-2">
+                        <select
+                          value={row.parsedStatus ?? ''}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'attendance' ? { ...cur, rawStatus: e.target.value } : cur))}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                        >
+                          <option value="">{row.rawStatus ? `Sin reconocer (${row.rawStatus})` : 'Seleccione…'}</option>
+                          {Object.values(AttendanceStatus).map(st => (
+                            <option key={st} value={STATUS_CONFIG[st].label}>{statusLabel(st)}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={row.rawComment ?? ''}
+                          onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'attendance' ? { ...cur, rawComment: e.target.value } : cur))}
+                          className="w-32 px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
+                          placeholder="Observación"
+                        />
+                      </td>
+                    </>
+                  )}
+
+                  <td className="p-2 text-center">
+                    {row.status === 'valid'
+                      ? <Badge className="bg-emerald-100 text-emerald-700">Válida</Badge>
+                      : <Badge className="bg-red-100 text-red-700">Error</Badge>}
+                  </td>
+
+                  <td className="p-2 text-red-600 dark:text-red-400">
+                    <div>{row.errors.join(', ')}</div>
+                    {row.kind === 'attendance' && !row.workerId && (
+                      <button
+                        type="button"
+                        disabled={creatingRowId === row.id}
+                        onClick={() => void handleQuickCreateWorker(row)}
+                        className="mt-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline"
+                      >
+                        {creatingRowId === row.id ? 'Creando…' : '+ Crear trabajador con estos datos'}
+                      </button>
+                    )}
+                  </td>
+
+                  <td className="p-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => removeRowFromActiveList(row.id)}
+                      aria-label="Quitar fila"
+                      className="text-slate-400 hover:text-red-500 font-bold px-2 py-1"
+                    >
+                      ✕
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {analysis.rows.length > 200 && (
-            <div className="p-3 text-xs text-slate-400 text-center">Mostrando 200 de {analysis.rows.length} filas.</div>
+          {displayedRows.length > 200 && (
+            <div className="p-3 text-xs text-slate-400 text-center">Mostrando 200 de {displayedRows.length} filas. Usa los filtros para revisar errores.</div>
           )}
-          {analysis.rows.length === 0 && (
-            <div className="p-8 text-center text-slate-400 text-sm">No se detectaron filas con datos. Revisa el mapeo de columnas.</div>
+          {displayedRows.length === 0 && (
+            <div className="p-8 text-center text-slate-400 text-sm">No hay filas para mostrar en este filtro.</div>
           )}
         </div>
       </div>
 
-      <div className="mt-4 flex justify-end gap-3">
-        <Button variant="secondary" onClick={resetFlow} disabled={isSubmitting}>Cancelar</Button>
-        <Button onClick={() => void confirmImport()} isLoading={isSubmitting} disabled={analysis.valid === 0} className="bg-indigo-600 text-white hover:bg-indigo-700">
-          {analysis.kind === 'workers'
-            ? `Importar ${analysis.valid} trabajador${analysis.valid === 1 ? '' : 'es'}`
-            : `Aplicar ${analysis.valid} registro${analysis.valid === 1 ? '' : 's'}`}
-        </Button>
+      <div className="mt-4 flex flex-wrap justify-between items-center gap-3">
+        <div className="text-xs text-slate-500">
+          {analysis.error > 0
+            ? `${analysis.error} fila(s) con error pueden editarse ahora o quedarán en la cola de pendientes.`
+            : 'Todas las filas están válidas y listas para guardar.'}
+        </div>
+        <div className="flex gap-3">
+          {step === 'unimported' ? (
+            <Button variant="secondary" onClick={clearUnimportedRows} disabled={isSubmitting}>Limpiar pendientes</Button>
+          ) : (
+            <Button variant="secondary" onClick={resetFlow} disabled={isSubmitting}>Cancelar</Button>
+          )}
+          <Button
+            onClick={() => void confirmImport()}
+            isLoading={isSubmitting}
+            disabled={analysis.valid === 0}
+            className="bg-indigo-600 text-white hover:bg-indigo-700"
+          >
+            {analysis.kind === 'workers'
+              ? `Importar ${analysis.valid} válido${analysis.valid === 1 ? '' : 's'}`
+              : `Aplicar ${analysis.valid} válido${analysis.valid === 1 ? '' : 's'}`}
+          </Button>
+        </div>
       </div>
     </div>
   );

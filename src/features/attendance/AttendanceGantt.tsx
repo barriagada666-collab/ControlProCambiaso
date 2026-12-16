@@ -1,12 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Icon } from '../../components/common/UiComponents';
+import { Button, Icon } from '../../components/common/UiComponents';
 import { formatDateKey, isHoliday, isWeekend } from '../../utils/dateUtils';
 import { GANTT_MARK_ORDER, GANTT_TYPES, groupWorkersBySection, resolveGanttMark } from './ganttUtils';
 
 const WEEKDAY_SHORT = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'];
 
-export const AttendanceGantt = () => {
+const escapeCsv = (value: unknown): string => {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+interface AttendanceGanttProps {
+  canEdit?: boolean;
+  onCellClick?: (workerId: string, dateKey: string) => void;
+}
+
+export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = false, onCellClick }) => {
   const { workers, attendance } = useApp();
   const [month, setMonth] = useState(() => new Date());
   const [sectionFilter, setSectionFilter] = useState('');
@@ -62,6 +73,34 @@ export const AttendanceGantt = () => {
     setMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
   };
 
+  const handleExportGanttCsv = () => {
+    const header = ['Sección', 'RUT', 'Trabajador', ...dayMeta.map(m => m.dateKey), 'Presentes', 'Atrasos', 'Ausencias', 'Justificados'].join(',');
+    const lines: string[] = [];
+    for (const group of groups) {
+      for (const worker of group.workers) {
+        const records = attendance[worker.id] ?? {};
+        let p = 0; let at = 0; let aus = 0; let just = 0;
+        const cells = dayMeta.map(m => {
+          const mark = resolveGanttMark(records[m.dateKey]);
+          if (mark === 'P' || mark === 'PP') p++;
+          else if (mark === 'AT') at++;
+          else if (mark === 'AS' || mark === 'AC') aus++;
+          else if (mark === 'L' || mark === 'V' || mark === 'PE') just++;
+          return mark ?? '';
+        });
+        lines.push([escapeCsv(group.section), escapeCsv(worker.rut), escapeCsv(worker.name), ...cells, p, at, aus, just].join(','));
+      }
+    }
+    const ym = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+    const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Carta_Gantt_${ym}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex flex-col gap-4 min-h-0 flex-1">
       {/* Controles */}
@@ -93,6 +132,9 @@ export const AttendanceGantt = () => {
             {sectionOptions.map(section => <option key={section} value={section}>{section}</option>)}
           </select>
           <span className="text-xs text-slate-500">{totalWorkers} trabajador{totalWorkers === 1 ? '' : 'es'}</span>
+          {totalWorkers > 0 && (
+            <Button size="sm" variant="secondary" onClick={handleExportGanttCsv} icon="upload">Exportar CSV</Button>
+          )}
         </div>
       </div>
 
@@ -130,18 +172,23 @@ export const AttendanceGantt = () => {
                       <div className="text-[9px] uppercase mt-0.5">{meta.weekdayShort}</div>
                     </th>
                 ))}
+                <th scope="col" title="Presentes (P + PP)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-center text-[10px] font-black">P</th>
+                <th scope="col" title="Atrasos (AT)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-orange-50 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300 text-center text-[10px] font-black">AT</th>
+                <th scope="col" title="Ausencias (AS + AC)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 text-center text-[10px] font-black">AUS</th>
+                <th scope="col" title="Justificados (L + V + PE)" className="sticky top-0 z-20 px-2 h-12 border-b border-slate-200 dark:border-gray-700 bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 text-center text-[10px] font-black">JUS</th>
               </tr>
             </thead>
             <tbody>
               {groups.map(group => (
                 <React.Fragment key={group.section}>
                   <tr>
-                    <td colSpan={dayMeta.length + 1} className="bg-indigo-50/80 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-indigo-100 dark:border-indigo-900/40">
+                    <td colSpan={dayMeta.length + 5} className="bg-indigo-50/80 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-indigo-100 dark:border-indigo-900/40">
                       {group.section} · {group.workers.length} trabajador{group.workers.length === 1 ? '' : 'es'}
                     </td>
                   </tr>
                   {group.workers.map(worker => {
                     const records = attendance[worker.id] ?? {};
+                    let countP = 0; let countAT = 0; let countAus = 0; let countJust = 0;
                     return (
                       <tr key={worker.id} className="group">
                         <th scope="row" className="sticky left-0 z-10 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-100 dark:border-gray-700 min-w-[190px] max-w-[190px]">
@@ -160,19 +207,30 @@ export const AttendanceGantt = () => {
                         {dayMeta.map(meta => {
                           const record = records[meta.dateKey];
                           const mark = resolveGanttMark(record);
+                          if (mark === 'P' || mark === 'PP') countP++;
+                          else if (mark === 'AT') countAT++;
+                          else if (mark === 'AS' || mark === 'AC') countAus++;
+                          else if (mark === 'L' || mark === 'V' || mark === 'PE') countJust++;
+
                           const config = mark ? GANTT_TYPES[mark] : null;
                           const label = `${worker.name} · ${meta.dateKey} · ${config ? config.label : 'Sin registro'}`;
+                          const clickable = canEdit && !!onCellClick;
                           return (
                             <td
                               key={meta.day}
+                              onClick={clickable ? () => onCellClick(worker.id, meta.dateKey) : undefined}
                               title={record?.comment ? `${label} · ${record.comment}` : label}
                               aria-label={label}
-                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${config ? config.cell : meta.emptyBg}`}
+                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${config ? config.cell : meta.emptyBg} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500' : ''}`}
                             >
                               {mark === 'P' ? '✓' : mark ?? ''}
                             </td>
                           );
                         })}
+                        <td className="px-2 h-9 text-center font-bold text-emerald-700 dark:text-emerald-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countP}</td>
+                        <td className="px-2 h-9 text-center font-bold text-orange-600 dark:text-orange-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAT}</td>
+                        <td className="px-2 h-9 text-center font-bold text-red-600 dark:text-red-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAus}</td>
+                        <td className="px-2 h-9 text-center font-bold text-purple-600 dark:text-purple-300 border-b border-slate-100 dark:border-gray-700/60">{countJust}</td>
                       </tr>
                     );
                   })}

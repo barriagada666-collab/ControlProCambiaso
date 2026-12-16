@@ -37,6 +37,16 @@ export const bulkCreateWorkersSchema = z.object({
   workers: z.array(createWorkerSchema).min(1, 'Debes enviar al menos un trabajador.').max(2000, 'Máximo 2000 trabajadores por lote.'),
 }).strict();
 
+export const bulkUpdateWorkersSchema = z.object({
+  ids: z.array(z.string().uuid('Id inválido.')).min(1).max(500),
+  section: z.string().trim().min(1).max(80).optional(),
+  shift: z.enum(['Mañana', 'Tarde']).optional(),
+  active: z.boolean().optional(),
+}).strict().refine(
+  data => data.section !== undefined || data.shift !== undefined || data.active !== undefined,
+  { message: 'Debes indicar al menos un campo a actualizar.' }
+);
+
 export const workerIdParamsSchema = z.object({
   id: z.string().uuid('Id inválido.'),
 });

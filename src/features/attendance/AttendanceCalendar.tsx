@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
-import { formatDateKey, isHoliday, isWeekend, parseDateKey } from '../../utils/dateUtils';
+import { addDays, formatDateKey, isHoliday, isWeekend, parseDateKey } from '../../utils/dateUtils';
 import { countConsecutiveAbsences } from '../../utils/statsUtils';
 import { AttendanceStatus, UserRole } from '../../types/domain';
 import { useToast } from '../../hooks/useToast';
@@ -19,18 +19,60 @@ interface PendingConfirmation {
 const normalizeSearch = (value: string): string =>
   value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
+const expandDateRange = (startKey: string, endKey: string, skipOffDays: boolean): string[] => {
+  const start = parseDateKey(startKey);
+  const end = parseDateKey(endKey);
+  if (!start || !end || startKey > endKey) return [];
+  const keys: string[] = [];
+  let cursor = start;
+  // Límite de seguridad de 366 días por operación en lote.
+  for (let i = 0; i <= 366; i++) {
+    const key = formatDateKey(cursor);
+    if (!skipOffDays || (!isWeekend(cursor) && !isHoliday(key))) {
+      keys.push(key);
+    }
+    if (key === endKey) break;
+    cursor = addDays(cursor, 1);
+  }
+  return keys;
+};
+
+const QUICK_PILLS: { status: AttendanceStatus; code: string; label: string }[] = [
+  { status: AttendanceStatus.PRESENT, code: 'P', label: 'Presente' },
+  { status: AttendanceStatus.LATE, code: 'AT', label: 'Atraso' },
+  { status: AttendanceStatus.ABSENT, code: 'AS', label: 'Ausente' },
+  { status: AttendanceStatus.LICENSE, code: 'L', label: 'Licencia' },
+  { status: AttendanceStatus.VACATION, code: 'V', label: 'Vacaciones' },
+  { status: AttendanceStatus.PERMIT, code: 'PE', label: 'Permiso' },
+];
+
 export const AttendanceCalendar = () => {
-  const { workers, attendance, markAttendance, user } = useApp();
+  const { workers, attendance, sections, markAttendance, bulkMarkAttendance, bulkDeleteAttendance, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [workerSearch, setWorkerSearch] = useState('');
   const [month, setMonth] = useState(() => new Date());
-  const [view, setView] = useState<'calendar' | 'gantt'>('calendar');
+  const [view, setView] = useState<'calendar' | 'rollcall' | 'gantt'>('calendar');
 
+  // Estado del Pase de Lista Diario
+  const [rollCallDate, setRollCallDate] = useState(() => formatDateKey(new Date()));
+  const [rollCallSection, setRollCallSection] = useState('');
+  const [rollCallShift, setRollCallShift] = useState<'ALL' | 'Mañana' | 'Tarde'>('ALL');
+  const [rollCallSearch, setRollCallSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchStatus, setBatchStatus] = useState<AttendanceStatus>(AttendanceStatus.PRESENT);
+  const [batchComment, setBatchComment] = useState('');
+  const [isRollCallSaving, setIsRollCallSaving] = useState(false);
+
+  // Estado del Modal de Asistencia (individual + rango)
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [modalWorkerId, setModalWorkerId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [useRange, setUseRange] = useState(false);
+  const [rangeEndDate, setRangeEndDate] = useState('');
+  const [skipOffDays, setSkipOffDays] = useState(true);
   const [draftStatus, setDraftStatus] = useState<AttendanceStatus | null>(null);
   const [comment, setComment] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -53,6 +95,40 @@ export const AttendanceCalendar = () => {
     return activeWorkers.find(w => w.id === selectedWorkerId) ?? visibleWorkers[0] ?? activeWorkers[0];
   }, [activeWorkers, visibleWorkers, selectedWorkerId]);
 
+  const modalWorker = useMemo(
+    () => activeWorkers.find(w => w.id === (modalWorkerId ?? selectedWorker?.id)),
+    [activeWorkers, modalWorkerId, selectedWorker?.id]
+  );
+
+  // Filtrado y métricas de Pase de Lista Diario
+  const rollCallWorkers = useMemo(() => {
+    const term = normalizeSearch(rollCallSearch);
+    return activeWorkers.filter(w => {
+      if (rollCallSection && w.section !== rollCallSection) return false;
+      if (rollCallShift !== 'ALL' && w.shift !== rollCallShift) return false;
+      if (!term) return true;
+      return (
+        normalizeSearch(w.name).includes(term) ||
+        normalizeSearch(w.section).includes(term) ||
+        w.rut.toLowerCase().includes(term)
+      );
+    });
+  }, [activeWorkers, rollCallSection, rollCallShift, rollCallSearch]);
+
+  const rollCallSummary = useMemo(() => {
+    let present = 0; let late = 0; let absent = 0; let justified = 0; let unmarked = 0;
+    for (const w of rollCallWorkers) {
+      const rec = attendance[w.id]?.[rollCallDate];
+      if (!rec) { unmarked++; continue; }
+      const cat = STATUS_CONFIG[rec.status]?.category;
+      if (cat === 'PRESENT') present++;
+      else if (cat === 'LATE') late++;
+      else if (cat === 'ABSENT') absent++;
+      else if (cat === 'JUSTIFIED') justified++;
+    }
+    return { total: rollCallWorkers.length, present, late, absent, justified, unmarked };
+  }, [rollCallWorkers, attendance, rollCallDate]);
+
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
@@ -60,19 +136,19 @@ export const AttendanceCalendar = () => {
   const canEdit = user?.role === UserRole.ADMIN || user?.role === UserRole.SUPERVISOR;
 
   const validationWarning = useMemo(() => {
-    if (!selectedWorker || !selectedDate || !draftStatus) return null;
+    if (!modalWorker || !selectedDate || !draftStatus) return null;
     const date = parseDateKey(selectedDate);
     if (!date) return null;
 
     const isDayHoliday = isHoliday(selectedDate);
     const isDayWeekend = isWeekend(date);
-    if ((isDayHoliday || isDayWeekend) && draftStatus === AttendanceStatus.PRESENT) {
+    if ((isDayHoliday || isDayWeekend) && draftStatus === AttendanceStatus.PRESENT && !useRange) {
       return `📅 Advertencia: día ${isDayHoliday ? 'feriado' : 'de fin de semana'}.`;
     }
 
     const config = STATUS_CONFIG[draftStatus];
     if (config.category === 'ABSENT') {
-      const count = countConsecutiveAbsences(attendance[selectedWorker.id], selectedDate, {
+      const count = countConsecutiveAbsences(attendance[modalWorker.id], selectedDate, {
         assumeTargetAbsent: true,
         includeForward: true,
       });
@@ -81,12 +157,18 @@ export const AttendanceCalendar = () => {
       }
     }
     return null;
-  }, [selectedWorker, selectedDate, draftStatus, attendance]);
+  }, [modalWorker, selectedDate, draftStatus, attendance, useRange]);
 
-  const openModal = (dateKey: string) => {
-    if (!canEdit || !selectedWorker) return;
-    const record = attendance[selectedWorker.id]?.[dateKey];
+  const openModal = (dateKey: string, targetWorkerId?: string) => {
+    const workerId = targetWorkerId ?? selectedWorker?.id;
+    const targetWorker = activeWorkers.find(w => w.id === workerId);
+    if (!canEdit || !targetWorker) return;
+    const record = attendance[targetWorker.id]?.[dateKey];
+    setModalWorkerId(targetWorker.id);
     setSelectedDate(dateKey);
+    setRangeEndDate(dateKey);
+    setUseRange(false);
+    setSkipOffDays(true);
     setDraftStatus(record?.status ?? null);
     setComment(record?.comment ?? '');
     setValidationError(null);
@@ -94,15 +176,36 @@ export const AttendanceCalendar = () => {
   };
 
   const executeSave = async (status: AttendanceStatus | null, text: string) => {
-    if (!selectedWorker || !selectedDate || isSaving) return;
+    if (!modalWorker || !selectedDate || isSaving) return;
     setIsSaving(true);
     try {
-      const ok = await markAttendance(selectedWorker.id, selectedDate, status, text);
-      if (!ok) {
-        setValidationError('No se pudo guardar el registro. Revisa los datos o la conexión.');
-        return;
+      if (useRange && status !== null) {
+        const rangeKeys = expandDateRange(selectedDate, rangeEndDate, skipOffDays);
+        if (rangeKeys.length === 0) {
+          setValidationError('El rango de fechas es inválido o no contiene días aplicables.');
+          return;
+        }
+        const applied = await bulkMarkAttendance(
+          rangeKeys.map(dateKey => ({
+            workerId: modalWorker.id,
+            dateKey,
+            status,
+            comment: text,
+          }))
+        );
+        if (applied === 0) {
+          setValidationError('No se pudo guardar el rango. Revisa los datos o la conexión.');
+          return;
+        }
+        showToast(`Se aplicó el estado a ${applied} día(s)`, 'success');
+      } else {
+        const ok = await markAttendance(modalWorker.id, selectedDate, status, text);
+        if (!ok) {
+          setValidationError('No se pudo guardar el registro. Revisa los datos o la conexión.');
+          return;
+        }
+        showToast(status === null ? 'Registro eliminado' : 'Asistencia guardada', 'success');
       }
-      showToast(status === null ? 'Registro eliminado' : 'Asistencia guardada', 'success');
       setIsModalOpen(false);
       setPendingConfirmation(null);
     } finally {
@@ -111,10 +214,9 @@ export const AttendanceCalendar = () => {
   };
 
   const handleSaveAttempt = () => {
-    if (!selectedWorker || !selectedDate) return;
-    const current = attendance[selectedWorker.id]?.[selectedDate];
+    if (!modalWorker || !selectedDate) return;
+    const current = attendance[modalWorker.id]?.[selectedDate];
 
-    // Sin estado: solo tiene sentido si había un registro (borrar).
     if (draftStatus === null) {
       if (!current) {
         setValidationError('Selecciona un estado para guardar.');
@@ -123,21 +225,25 @@ export const AttendanceCalendar = () => {
       setPendingConfirmation({
         isOpen: true,
         title: 'Eliminar registro',
-        message: `¿Borrar el registro del ${selectedDate} para ${selectedWorker.name}?`,
+        message: `¿Borrar el registro del ${selectedDate} para ${modalWorker.name}?`,
         type: 'danger',
         action: () => executeSave(null, ''),
       });
       return;
     }
 
+    if (useRange && (!rangeEndDate || rangeEndDate < selectedDate)) {
+      setValidationError('La fecha de término debe ser igual o posterior a la fecha de inicio.');
+      return;
+    }
+
     const category = STATUS_CONFIG[draftStatus].category;
-    // Ausente sin comentario = AS; con comentario = AC. Atraso y presente no lo exigen.
     if (category === 'JUSTIFIED' && comment.trim().length < 5) {
       setValidationError('Comentario obligatorio para licencias, permisos y vacaciones (mínimo 5 caracteres).');
       return;
     }
 
-    if (current && current.status !== draftStatus) {
+    if (!useRange && current && current.status !== draftStatus) {
       setPendingConfirmation({
         isOpen: true,
         title: 'Sobreescribir registro',
@@ -150,7 +256,76 @@ export const AttendanceCalendar = () => {
     void executeSave(draftStatus, comment);
   };
 
-  // Navegación sin mutar el Date del estado (React no detecta mutaciones).
+  const handleQuickMark = async (workerId: string, status: AttendanceStatus) => {
+    if (!canEdit || isRollCallSaving) return;
+    if (STATUS_CONFIG[status].category === 'JUSTIFIED') {
+      // Abrir modal para ingresar motivo obligatorio (>= 5 chars)
+      setSelectedWorkerId(workerId);
+      setModalWorkerId(workerId);
+      setSelectedDate(rollCallDate);
+      setRangeEndDate(rollCallDate);
+      setUseRange(false);
+      setDraftStatus(status);
+      setComment(attendance[workerId]?.[rollCallDate]?.comment ?? '');
+      setValidationError(null);
+      setIsModalOpen(true);
+      return;
+    }
+    setIsRollCallSaving(true);
+    try {
+      const ok = await markAttendance(workerId, rollCallDate, status);
+      if (ok) showToast(`${STATUS_CONFIG[status].label} guardado`, 'success');
+    } finally {
+      setIsRollCallSaving(false);
+    }
+  };
+
+  const handleBatchRollCall = async (clear = false) => {
+    if (!canEdit || selectedIds.size === 0 || isRollCallSaving) return;
+    if (!clear && STATUS_CONFIG[batchStatus].category === 'JUSTIFIED' && batchComment.trim().length < 5) {
+      showToast('Para Licencias, Vacaciones o Permisos ingresa un comentario de al menos 5 caracteres.', 'error');
+      return;
+    }
+    setIsRollCallSaving(true);
+    try {
+      if (clear) {
+        const items = [...selectedIds]
+          .filter(id => !!attendance[id]?.[rollCallDate])
+          .map(workerId => ({ workerId, dateKey: rollCallDate }));
+        if (items.length === 0) {
+          showToast('Ninguno de los seleccionados tiene marca en esa fecha.', 'error');
+          return;
+        }
+        const removed = await bulkDeleteAttendance(items);
+        if (removed > 0) showToast(`Se limpiaron ${removed} registro(s)`, 'success');
+      } else {
+        const applied = await bulkMarkAttendance(
+          [...selectedIds].map(workerId => ({
+            workerId,
+            dateKey: rollCallDate,
+            status: batchStatus,
+            comment: batchComment.trim() || undefined,
+          }))
+        );
+        if (applied > 0) {
+          showToast(`Se aplicó "${STATUS_CONFIG[batchStatus].label}" a ${applied} trabajador(es)`, 'success');
+          setSelectedIds(new Set());
+        }
+      }
+    } finally {
+      setIsRollCallSaving(false);
+    }
+  };
+
+  const toggleSelectWorker = (id: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const changeMonth = (delta: number) =>
     setMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
 
@@ -161,11 +336,11 @@ export const AttendanceCalendar = () => {
       return new Date(nextYear, prev.getMonth(), 1);
     });
 
-  const currentRecord = selectedWorker && selectedDate ? attendance[selectedWorker.id]?.[selectedDate] : undefined;
+  const currentRecord = modalWorker && selectedDate ? attendance[modalWorker.id]?.[selectedDate] : undefined;
 
   return (
     <div className="flex flex-col gap-4 h-[calc(100vh-140px)] relative animate-fadeIn">
-      {toast && <div className="absolute top-4 right-4 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
 
       {pendingConfirmation && (
         <ConfirmationModal
@@ -178,23 +353,223 @@ export const AttendanceCalendar = () => {
         />
       )}
 
-      <div className="flex p-1 bg-slate-100 dark:bg-gray-900/50 rounded-xl self-start shrink-0">
-        <button
-          onClick={() => setView('calendar')}
-          className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'calendar' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
-        >
-          Registro diario
-        </button>
-        <button
-          onClick={() => setView('gantt')}
-          className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'gantt' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
-        >
-          Carta Gantt
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex p-1 bg-slate-100 dark:bg-gray-900/50 rounded-xl">
+          <button
+            onClick={() => setView('calendar')}
+            className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'calendar' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+          >
+            Registro diario
+          </button>
+          <button
+            onClick={() => setView('rollcall')}
+            className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'rollcall' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+          >
+            Pase de lista (Lote)
+          </button>
+          <button
+            onClick={() => setView('gantt')}
+            className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${view === 'gantt' ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-white' : 'text-slate-500'}`}
+          >
+            Carta Gantt
+          </button>
+        </div>
       </div>
 
       {view === 'gantt' ? (
-        <AttendanceGantt />
+        <AttendanceGantt canEdit={canEdit} onCellClick={(workerId, dateKey) => openModal(dateKey, workerId)} />
+      ) : view === 'rollcall' ? (
+        <div className="flex-1 min-h-0 flex flex-col gap-3">
+          {/* Controles de Pase de Lista */}
+          <Card className="p-4 shrink-0 space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <label htmlFor="rollcall-date" className="text-xs font-bold text-slate-500 uppercase">Fecha:</label>
+                <input
+                  id="rollcall-date"
+                  type="date"
+                  value={rollCallDate}
+                  onChange={e => setRollCallDate(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
+                />
+              </div>
+
+              <select
+                aria-label="Filtrar por sección"
+                value={rollCallSection}
+                onChange={e => setRollCallSection(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm"
+              >
+                <option value="">Todas las secciones</option>
+                {sections.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+
+              <select
+                aria-label="Filtrar por turno"
+                value={rollCallShift}
+                onChange={e => setRollCallShift(e.target.value as 'ALL' | 'Mañana' | 'Tarde')}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm"
+              >
+                <option value="ALL">Todos los turnos</option>
+                <option value="Mañana">Turno Mañana</option>
+                <option value="Tarde">Turno Tarde</option>
+              </select>
+
+              <input
+                type="search"
+                value={rollCallSearch}
+                onChange={e => setRollCallSearch(e.target.value)}
+                placeholder="Buscar por nombre o RUT…"
+                className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2 text-xs font-bold">
+              <Badge>Total: {rollCallSummary.total}</Badge>
+              <Badge className="bg-emerald-50 text-emerald-700">Presentes: {rollCallSummary.present}</Badge>
+              <Badge className="bg-amber-50 text-amber-700">Atrasos: {rollCallSummary.late}</Badge>
+              <Badge className="bg-red-50 text-red-700">Ausentes: {rollCallSummary.absent}</Badge>
+              <Badge className="bg-purple-50 text-purple-700">Justificados: {rollCallSummary.justified}</Badge>
+              <Badge className="bg-slate-200 text-slate-700">Sin marcar: {rollCallSummary.unmarked}</Badge>
+            </div>
+
+            {canEdit && (
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-gray-700">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setSelectedIds(new Set(rollCallWorkers.map(w => w.id)))}
+                >
+                  Seleccionar todos ({rollCallWorkers.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setSelectedIds(new Set(rollCallWorkers.filter(w => !attendance[w.id]?.[rollCallDate]).map(w => w.id)))
+                  }
+                >
+                  Solo sin marcar ({rollCallSummary.unmarked})
+                </Button>
+                {selectedIds.size > 0 && (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                      Limpiar ({selectedIds.size})
+                    </Button>
+                    <select
+                      value={batchStatus}
+                      onChange={e => setBatchStatus(e.target.value as AttendanceStatus)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-xs font-bold"
+                    >
+                      {Object.values(AttendanceStatus).map(st => (
+                        <option key={st} value={st}>{STATUS_CONFIG[st].label}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={batchComment}
+                      onChange={e => setBatchComment(e.target.value)}
+                      placeholder="Observación lote (opcional)"
+                      maxLength={APP_CONFIG.limits.maxCommentLength}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-xs"
+                    />
+                    <Button size="sm" isLoading={isRollCallSaving} onClick={() => void handleBatchRollCall(false)}>
+                      Aplicar a {selectedIds.size}
+                    </Button>
+                    <Button size="sm" variant="danger" isLoading={isRollCallSaving} onClick={() => void handleBatchRollCall(true)}>
+                      Borrar marcas
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </Card>
+
+          <Card className="flex-1 min-h-0 overflow-auto">
+            {rollCallWorkers.length === 0 ? (
+              <div className="p-10 text-center text-slate-400 text-sm">No hay trabajadores activos para los filtros seleccionados.</div>
+            ) : (
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 dark:bg-gray-900 text-xs uppercase font-bold text-slate-500 sticky top-0 z-10">
+                  <tr>
+                    {canEdit && <th className="p-3 w-10"></th>}
+                    <th className="p-3">Trabajador</th>
+                    <th className="p-3">Sección / Turno</th>
+                    <th className="p-3">Estado del {rollCallDate}</th>
+                    {canEdit && <th className="p-3">Marcación rápida</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
+                  {rollCallWorkers.map(worker => {
+                    const rec = attendance[worker.id]?.[rollCallDate];
+                    const conf = rec ? STATUS_CONFIG[rec.status] : null;
+                    return (
+                      <tr key={worker.id} className="hover:bg-slate-50/60 dark:hover:bg-gray-900/30">
+                        {canEdit && (
+                          <td className="p-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(worker.id)}
+                              onChange={() => toggleSelectWorker(worker.id)}
+                              aria-label={`Seleccionar a ${worker.name}`}
+                            />
+                          </td>
+                        )}
+                        <td className="p-3">
+                          <div className="font-bold text-slate-800 dark:text-white">{worker.name}</div>
+                          <div className="text-xs font-mono text-slate-400">{worker.rut}</div>
+                        </td>
+                        <td className="p-3">
+                          <Badge>{worker.section}</Badge>
+                          <span className="ml-1.5 text-xs text-slate-500">{worker.shift}</span>
+                        </td>
+                        <td className="p-3">
+                          {conf ? (
+                            <div>
+                              <Badge className={`${conf.style.bg} ${conf.style.text}`}>{conf.label}</Badge>
+                              {rec?.comment && <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[200px]">{rec.comment}</p>}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400 italic">Sin registro</span>
+                          )}
+                        </td>
+                        {canEdit && (
+                          <td className="p-3">
+                            <div className="flex flex-wrap gap-1">
+                              {QUICK_PILLS.map(pill => {
+                                const active = rec?.status === pill.status;
+                                const pConf = STATUS_CONFIG[pill.status];
+                                return (
+                                  <button
+                                    key={pill.code}
+                                    type="button"
+                                    title={pill.label}
+                                    disabled={isRollCallSaving}
+                                    onClick={() => void handleQuickMark(worker.id, pill.status)}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-black border transition-all ${active ? `${pConf.style.bg} ${pConf.style.text} ${pConf.style.border} ring-1 ring-indigo-500` : 'border-slate-200 dark:border-gray-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-gray-700'}`}
+                                  >
+                                    {pill.code}
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => openModal(rollCallDate, worker.id)}
+                                className="px-2 py-1 rounded-lg text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-900/30"
+                              >
+                                Detalle
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </Card>
+        </div>
       ) : (
       <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
       <Card className="w-full lg:w-80 flex flex-col overflow-hidden h-full border-none shadow-lg shrink-0">
@@ -321,7 +696,7 @@ export const AttendanceCalendar = () => {
       <BaseModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={`Registro: ${selectedDate ?? ''}`}
+        title={`Registro: ${modalWorker?.name ?? ''} · ${selectedDate ?? ''}`}
         footer={
           <div className="flex justify-between w-full">
             <Button
@@ -332,12 +707,12 @@ export const AttendanceCalendar = () => {
                 setPendingConfirmation({
                   isOpen: true,
                   title: 'Eliminar registro',
-                  message: `¿Borrar el registro del ${selectedDate} para ${selectedWorker?.name}?`,
+                  message: `¿Borrar el registro del ${selectedDate} para ${modalWorker?.name}?`,
                   type: 'danger',
                   action: () => executeSave(null, ''),
                 });
               }}
-              disabled={!currentRecord || isSaving}
+              disabled={!currentRecord || isSaving || useRange}
             >
               Borrar
             </Button>
@@ -370,7 +745,40 @@ export const AttendanceCalendar = () => {
             })}
           </div>
 
-          <div className="pt-2">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-gray-900/50 border border-slate-200 dark:border-gray-700 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-gray-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useRange}
+                onChange={e => setUseRange(e.target.checked)}
+              />
+              Aplicar a un rango de fechas (vacaciones, licencias, permisos)
+            </label>
+            {useRange && (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                  Hasta:
+                  <input
+                    type="date"
+                    min={selectedDate ?? undefined}
+                    value={rangeEndDate}
+                    onChange={e => setRangeEndDate(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white text-xs"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipOffDays}
+                    onChange={e => setSkipOffDays(e.target.checked)}
+                  />
+                  Omitir fines de semana y feriados
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="pt-1">
             <label htmlFor="attendance-comment" className="text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1 block">Observación</label>
             <textarea
               id="attendance-comment"

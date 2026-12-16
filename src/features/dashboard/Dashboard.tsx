@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Card, Icon, Button, Badge, Toast } from '../../components/common/UiComponents';
+import { STATUS_CONFIG } from '../../config/appConfig';
 import { formatDateKey } from '../../utils/dateUtils';
 import { generatePDFReport } from '../../services/pdfExportService';
 import { logEvent } from '../../utils/logger';
@@ -11,6 +12,12 @@ import {
 } from '../../utils/statsUtils';
 import { useToast } from '../../hooks/useToast';
 
+const escapeCsv = (value: unknown): string => {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 export const Dashboard = () => {
   const { workers, attendance, user, sections } = useApp();
   const { toast, showToast, hideToast } = useToast();
@@ -19,7 +26,16 @@ export const Dashboard = () => {
   const todayKey = useMemo(() => formatDateKey(new Date()), []);
 
   // Cálculo diario optimizado con filtro de sección
-  const { stats: dailyStats, sections: sectionStats, criticalWorkers, isDayHoliday } = useMemo(() => {
+  const {
+    stats: dailyStats,
+    sections: sectionStats,
+    criticalWorkers,
+    unmarkedWorkers,
+    unmarkedCount,
+    unjustifiedAbsentCount,
+    punctualityRate,
+    isDayHoliday,
+  } = useMemo(() => {
     return calculateDailyOverview(workers, attendance, todayKey, sectionFilter);
   }, [workers, attendance, todayKey, sectionFilter]);
 
@@ -47,6 +63,34 @@ export const Dashboard = () => {
       }
   };
 
+  const handleExportCSV = () => {
+    const active = workers
+      .filter(w => w.active && (!sectionFilter || w.section === sectionFilter))
+      .sort((a, b) => a.section.localeCompare(b.section, 'es') || a.name.localeCompare(b.name, 'es'));
+    const header = 'RUT,Trabajador,Sección,Turno,Fecha,Estado,Observación';
+    const lines = active.map(w => {
+      const rec = attendance[w.id]?.[todayKey];
+      const label = rec ? (STATUS_CONFIG[rec.status]?.label ?? rec.status) : 'Sin registro';
+      return [
+        escapeCsv(w.rut),
+        escapeCsv(w.name),
+        escapeCsv(w.section),
+        escapeCsv(w.shift),
+        todayKey,
+        escapeCsv(label),
+        escapeCsv(rec?.comment ?? ''),
+      ].join(',');
+    });
+    const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `Asistencia_${todayKey}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    showToast('Reporte CSV descargado', 'success');
+  };
+
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
        {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
@@ -69,18 +113,19 @@ export const Dashboard = () => {
                 <option value="">Todas las Secciones</option>
                 {sections.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
-              <Button onClick={() => void handleExportPDF()} icon="upload" className="shadow-lg shadow-indigo-500/20">Exportar</Button>
+              <Button variant="secondary" onClick={handleExportCSV} icon="list">CSV</Button>
+              <Button onClick={() => void handleExportPDF()} icon="upload" className="shadow-lg shadow-indigo-500/20">PDF</Button>
            </div>
        </div>
 
        {/* KPI Cards Row */}
-       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
            <Card className="p-5 border-l-4 border-indigo-500">
                <div className="flex justify-between items-start">
                    <div>
                        <p className="text-xs font-bold text-slate-400 uppercase">Dotación</p>
                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{dailyStats.totalWorkers}</h3>
-                       <span className="text-xs font-medium text-slate-500">Filtrado por sección</span>
+                       <span className="text-xs font-medium text-slate-500">{unmarkedCount} sin marcar hoy</span>
                    </div>
                    <Icon name="users" className="text-indigo-200 w-8 h-8" />
                </div>
@@ -90,7 +135,7 @@ export const Dashboard = () => {
                    <div>
                        <p className="text-xs font-bold text-slate-400 uppercase">Asistencia</p>
                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{dailyStats.attendanceRate}%</h3>
-                       <span className="text-xs font-bold text-emerald-600">{dailyStats.presentCount} Presentes</span>
+                       <span className="text-xs font-bold text-emerald-600">{dailyStats.presentCount} Presentes · Punt. {punctualityRate}%</span>
                    </div>
                    <Icon name="check" className="text-emerald-200 w-8 h-8" />
                </div>
@@ -110,9 +155,19 @@ export const Dashboard = () => {
                    <div>
                        <p className="text-xs font-bold text-slate-400 uppercase">Ausencias</p>
                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{dailyStats.absentCount}</h3>
-                       <span className="text-xs font-bold text-red-500">No Justificadas</span>
+                       <span className="text-xs font-bold text-red-500">{unjustifiedAbsentCount} Sin aviso (AS)</span>
                    </div>
                    <Icon name="bell" className="text-red-200 w-8 h-8" />
+               </div>
+           </Card>
+           <Card className="p-5 border-l-4 border-purple-500">
+               <div className="flex justify-between items-start">
+                   <div>
+                       <p className="text-xs font-bold text-slate-400 uppercase">Justificados</p>
+                       <h3 className="text-3xl font-black text-slate-800 dark:text-white">{dailyStats.workersOnLeave}</h3>
+                       <span className="text-xs font-medium text-purple-600">Lic. / Vac. / Perm.</span>
+                   </div>
+                   <Icon name="archive" className="text-purple-200 w-8 h-8" />
                </div>
            </Card>
        </div>
@@ -188,6 +243,23 @@ export const Dashboard = () => {
                            </div>
                        ))}
                        {topLateWorkers.length === 0 && <p className="text-center text-slate-400 py-2">Sin atrasos registrados</p>}
+                   </div>
+               </Card>
+
+               <Card title={`Sin Registro Hoy (${unmarkedCount})`}>
+                   <div className="p-4 space-y-2 max-h-60 overflow-y-auto custom-scrollbar">
+                       {unmarkedWorkers.slice(0, 12).map(w => (
+                           <div key={w.id} className="flex justify-between items-center text-xs p-2 rounded-lg bg-slate-50 dark:bg-gray-900/40">
+                               <span className="font-semibold text-slate-700 dark:text-gray-200 truncate">{w.name}</span>
+                               <Badge>{w.section}</Badge>
+                           </div>
+                       ))}
+                       {unmarkedWorkers.length === 0 && (
+                           <p className="text-center text-emerald-600 text-xs font-semibold py-2">Toda la dotación tiene registro hoy.</p>
+                       )}
+                       {unmarkedWorkers.length > 12 && (
+                           <p className="text-[11px] text-center text-slate-400">+{unmarkedWorkers.length - 12} más sin registro</p>
+                       )}
                    </div>
                </Card>
            </div>

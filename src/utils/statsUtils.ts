@@ -23,13 +23,16 @@ export const calculateDailyOverview = (
   let totalWorkers = 0;
   let presentCount = 0;
   let absentCount = 0;
+  let unjustifiedAbsentCount = 0;
   let justifiedCount = 0;
   let lateCount = 0;
+  let unmarkedCount = 0;
 
   const sectionMap: Record<string, { total: number; present: number }> = {};
 
   // Lista de trabajadores con novedades (Atrasos o Ausencias) para el dashboard
   const criticalWorkers: (Worker & { status: AttendanceStatus; statusLabel: string; category: string; time?: number })[] = [];
+  const unmarkedWorkers: Worker[] = [];
 
   // Single Pass Loop: Filtra y calcula en una sola pasada
   const len = workers.length;
@@ -70,6 +73,7 @@ export const calculateDailyOverview = (
             break;
           case 'ABSENT':
             absentCount++;
+            if (!record.comment?.trim()) unjustifiedAbsentCount++;
             criticalWorkers.push({ ...w, status: record.status, statusLabel: label, category, time: record.updatedAt });
             break;
           case 'JUSTIFIED':
@@ -77,6 +81,9 @@ export const calculateDailyOverview = (
             break;
         }
       }
+    } else {
+      unmarkedCount++;
+      unmarkedWorkers.push(w);
     }
   }
 
@@ -90,6 +97,9 @@ export const calculateDailyOverview = (
       attendanceRate = Math.round((presentCount / totalWorkers) * 100);
     }
   }
+
+  const onTimeCount = Math.max(0, presentCount - lateCount);
+  const punctualityRate = presentCount > 0 ? Math.round((onTimeCount / presentCount) * 100) : 100;
 
   const stats: KpiStats = {
     totalWorkers,
@@ -110,7 +120,17 @@ export const calculateDailyOverview = (
     }))
     .sort((a, b) => b.rate - a.rate);
 
-  return { stats, sections, criticalWorkers, isDayHoliday, isDayWeekend };
+  return {
+    stats,
+    sections,
+    criticalWorkers,
+    unmarkedWorkers,
+    unmarkedCount,
+    unjustifiedAbsentCount,
+    punctualityRate,
+    isDayHoliday,
+    isDayWeekend,
+  };
 };
 
 export const calculateWeeklyStats = (

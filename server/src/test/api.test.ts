@@ -388,4 +388,58 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json<{ applied: number; records: { status: string }[] }>().records[0].status).toBe('PRESENT');
   });
+
+  it('soporta CRUD completo: renombrar sección en cascada, lote de trabajadores, borrado masivo de asistencia y eliminar trabajador', async () => {
+    const headers = await authHeaders('ADMIN');
+    const secRes = await ctx.app.inject({ method: 'POST', url: '/api/sections', headers, payload: { name: 'Planta 1' } });
+    const secId = secRes.json<{ id: string }>().id;
+
+    const w1 = (await createWorker({ rut: '12.345.678-5', name: 'Uno Prueba', section: 'Planta 1' })).json<{ id: string }>();
+    const w2 = (await createWorker({ rut: '98.765.432-5', name: 'Dos Prueba', section: 'Planta 1' })).json<{ id: string }>();
+
+    // Renombrar sección debe actualizar trabajadores en cascada
+    const renamed = await ctx.app.inject({
+      method: 'PATCH', url: `/api/sections/${secId}`, headers, payload: { name: 'Planta Norte' },
+    });
+    expect(renamed.statusCode).toBe(200);
+    const w1After = await ctx.app.inject({ method: 'GET', url: `/api/workers/${w1.id}`, headers });
+    expect(w1After.json<{ section: string }>().section).toBe('Planta Norte');
+
+    // Actualización masiva de turno
+    const bulkUpd = await ctx.app.inject({
+      method: 'PATCH', url: '/api/workers/bulk', headers, payload: { ids: [w1.id, w2.id], shift: 'Tarde' },
+    });
+    expect(bulkUpd.statusCode).toBe(200);
+    expect(bulkUpd.json<{ updated: { shift: string }[] }>().updated.every(w => w.shift === 'Tarde')).toBe(true);
+
+    // Registro y borrado masivo de asistencia
+    await ctx.app.inject({
+      method: 'PUT', url: '/api/attendance/bulk', headers,
+      payload: {
+        records: [
+          { workerId: w1.id, dateKey: '2026-12-10', status: 'PRESENT' },
+          { workerId: w2.id, dateKey: '2026-12-10', status: 'ABSENT' },
+        ],
+      },
+    });
+    const bulkDel = await ctx.app.inject({
+      method: 'DELETE', url: '/api/attendance/bulk', headers,
+      payload: {
+        items: [
+          { workerId: w1.id, dateKey: '2026-12-10' },
+          { workerId: w2.id, dateKey: '2026-12-10' },
+        ],
+      },
+    });
+    expect(bulkDel.statusCode).toBe(200);
+    expect(bulkDel.json<{ deleted: number }>().deleted).toBe(2);
+
+    // Solo ADMIN puede eliminar trabajador definitivo
+    const supDel = await ctx.app.inject({ method: 'DELETE', url: `/api/workers/${w1.id}`, headers: await authHeaders('SUPERVISOR') });
+    expect(supDel.statusCode).toBe(403);
+    const admDel = await ctx.app.inject({ method: 'DELETE', url: `/api/workers/${w1.id}`, headers });
+    expect(admDel.statusCode).toBe(204);
+    const missing = await ctx.app.inject({ method: 'GET', url: `/api/workers/${w1.id}`, headers });
+    expect(missing.statusCode).toBe(404);
+  });
 });

@@ -16,6 +16,9 @@ const AttendanceCalendar = React.lazy(() =>
 const Dashboard = React.lazy(() =>
   import('./features/dashboard/Dashboard').then(m => ({ default: m.Dashboard }))
 );
+const DataCrudView = React.lazy(() =>
+  import('./features/crud/DataCrudView').then(m => ({ default: m.DataCrudView }))
+);
 
 const ViewLoader = () => (
   <div className="flex items-center justify-center h-64">
@@ -43,6 +46,7 @@ const AppContent = () => {
           {effectiveView === 'workers' && <SupervisorPanel key="workers" />}
           {effectiveView === 'attendance' && <AttendanceCalendar />}
           {effectiveView === 'imports' && <SupervisorPanel key="imports" initialTab="import" />}
+          {effectiveView === 'crud' && <DataCrudView />}
           {effectiveView === 'archive' && <SupervisorPanel key="archive" initialTab="archive" />}
         </Suspense>
       </ErrorBoundary>

@@ -5,10 +5,10 @@ import { requireRole } from '../../plugins/auth';
 import { notFound } from '../../plugins/errors';
 import { findWorkerById, findWorkerIdsIn } from '../workers/repository';
 import {
-  deleteAttendance, getAttendanceSummary, listAttendance, upsertAttendance, upsertAttendanceBulk,
+  deleteAttendance, deleteAttendanceBulk, getAttendanceSummary, listAttendance, upsertAttendance, upsertAttendanceBulk,
 } from './repository';
 import {
-  attendanceParamsSchema, attendanceSummaryQuerySchema, bulkUpsertAttendanceSchema,
+  attendanceParamsSchema, attendanceSummaryQuerySchema, bulkDeleteAttendanceSchema, bulkUpsertAttendanceSchema,
   listAttendanceQuerySchema, upsertAttendanceSchema,
 } from './schemas';
 
@@ -53,6 +53,12 @@ export const registerAttendanceRoutes = (app: FastifyInstance, db: AppDb): void 
       comment: body.comment,
       updatedBy: request.user?.username,
     });
+  });
+
+  app.delete('/api/attendance/bulk', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+    const { items } = bulkDeleteAttendanceSchema.parse(request.body);
+    const deleted = await db.transaction(tx => deleteAttendanceBulk(tx, items));
+    return { deleted };
   });
 
   app.delete('/api/attendance/:workerId/:dateKey', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {

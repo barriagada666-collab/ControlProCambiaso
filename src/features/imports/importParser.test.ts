@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { zipSync, strToU8 } from 'fflate';
+import readXlsxFile from 'read-excel-file/universal-single-thread';
 import { AttendanceStatus, Worker } from '../../types/domain';
 import {
-  NO_COLUMN, analyzeRows, buildImportComment, guessMapping, matchWorker, parseCsv,
-  parseExcelDate, parseStatus, prepareSheet, suggestMode,
+  NO_COLUMN, analyzeRows, buildImportComment, decodeCsvBytes, detectPeriodHint,
+  detectSectionHint, guessMapping, matchWorker, parseCsv, parseExcelDate, parseStatus,
+  prepareSheet, revalidateRows, suggestMode,
 } from './importParser';
 
 const worker = (overrides: Partial<Worker>): Worker => ({
@@ -220,5 +223,157 @@ describe('analyzeRows', () => {
       expect(result.wideFormat).toBe(true);
       expect(result.rows.map(r => r.dateKey)).toEqual(['2026-12-01', '2026-12-02', '2026-12-02']);
     }
+  });
+
+  it('decodifica CSV en UTF-8 y Windows-1252 (Excel español)', () => {
+    const utf8 = new TextEncoder().encode('Nombre,Sección\nMaría Pérez,Extrusión').buffer;
+    expect(decodeCsvBytes(utf8)).toContain('Extrusión');
+
+    // "Extrusión" en Windows-1252: ó = 0xF3
+    const win1252 = new Uint8Array([0x45, 0x78, 0x74, 0x72, 0x75, 0x73, 0x69, 0xF3, 0x6E]).buffer;
+    expect(decodeCsvBytes(win1252)).toBe('Extrusión');
+  });
+
+  it('detecta período en título y soporta planillas anchas con días numéricos 1..5', () => {
+    const matrix = [
+      ['CONTROL DE ASISTENCIA DICIEMBRE 2026', '', '', '', '', '', ''],
+      ['Nombre', 'RUT', '1', '2', '3', '4', '5'],
+      ['Juan Pérez', '12.345.678-5', 'P', 'A', 'AT', 'L', 'V'],
+    ];
+    const sheet = prepareSheet(matrix);
+    expect(sheet.periodHint).toEqual({ year: 2026, month: 12 });
+    expect(detectPeriodHint([['Planilla 02/2026']])).toEqual({ year: 2026, month: 2 });
+    const mapping = guessMapping(sheet.headers);
+    expect(suggestMode(mapping, sheet.headers, sheet.periodHint)).toBe('attendance');
+    const analysis = analyzeRows({
+      headers: sheet.headers,
+      rows: sheet.rows,
+      mapping,
+      mode: 'attendance',
+      workers,
+      headerRowIndex: sheet.headerRowIndex,
+      periodHint: sheet.periodHint,
+    });
+    expect(analysis.valid).toBe(5);
+    if (analysis.kind === 'attendance') {
+      expect(analysis.rows.map(r => r.dateKey)).toEqual([
+        '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05',
+      ]);
+    }
+  });
+
+  it('permite revalidar filas corregidas manualmente dentro de la app', () => {
+    const headers = ['Nombre', 'RUT', 'Fecha', 'Tipo', 'Observación'];
+    const rows = [['Juan Pérez', '99.999.999-9', '31/02/2026', 'Inventado', 'Llegó con certificado']];
+    const initial = analyzeRows({ headers, rows, mapping: guessMapping(headers), mode: 'attendance', workers });
+    expect(initial.error).toBe(1);
+    expect(initial.valid).toBe(0);
+
+    // El usuario edita la fila fallida en la interfaz: corrige RUT, fecha y estado.
+    const edited = initial.rows.map(r =>
+      r.kind === 'attendance'
+        ? { ...r, rawRut: '12.345.678-5', rawDate: '2026-12-10', rawStatus: 'Licencia' }
+        : r
+    );
+    const revalidated = revalidateRows(edited, 'attendance', workers);
+    expect(revalidated.valid).toBe(1);
+    expect(revalidated.error).toBe(0);
+    if (revalidated.kind === 'attendance') {
+      expect(revalidated.rows[0].workerId).toBe('1');
+      expect(revalidated.rows[0].rawComment).toBe('Llegó con certificado');
+    }
+  });
+
+  it('detecta NOMBRES + CODIGO con RUT, códigos extendidos (A/T, L/M, C/P, P/P, LIB) y conserva marcas de trabajadores nuevos', () => {
+    const matrix = [
+      ['ASISTENCIA SECCION EXTRUSION NOVIEMBRE 2026', '', '', '', '', '', ''],
+      ['', 'Año 2026', 'Mes : NOVIEMBRE', '', '', '', ''],
+      ['NOMBRES', 'CODIGO', 1, 2, 3, 4, 5],
+      ['J VILCHES FLORES', '13856514-9', 'LIB', 'P', 'A/T', 'L/M', 'C/P'],
+    ];
+    const sheet = prepareSheet(matrix, 'EXTRUSION NOVIEMBRE 2026');
+    expect(sheet.headerRowIndex).toBe(2);
+    expect(sheet.periodHint).toEqual({ year: 2026, month: 11 });
+    expect(sheet.sectionHint).toBe('Extrusion');
+
+    const mapping = guessMapping(sheet.headers, sheet.rows);
+    expect(mapping.name).toBe(0);
+    expect(mapping.rut).toBe(1);
+    expect(suggestMode(mapping, sheet.headers, sheet.periodHint)).toBe('attendance');
+
+    // Sin trabajador aún creado: conserva las 4 marcas (omitido LIB) para poder crear y revalidar.
+    const initial = analyzeRows({
+      headers: sheet.headers,
+      rows: sheet.rows,
+      mapping,
+      mode: 'attendance',
+      workers,
+      headerRowIndex: sheet.headerRowIndex,
+      periodHint: sheet.periodHint,
+    });
+    expect(initial.error).toBe(4);
+    expect(initial.valid).toBe(0);
+
+    const updatedWorkers = [...workers, worker({ id: '3', name: 'J VILCHES FLORES', rut: '13.856.514-9', section: 'Extrusion' })];
+    const revalidated = revalidateRows(initial.rows, 'attendance', updatedWorkers);
+    expect(revalidated.valid).toBe(4);
+    expect(revalidated.error).toBe(0);
+    if (revalidated.kind === 'attendance') {
+      expect(revalidated.rows.map(r => r.parsedStatus)).toEqual([
+        AttendanceStatus.PRESENT,
+        AttendanceStatus.LATE,
+        AttendanceStatus.LICENSE,
+        AttendanceStatus.PERMIT,
+      ]);
+    }
+  });
+
+  it('lee un libro .xlsx real mediante read-excel-file/universal-single-thread', async () => {
+    const xlsxBytes = zipSync({
+      '[Content_Types].xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        '</Types>'
+      ),
+      '_rels/.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+        '</Relationships>'
+      ),
+      'xl/workbook.xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+        '<sheets><sheet name="SELLADO" sheetId="1" r:id="rId1"/></sheets>' +
+        '</workbook>'
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+        '</Relationships>'
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        '<sheetData>' +
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>Nombre</t></is></c><c r="B1" t="inlineStr"><is><t>RUT</t></is></c></row>' +
+        '<row r="2"><c r="A2" t="inlineStr"><is><t>Ana Díaz</t></is></c><c r="B2" t="inlineStr"><is><t>11.111.111-1</t></is></c></row>' +
+        '</sheetData>' +
+        '</worksheet>'
+      ),
+    });
+    const sheets = await readXlsxFile(xlsxBytes);
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0].sheet).toBe('SELLADO');
+    expect(sheets[0].data).toEqual([
+      ['Nombre', 'RUT'],
+      ['Ana Díaz', '11.111.111-1'],
+    ]);
+    expect(detectSectionHint([], sheets[0].sheet)).toBe('Sellado');
   });
 });

@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../config/appConfig';
-import { AttendanceData, AttendanceRecord, AttendanceStatus, UserRole, Worker } from '../types/domain';
+import { AttendanceData, AttendanceRecord, AttendanceStatus, SectionItem, UserRole, Worker } from '../types/domain';
 import { logEvent } from '../utils/logger';
 
 export class ApiClientError extends Error {
@@ -138,6 +138,7 @@ export const devLoginApi = async (role: UserRole): Promise<{ token: string; user
 export const fetchInitialBackendData = async (token: string): Promise<{
   workers: Worker[];
   sections: string[];
+  sectionItems: SectionItem[];
   attendance: AttendanceData;
 }> => {
   const [sectionsList, firstWorkersPage, attendanceRows] = await Promise.all([
@@ -167,6 +168,7 @@ export const fetchInitialBackendData = async (token: string): Promise<{
   return {
     workers: allWorkers.map(toWorker),
     sections: sectionsList.map(s => s.name),
+    sectionItems: sectionsList.map(s => ({ id: s.id, name: s.name })),
     attendance,
   };
 };
@@ -253,13 +255,74 @@ export const toggleWorkerActiveApi = async (
   return toWorker(updated);
 };
 
-export const createSectionApi = async (token: string, name: string): Promise<string> => {
+export const createSectionApi = async (token: string, name: string): Promise<SectionItem> => {
   const created = await requestJson<ApiSectionDto>('/api/sections', {
     method: 'POST',
     token,
     body: JSON.stringify({ name }),
   });
-  return created.name;
+  return { id: created.id, name: created.name };
+};
+
+export const renameSectionApi = async (token: string, id: string, name: string): Promise<SectionItem> => {
+  const updated = await requestJson<ApiSectionDto>(`/api/sections/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify({ name }),
+  });
+  return { id: updated.id, name: updated.name };
+};
+
+export const deleteSectionApi = async (token: string, id: string): Promise<void> => {
+  await requestJson<void>(`/api/sections/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+};
+
+export const deleteWorkerApi = async (token: string, id: string): Promise<void> => {
+  await requestJson<void>(`/api/workers/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+};
+
+export const bulkUpdateWorkersApi = async (
+  token: string,
+  ids: string[],
+  patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
+): Promise<Worker[]> => {
+  const updatedAll: Worker[] = [];
+  for (const batch of chunkArray(ids, 500)) {
+    const res = await requestJson<{ updated: ApiWorkerDto[] }>('/api/workers/bulk', {
+      method: 'PATCH',
+      token,
+      body: JSON.stringify({ ids: batch, ...patch }),
+    });
+    updatedAll.push(...res.updated.map(toWorker));
+  }
+  return updatedAll;
+};
+
+export const bulkDeleteAttendanceApi = async (
+  token: string,
+  items: { workerId: string; dateKey: string }[]
+): Promise<number> => {
+  let deletedTotal = 0;
+  for (const batch of chunkArray(items, 1000)) {
+    const res = await requestJson<{ deleted: number }>('/api/attendance/bulk', {
+      method: 'DELETE',
+      token,
+      body: JSON.stringify({ items: batch }),
+    });
+    deletedTotal += res.deleted;
+  }
+  return deletedTotal;
+};
+
+export const fetchSectionsApi = async (token: string): Promise<SectionItem[]> => {
+  const list = await requestJson<ApiSectionDto[]>('/api/sections', { token });
+  return list.map(s => ({ id: s.id, name: s.name }));
 };
 
 export const upsertAttendanceApi = async (

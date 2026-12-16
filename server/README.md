@@ -55,15 +55,19 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`.
 | GET | `/api/workers/:id` | todos | Detalle |
 | POST | `/api/workers` | Admin, Supervisor | Crear (valida RUT y duplicados) |
 | POST | `/api/workers/bulk` | Admin, Supervisor | Importación masiva transaccional (hasta 2.000) |
+| PATCH | `/api/workers/bulk` | Admin, Supervisor | Actualización masiva de sección, turno o estado (hasta 500) |
 | PATCH | `/api/workers/:id` | Admin, Supervisor | Actualizar |
+| DELETE | `/api/workers/:id` | Admin | Eliminar trabajador definitivamente (cascada asistencia) |
 | POST | `/api/workers/:id/archive` | Admin, Supervisor | Archivar |
 | POST | `/api/workers/:id/restore` | Admin, Supervisor | Restaurar |
 | GET | `/api/sections` | todos | Secciones |
 | POST | `/api/sections` | Admin, Supervisor | Crear sección |
+| PATCH | `/api/sections/:id` | Admin, Supervisor | Renombrar sección (cascada en trabajadores) |
 | DELETE | `/api/sections/:id` | Admin | Eliminar si no está en uso |
 | GET | `/api/attendance?from=&to=&workerId=` | todos | Registros por rango |
 | GET | `/api/attendance/summary?date=` | todos | KPIs del día |
 | PUT | `/api/attendance/bulk` | Admin, Supervisor | Registro masivo transaccional (hasta 5.000) |
+| DELETE | `/api/attendance/bulk` | Admin, Supervisor | Borrado masivo transaccional (hasta 2.000) |
 | PUT | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Crear/actualizar marca |
 | DELETE | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Borrar marca |
 

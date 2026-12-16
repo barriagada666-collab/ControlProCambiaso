@@ -2,7 +2,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import { sections, type SectionRow } from '../../db/schema';
 
-type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'delete'>;
+type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
 export const listSections = async (db: DbExecutor): Promise<SectionRow[]> =>
   db.select().from(sections).orderBy(asc(sections.name));
@@ -37,6 +37,15 @@ export const ensureSection = async (db: DbExecutor, name: string): Promise<strin
   await db.insert(sections).values({ name: trimmed }).onConflictDoNothing();
   const created = await findSectionByName(db, trimmed);
   return created?.name ?? trimmed;
+};
+
+export const updateSectionName = async (db: DbExecutor, id: string, name: string): Promise<SectionRow | undefined> => {
+  const [row] = await db
+    .update(sections)
+    .set({ name: name.trim() })
+    .where(eq(sections.id, id))
+    .returning();
+  return row;
 };
 
 export const deleteSection = async (db: DbExecutor, id: string): Promise<SectionRow | undefined> => {

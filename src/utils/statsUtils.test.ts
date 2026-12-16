@@ -39,6 +39,9 @@ describe('statsUtils', () => {
     expect(result.stats.totalWorkers).toBe(3);
     expect(result.stats.presentCount).toBe(1);
     expect(result.stats.absentCount).toBe(1);
+    expect(result.unmarkedCount).toBe(1);
+    expect(result.unjustifiedAbsentCount).toBe(1);
+    expect(result.punctualityRate).toBe(100);
     expect(result.stats.attendanceRate).toBe(33);
     expect(result.isDayWeekend).toBe(false); // lunes: regresión del bug UTC
     expect(result.criticalWorkers).toHaveLength(1);

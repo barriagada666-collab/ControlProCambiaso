@@ -109,5 +109,6 @@ export const APP_ROUTES = [
   { path: 'workers', label: 'Personal', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'users' },
   { path: 'attendance', label: 'Asistencia', roles: [UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.VIEWER], icon: 'check' },
   { path: 'imports', label: 'Importar', roles: [UserRole.ADMIN], icon: 'upload' },
+  { path: 'crud', label: 'Gestión CRUD', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'grid' },
   { path: 'archive', label: 'Archivo', roles: [UserRole.ADMIN, UserRole.SUPERVISOR], icon: 'archive' },
 ];

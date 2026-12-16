@@ -3,7 +3,7 @@ import type { AppDb } from '../../db/client';
 import { workers, type NewWorkerRow, type WorkerRow } from '../../db/schema';
 import type { ListWorkersQuery } from './schemas';
 
-type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update'>;
+type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
 export interface PaginatedWorkers {
   data: WorkerRow[];
@@ -102,6 +102,24 @@ export const setWorkerActive = async (db: DbExecutor, id: string, active: boolea
     .set({ active, updatedAt: new Date() })
     .where(eq(workers.id, id))
     .returning();
+  return row;
+};
+
+export const bulkUpdateWorkers = async (
+  db: DbExecutor,
+  ids: string[],
+  patch: Partial<Pick<NewWorkerRow, 'section' | 'shift' | 'active'>>
+): Promise<WorkerRow[]> => {
+  if (ids.length === 0) return [];
+  return db
+    .update(workers)
+    .set({ ...patch, updatedAt: new Date() })
+    .where(inArray(workers.id, ids))
+    .returning();
+};
+
+export const deleteWorker = async (db: DbExecutor, id: string): Promise<WorkerRow | undefined> => {
+  const [row] = await db.delete(workers).where(eq(workers.id, id)).returning();
   return row;
 };
 

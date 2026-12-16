@@ -3,9 +3,14 @@ import { AttendanceStatus, UserRole } from '../types/domain';
 import {
   ApiClientError,
   bulkCreateWorkersApi,
+  bulkDeleteAttendanceApi,
+  bulkUpdateWorkersApi,
   bulkUpsertAttendanceApi,
   checkBackendHealth,
+  deleteSectionApi,
+  deleteWorkerApi,
   devLoginApi,
+  renameSectionApi,
   upsertAttendanceApi,
 } from './apiClient';
 
@@ -124,5 +129,38 @@ describe('apiClient', () => {
     await expect(upsertAttendanceApi('tok', 'w1', '2026-12-10', AttendanceStatus.PRESENT)).rejects.toBeInstanceOf(
       ApiClientError
     );
+  });
+
+  it('ejecuta operaciones CRUD de secciones, trabajadores en lote y borrado masivo de asistencia', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/sections/sec-1') && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ id: 'sec-1', name: 'Nueva' }), { status: 200 });
+      }
+      if (url.endsWith('/api/sections/sec-1') && init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/api/workers/w1') && init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/api/workers/bulk') && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ updated: [] }), { status: 200 });
+      }
+      if (url.endsWith('/api/attendance/bulk') && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ deleted: 2 }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await renameSectionApi('tok', 'sec-1', 'Nueva')).toEqual({ id: 'sec-1', name: 'Nueva' });
+    await deleteSectionApi('tok', 'sec-1');
+    await deleteWorkerApi('tok', 'w1');
+    expect(await bulkUpdateWorkersApi('tok', ['w1'], { shift: 'Tarde' })).toEqual([]);
+    expect(
+      await bulkDeleteAttendanceApi('tok', [
+        { workerId: 'w1', dateKey: '2026-12-10' },
+        { workerId: 'w2', dateKey: '2026-12-10' },
+      ])
+    ).toBe(2);
   });
 });

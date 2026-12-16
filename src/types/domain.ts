@@ -52,6 +52,11 @@ export interface User {
   avatar?: string;
 }
 
+export interface SectionItem {
+  id: string;
+  name: string;
+}
+
 export interface SystemAlert {
   id: string;
   type: 'warning' | 'info' | 'danger' | 'success';

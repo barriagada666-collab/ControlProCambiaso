@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gte, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import { attendanceRecords, workers, type AttendanceRow } from '../../db/schema';
 import { ATTENDANCE_STATUSES, type AttendanceStatus } from '../../domain/attendance';
@@ -113,6 +113,25 @@ export const deleteAttendance = async (db: DbExecutor, workerId: string, dateKey
     .where(and(eq(attendanceRecords.workerId, workerId), eq(attendanceRecords.dateKey, dateKey)))
     .returning();
   return row;
+};
+
+export const deleteAttendanceBulk = async (
+  db: DbExecutor,
+  items: { workerId: string; dateKey: string }[]
+): Promise<number> => {
+  if (items.length === 0) return 0;
+  let deleted = 0;
+  // Agrupar en bloques para mantener SQL parametrizado acotado.
+  for (let i = 0; i < items.length; i += 250) {
+    const chunk = items.slice(i, i + 250);
+    const conditions = chunk.map(item =>
+      and(eq(attendanceRecords.workerId, item.workerId), eq(attendanceRecords.dateKey, item.dateKey))
+    );
+    const where = conditions.length === 1 ? conditions[0] : or(...conditions);
+    const rows = await db.delete(attendanceRecords).where(where).returning({ id: attendanceRecords.id });
+    deleted += rows.length;
+  }
+  return deleted;
 };
 
 export const getAttendanceSummary = async (db: AppDb, dateKey: string): Promise<AttendanceSummary> => {

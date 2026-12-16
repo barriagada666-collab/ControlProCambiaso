@@ -12,22 +12,17 @@ marcar asistencia/ausencias, importar planillas y exportar reportes PDF.
 ## Características
 
 - **Roles**: Administrador, Supervisor y Visualizador, con rutas y acciones por permiso.
-- **Personal**: alta, edición, archivado/restauración, búsqueda sin acentos, foto
-  comprimida antes de guardarse.
-- **Asistencia**: calendario mensual con presente, ausente, atraso, licencia,
-  vacaciones y permiso; comentarios obligatorios en casos justificados y
-  confirmación al sobrescribir o borrar.
-- **Carta Gantt mensual**: trabajadores agrupados por sección con los días del
-  mes (día y número) y los tipos `AS` ausencia sin aviso, `AC` ausencia con
-  aviso, `V` vacaciones, `PP` presente con permiso, `AT` atrasado,
-  `PE` permiso especial y `L` licencia.
-- **Importación inteligente** de Excel (`.xlsx`) y CSV (`.csv`):
-  - Detecta la fila de encabezados aunque el archivo traiga títulos arriba.
-  - Reconoce columnas de nombre, RUT, sección, fecha y tipo de ausencia.
-  - Soporta formato largo (una fila por marca) y ancho (una columna por día).
-  - Fechas en múltiples formatos (serial de Excel, ISO, dd/mm/aaaa, meses en español).
-  - Coincidencia de trabajadores por RUT, nombre exacto o similitud por tokens sin ambigüedades.
-  - Valida RUT, evita duplicados y genera un log de errores descargable (con protección CSV).
+- **Dashboard y analítica diaria**: KPIs de dotación, asistencia/puntualidad, atrasos, ausencias (incluyendo desglose `AS` sin aviso), cola de **Sin Registro Hoy** y exportación a PDF y CSV.
+- **Personal**: alta, edición, archivado/restauración, búsqueda sin acentos, foto comprimida antes de guardarse.
+- **Asistencia y Carta Gantt interactiva**:
+  - Calendario mensual, vista de **Pase de lista (Lote)** con selección múltiple y registro rápido (`P`, `AT`, `AS`, `L`, `V`, `PE`), y registro por **rango de fechas** (opcional omitir fines de semana/feriados).
+  - **Carta Gantt mensual** interactiva (celdas editables por clic), resumen mensual por trabajador (`P`, `AT`, `AUS`, `JUS`) y exportación CSV.
+  - Comentarios obligatorios en casos justificados y confirmación al sobrescribir o borrar.
+- **Importación inteligente y editor de no importados** (`.xlsx` multi-hoja y `.csv` UTF-8/Windows-1252):
+  - Detecta la fila de encabezados, período (mes/año en títulos o nombre de hoja) y sección sugerida.
+  - Soporta columnas de trabajador extendidas (Cargo, Turno, Fecha ingreso), RUT/Código, formato largo y ancho (`1..31`), y códigos de planilla (`PP`/`P/P`, `AS`, `AC`, `AT`/`A/T`, `PE`/`C/P`, `L`/`L/M`, `V`, `C/T`, `PC`, omitiendo días `LIB`).
+  - **Edición en línea** de filas inválidas, creación rápida de trabajadores faltantes con revalidación automática y bandeja persistente **Registros no importados** para corregir y reintentar sin perder datos.
+- **Menú CRUD integral (`Gestión CRUD`)**: administración centralizada de Trabajadores (CRUD + cambios masivos de sección/turno/estado + borrado definitivo Admin + carga demo), Secciones (crear, renombrar con cascada y eliminar), Asistencias (CRUD, filtro por rango, borrado masivo y CSV) y cola de No importados.
 - **Persistencia dual (API PostgreSQL / Local)**:
   - Cuando la API en `server/` está disponible (proxy `/api` en Vite o Caddy), autentica con JWT y persiste en PostgreSQL de forma transaccional (incluidos lotes masivos).
   - Si se ejecuta sin backend, funciona automáticamente con `localStorage` validado.

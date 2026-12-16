@@ -5,11 +5,12 @@ import { requireRole } from '../../plugins/auth';
 import { conflict, notFound } from '../../plugins/errors';
 import { ensureSection } from '../sections/repository';
 import {
-  createWorker, createWorkersBulk, findByRut, findExistingRutsIn, findWorkerById, listWorkers,
-  setWorkerActive, updateWorker,
+  bulkUpdateWorkers, createWorker, createWorkersBulk, deleteWorker, findByRut, findExistingRutsIn,
+  findWorkerById, listWorkers, setWorkerActive, updateWorker,
 } from './repository';
 import {
-  bulkCreateWorkersSchema, createWorkerSchema, listWorkersQuerySchema, updateWorkerSchema, workerIdParamsSchema,
+  bulkCreateWorkersSchema, bulkUpdateWorkersSchema, createWorkerSchema, listWorkersQuerySchema,
+  updateWorkerSchema, workerIdParamsSchema,
 } from './schemas';
 
 export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
@@ -126,5 +127,24 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
     const worker = await setWorkerActive(db, id, true);
     if (!worker) throw notFound('Trabajador no encontrado.');
     return worker;
+  });
+
+  app.patch('/api/workers/bulk', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+    const input = bulkUpdateWorkersSchema.parse(request.body);
+    const updated = await db.transaction(async tx => {
+      const patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean } = {};
+      if (input.section !== undefined) patch.section = await ensureSection(tx, input.section);
+      if (input.shift !== undefined) patch.shift = input.shift;
+      if (input.active !== undefined) patch.active = input.active;
+      return bulkUpdateWorkers(tx, input.ids, patch);
+    });
+    return { updated };
+  });
+
+  app.delete('/api/workers/:id', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
+    const { id } = workerIdParamsSchema.parse(request.params);
+    const deleted = await deleteWorker(db, id);
+    if (!deleted) throw notFound('Trabajador no encontrado.');
+    return reply.code(204).send();
   });
 };
