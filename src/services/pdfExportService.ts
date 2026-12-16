@@ -1,10 +1,8 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { Worker, AttendanceData } from '../types/domain';
 import { STATUS_CONFIG, APP_CONFIG } from '../config/appConfig';
 import { formatDateKey, isHoliday } from '../utils/dateUtils';
 
-export const generatePDFReport = (
+export const generatePDFReport = async (
     workers: Worker[], 
     attendance: AttendanceData, 
     title: string, 
@@ -12,6 +10,10 @@ export const generatePDFReport = (
     user: string,
     sectionFilter: string | null = null
 ) => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF();
 
     const companyName = APP_CONFIG.brandName;

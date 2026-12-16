@@ -6,6 +6,9 @@ import { runMigrations } from './db/migrate';
 import * as schema from './db/schema';
 import { buildApp } from './app';
 import type { AppDb } from './db/client';
+import { ensureSection } from './modules/sections/repository';
+
+const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
 
 /**
  * Modo desarrollo sin Docker ni PostgreSQL: levanta la API con PGlite
@@ -29,7 +32,9 @@ await runMigrations({
 }, fileURLToPath(new URL('../drizzle', import.meta.url)));
 
 const db = drizzle(client, { schema });
-const app = await buildApp({ db: db as unknown as AppDb, config, logger: true });
+const typedDb = db as unknown as AppDb;
+for (const section of DEFAULT_SECTIONS) await ensureSection(typedDb, section);
+const app = await buildApp({ db: typedDb, config, logger: true });
 
 const shutdown = async (): Promise<void> => {
   await app.close();

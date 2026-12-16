@@ -88,7 +88,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        <div className="flex items-center gap-2 sm:gap-4">
           <span
             title={backendMode === 'api' ? 'Conectado a PostgreSQL vía API' : 'Almacenamiento local del navegador'}
-            className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${backendMode === 'api' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-gray-800 dark:text-gray-400'}`}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${backendMode === 'api' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-gray-800 dark:text-gray-400'}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${backendMode === 'api' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
             {backendMode === 'api' ? 'API DB' : 'Local'}

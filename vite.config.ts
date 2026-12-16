@@ -1,7 +1,20 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:3001';
+const OPTIONAL_PDF_DEPS = new Set(['canvg', 'html2canvas', 'dompurify']);
+
+// En modo dev, vite:import-analysis falla sobre imports dinámicos opcionales de jsPDF que no están instalados.
+const stubOptionalPdfDeps = (): Plugin => ({
+	name: 'stub-optional-pdf-deps',
+	apply: 'serve',
+	resolveId(id) {
+		if (OPTIONAL_PDF_DEPS.has(id)) return `\0virtual:${id}`;
+	},
+	load(id) {
+		if (id.startsWith('\0virtual:')) return 'export default {};';
+	},
+});
 
 export default defineConfig({
 	server: {
@@ -24,5 +37,5 @@ export default defineConfig({
 			external: ['canvg', 'html2canvas', 'dompurify'],
 		},
 	},
-	plugins: [react()],
+	plugins: [react(), stubOptionalPdfDeps()],
 });

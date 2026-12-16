@@ -31,9 +31,9 @@ export const Dashboard = () => {
     return calculateTopLateWorkers(workers, attendance, sectionFilter);
   }, [workers, attendance, sectionFilter]);
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
       try {
-          generatePDFReport(
+          await generatePDFReport(
               workers,
               attendance, 
               'Reporte Diario de Asistencia', 
@@ -69,7 +69,7 @@ export const Dashboard = () => {
                 <option value="">Todas las Secciones</option>
                 {sections.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
-              <Button onClick={handleExportPDF} icon="upload" className="shadow-lg shadow-indigo-500/20">Exportar</Button>
+              <Button onClick={() => void handleExportPDF()} icon="upload" className="shadow-lg shadow-indigo-500/20">Exportar</Button>
            </div>
        </div>
 
