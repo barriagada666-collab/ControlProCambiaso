@@ -3,6 +3,8 @@ import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types/domain';
 import { APP_CONFIG } from '../../config/appConfig';
 import { Button, Card, Icon } from '../../components/common/UiComponents';
+import { BrandLogo } from '../../components/common/BrandLogo';
+import cambiasoBanner from '../../assets/branding/cambiaso-industrial-banner.jpg';
 
 export const LoginPage = () => {
   const { login, loginWithToken } = useApp();
@@ -40,14 +42,57 @@ export const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-slate-100 via-indigo-50 to-slate-200 dark:from-gray-900 dark:via-gray-900 dark:to-gray-800 flex items-center justify-center p-4 font-sans">
-       <Card className="w-full max-w-md overflow-hidden shadow-2xl border-0 animate-fadeIn">
-          <div className="p-10 pb-8 text-center bg-white dark:bg-gray-800 relative">
-             <h2 className="text-3xl font-black text-slate-800 dark:text-white tracking-tight">Bienvenido</h2>
-             <p className="text-slate-500 dark:text-gray-400 mt-2 text-sm font-medium">Sistema de Control de Asistencia Corporativo</p>
+    <div
+      className="min-h-screen flex items-center justify-center p-4 font-sans"
+      style={{
+        background: 'linear-gradient(135deg, #082840 0%, #025e87 48%, #f0f8f9 100%)',
+      }}
+    >
+       <Card className="w-full max-w-4xl overflow-hidden shadow-2xl border border-slate-200/30 animate-fadeIn grid grid-cols-1 lg:grid-cols-12">
+          {/* Panel visual corporativo Cambiaso */}
+          <div
+            className="lg:col-span-5 relative flex flex-col justify-between p-8 text-white min-h-[220px]"
+            style={{ backgroundColor: '#082840' }}
+          >
+            <img
+              src={cambiasoBanner}
+              alt="Cambiaso División Mantención Industrial Placilla Valparaíso"
+              className="absolute inset-0 w-full h-full object-cover object-left opacity-45"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background: 'linear-gradient(180deg, rgba(8,40,64,0.88) 0%, rgba(2,94,135,0.68) 65%, rgba(8,40,64,0.94) 100%)',
+              }}
+            />
+            <div className="relative z-10">
+              <BrandLogo />
+            </div>
+            <div className="relative z-10 mt-8 pt-4 border-t" style={{ borderColor: 'rgba(200,168,120,0.4)' }}>
+              <p className="text-xs font-black uppercase tracking-[0.18em]" style={{ color: '#c8a878' }}>
+                Cambiaso S.A.C. · Desde 1875
+              </p>
+              <p className="text-sm font-bold text-white/90 mt-1">
+                Control Integral de Asistencia y Gestión Operativa de Personal
+              </p>
+              <p className="text-[11px] text-slate-300 mt-1">
+                División Industrial · Placilla, Valparaíso
+              </p>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 flex flex-col justify-between bg-white dark:bg-gray-800">
+          <div className="p-8 pb-4 text-left bg-white dark:bg-gray-800 relative border-b border-slate-100 dark:border-gray-700">
+             <span className="inline-block text-[10px] font-black uppercase tracking-[0.2em] px-2.5 py-1 rounded-full mb-2" style={{ backgroundColor: '#f0f8f9', color: '#025e87' }}>
+               Portal Corporativo
+             </span>
+             <h2 className="text-2xl font-black text-slate-800 dark:text-white tracking-tight">
+               Iniciar Sesión
+             </h2>
+             <p className="text-slate-500 dark:text-gray-400 mt-1 text-sm font-medium">Selecciona tu perfil operativo o ingresa con token institucional</p>
           </div>
           
-          <div className="p-8 pt-4 space-y-4 bg-slate-50 dark:bg-gray-900/50">
+          <div className="p-8 pt-5 space-y-4 bg-slate-50/70 dark:bg-gray-900/50 flex-1">
              {authError && (
                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
                  {authError}
@@ -127,8 +172,9 @@ export const LoginPage = () => {
              )}
           </div>
           
-          <div className="p-5 text-center border-t border-slate-100 dark:border-gray-800 bg-white dark:bg-gray-800">
-              <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest opacity-70">Powered by {APP_CONFIG.brandName}</p>
+          <div className="p-4 text-center border-t border-slate-100 dark:border-gray-800 bg-white dark:bg-gray-800">
+              <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest opacity-80">{APP_CONFIG.brandName} · Desde 1875</p>
+          </div>
           </div>
        </Card>
     </div>

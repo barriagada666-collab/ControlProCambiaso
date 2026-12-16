@@ -29,7 +29,7 @@ const testAiSchema = z.object({
   apiKey: z.string().trim().min(6).max(512).optional(),
   model: z.string().trim().min(3).max(80).optional(),
   endpointUrl: z.string().trim().url().max(255).optional(),
-  timeoutMs: z.number().int().min(100).max(60_000).optional(),
+  timeoutMs: z.number().int().min(100).max(90_000).optional(),
 }).strict().default({});
 
 const parseAiSchema = z.object({
@@ -37,7 +37,7 @@ const parseAiSchema = z.object({
   sourceType: z.string().trim().max(30).default('OUTLOOK_TEXT'),
   sourceName: z.string().trim().max(200).default('Pegado Outlook'),
   referenceYear: z.number().int().min(2000).max(2100).optional(),
-  timeoutMs: z.number().int().min(200).max(90_000).optional(),
+  timeoutMs: z.number().int().min(200).max(120_000).optional(),
 }).strict();
 
 const resolveMasterSecret = (config: AppConfig): string =>

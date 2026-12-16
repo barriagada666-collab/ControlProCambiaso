@@ -40,7 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
   }, []);
 
   return (
-    <header className="h-20 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-slate-200 dark:border-gray-800 flex items-center justify-between px-6 sticky top-0 z-30 shrink-0 transition-colors">
+    <header className="h-20 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-slate-200 dark:border-gray-800 flex items-center justify-between gap-3 px-4 md:px-6 sticky top-0 z-30 shrink-0 transition-colors">
        {/* Mobile Menu Toggle & Title */}
        <div className="md:hidden flex items-center gap-4">
           <button onClick={onMenuClick} className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg transition-colors">
@@ -50,8 +50,8 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        </div>
        
        {/* Desktop Breadcrumbs */}
-       <div className="hidden md:flex flex-col justify-center">
-          <nav className="flex items-center text-xs font-bold text-slate-400 mb-1 space-x-2">
+       <div className="hidden md:flex flex-col justify-center min-w-0 flex-1">
+          <nav className="flex items-center text-xs font-bold text-slate-400 mb-1 space-x-1.5 whitespace-nowrap overflow-hidden">
              <button
                type="button"
                onClick={breadcrumbs[0]?.onClick}
@@ -85,10 +85,10 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        </div>
        
        {/* Right Actions Area */}
-       <div className="flex items-center gap-2 sm:gap-4">
+       <div className="flex items-center gap-2 lg:gap-3 shrink-0">
           <span
             title={backendMode === 'api' ? 'Conectado a PostgreSQL vía API' : 'Almacenamiento local del navegador'}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${backendMode === 'api' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-gray-800 dark:text-gray-400'}`}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0 ${backendMode === 'api' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-gray-800 dark:text-gray-400'}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${backendMode === 'api' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
             {backendMode === 'api' ? 'API DB' : 'Local'}
@@ -163,7 +163,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                 aria-haspopup="menu"
                 aria-expanded={showProfileMenu}
               >
-                  <div className="text-right hidden sm:block">
+                  <div className="text-right hidden lg:block">
                       <p className="text-xs font-bold text-slate-800 dark:text-white group-hover:text-indigo-600 transition-colors">{user?.name}</p>
                       <div className="flex justify-end">
                         <span className="text-[10px] text-slate-500 uppercase tracking-wide font-semibold bg-slate-100 dark:bg-gray-800 px-1.5 py-0.5 rounded-md group-hover:bg-indigo-50 dark:group-hover:bg-indigo-900/20 transition-colors">
@@ -172,7 +172,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                       </div>
                   </div>
                   <div className="relative">
-                    <div className="w-10 h-10 rounded-full bg-linear-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold border-2 border-white dark:border-gray-700 shadow-md group-hover:scale-105 transition-transform duration-200 group-hover:shadow-indigo-500/30 overflow-hidden">
+                    <div className="w-10 h-10 rounded-full bg-linear-to-tr from-indigo-600 to-indigo-800 text-white flex items-center justify-center font-bold border-2 border-white dark:border-gray-700 shadow-md group-hover:scale-105 transition-transform duration-200 group-hover:shadow-indigo-500/30 overflow-hidden">
                         {user?.avatar ? (
                           <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
                         ) : (
@@ -189,7 +189,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                    <div className="fixed inset-0 z-10" onClick={() => setShowProfileMenu(false)}></div>
                    <div className="absolute right-0 mt-4 w-60 bg-white dark:bg-gray-800 rounded-2xl shadow-xl shadow-slate-200/50 dark:shadow-black/50 border border-slate-100 dark:border-gray-700 z-20 overflow-hidden animate-fadeIn origin-top-right transform">
                        <div className="p-5 border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/50 text-center">
-                           <div className="w-16 h-16 rounded-full bg-linear-to-tr from-indigo-500 to-purple-600 text-white flex items-center justify-center font-bold text-2xl shadow-lg mx-auto mb-3 overflow-hidden border-2 border-white dark:border-gray-700">
+                           <div className="w-16 h-16 rounded-full bg-linear-to-tr from-indigo-600 to-indigo-800 text-white flex items-center justify-center font-bold text-2xl shadow-lg mx-auto mb-3 overflow-hidden border-2 border-white dark:border-gray-700">
                               {user?.avatar ? (
                                 <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
                               ) : (

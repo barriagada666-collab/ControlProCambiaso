@@ -5,7 +5,7 @@ import { AttendanceStatus, UserRole } from '../types/domain';
  * Configuración Global de la Aplicación
  */
 export const APP_CONFIG = {
-  brandName: 'AsistenciaPro',
+  brandName: 'Cambiaso — ControlPro',
   apiBaseUrl: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '') : '',
   logoDimensions: { width: 150, height: 50 },
   defaultSections: ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'],

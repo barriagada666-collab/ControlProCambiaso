@@ -645,7 +645,7 @@ export const testAiConnectionApi = async (
   requestJson('/api/ai/test', {
     method: 'POST',
     token,
-    timeoutMs: Math.max((input.timeoutMs ?? 12_000) + 3_000, 15_000),
+    timeoutMs: Math.max((input.timeoutMs ?? 25_000) + 5_000, 30_000),
     body: JSON.stringify(input),
   });
 
@@ -656,6 +656,6 @@ export const parseWithSubqApi = async (
   requestJson('/api/ai/parse', {
     method: 'POST',
     token,
-    timeoutMs: Math.max((input.timeoutMs ?? 25_000) + 4_000, 30_000),
+    timeoutMs: Math.max((input.timeoutMs ?? 90_000) + 10_000, 100_000),
     body: JSON.stringify(input),
   });

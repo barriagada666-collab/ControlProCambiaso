@@ -22,8 +22,10 @@ export const generatePDFReport = async (
     const isDayHoliday = isHoliday(dateKey);
 
     // --- Header ---
-    doc.setFillColor(67, 56, 202); // Indigo 700
+    doc.setFillColor(8, 40, 64); // Azul Navy Corporativo Cambiaso (#082840)
     doc.rect(0, 0, 210, 30, 'F');
+    doc.setFillColor(200, 168, 120); // Dorado Corporativo Cambiaso (#C8A878)
+    doc.rect(0, 29, 210, 1.5, 'F');
     
     doc.setFontSize(22);
     doc.setTextColor(255, 255, 255);
@@ -80,8 +82,8 @@ export const generatePDFReport = async (
         body: tableBody,
         theme: 'grid',
         headStyles: { 
-            fillColor: [67, 56, 202], 
-            textColor: 255, 
+            fillColor: [2, 94, 135], 
+            textColor: 255,  
             fontStyle: 'bold',
             halign: 'left'
         },
@@ -145,8 +147,10 @@ export const generateGerencialPdfReport = async (input: GerencialPdfInput): Prom
     const companyName = APP_CONFIG.brandName;
     const generatedDate = new Date().toLocaleString('es-CL');
 
-    doc.setFillColor(67, 56, 202);
+    doc.setFillColor(8, 40, 64);
     doc.rect(0, 0, 297, 26, 'F');
+    doc.setFillColor(200, 168, 120);
+    doc.rect(0, 25, 297, 1.5, 'F');
     doc.setFontSize(18);
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
@@ -179,7 +183,7 @@ export const generateGerencialPdfReport = async (input: GerencialPdfInput): Prom
             r.updatedBy || '-',
         ]),
         theme: 'grid',
-        headStyles: { fillColor: [67, 56, 202], textColor: 255, fontStyle: 'bold' },
+        headStyles: { fillColor: [2, 94, 135], textColor: 255, fontStyle: 'bold' },
         styles: { fontSize: 8, cellPadding: 2.2 },
     });
 

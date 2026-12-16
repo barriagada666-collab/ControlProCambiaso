@@ -5,6 +5,22 @@
 
 @theme {
 	--color-gray-850: #1f2937;
+	/* Paleta corporativa oficial Cambiaso (Azul Petrol Industrial #082840 / #025E87 / #1684A5 + Dorado 1875 #C8A878) */
+	--color-brand-navy: #082840;
+	--color-brand-petrol: #025e87;
+	--color-brand-cyan: #1684a5;
+	--color-brand-gold: #c8a878;
+	--color-indigo-50: #f0f8f9;
+	--color-indigo-100: #dcedf2;
+	--color-indigo-200: #b3d8e4;
+	--color-indigo-300: #7ec0d4;
+	--color-indigo-400: #38a0bf;
+	--color-indigo-500: #1684a5;
+	--color-indigo-600: #025e87;
+	--color-indigo-700: #083850;
+	--color-indigo-800: #082840;
+	--color-indigo-900: #051c2e;
+	--color-indigo-950: #03121e;
 	--animate-spin-slow: spin 3s linear infinite;
 	--animate-fadeIn: fadeIn 0.3s ease-out forwards;
 

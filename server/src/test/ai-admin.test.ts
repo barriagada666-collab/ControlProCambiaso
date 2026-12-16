@@ -220,9 +220,10 @@ describe('integración real SubQ Savant 1.4', () => {
     expect(dbRow?.encryptedApiKey).toBeTruthy();
     expect(dbRow?.encryptedApiKey).not.toContain(rawSecretKey);
 
-    // 2) Prueba exitosa real 200 (GET /models + POST /chat/completions)
+    // 2) Prueba exitosa real 200 (GET /models + POST /chat/completions con parámetros oficiales SubQ)
     let seenModel = '';
     let seenAuth = '';
+    let seenBodies: Array<Record<string, unknown>> = [];
     mockHandler = (req, body, res) => {
       seenAuth = String(req.headers.authorization ?? '');
       if (req.method === 'GET' && req.url === '/v1/models') {
@@ -231,8 +232,9 @@ describe('integración real SubQ Savant 1.4', () => {
         return;
       }
       if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-        const parsed = JSON.parse(body) as { model?: string; messages?: Array<{ content?: string }> };
-        seenModel = parsed.model ?? '';
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        seenBodies.push(parsed);
+        seenModel = String(parsed.model ?? '');
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({
           choices: [{
@@ -252,8 +254,11 @@ describe('integración real SubQ Savant 1.4', () => {
     expect(testOk.json()).toMatchObject({ ok: true, status: 'CONNECTED', model: 'subq-savant-1.4', modelAvailable: true });
     expect(seenAuth).toBe(`Bearer ${rawSecretKey}`);
     expect(seenModel).toBe('subq-savant-1.4');
+    expect(seenBodies[0]).toMatchObject({ model: 'subq-savant-1.4', temperature: 1, reasoning_effort: 'low' });
+    expect(seenBodies[0]).not.toHaveProperty('max_tokens');
+    expect(seenBodies[0]).not.toHaveProperty('max_completion_tokens');
 
-    // 3) Parse real con /api/ai/parse como SUPERVISOR
+    // 3) Parse real con /api/ai/parse como SUPERVISOR (incluye response_format json_object oficial)
     await ctx.app.inject({ method: 'POST', url: '/api/sections', headers: admin, payload: { name: 'Sellado' } });
     const parseRes = await ctx.app.inject({
       method: 'POST',
@@ -262,6 +267,14 @@ describe('integración real SubQ Savant 1.4', () => {
       payload: { text: '02-11-2026 Jonathan Fernández 18.031.944-1 L / M', referenceYear: 2026 },
     });
     expect(parseRes.statusCode).toBe(200);
+    expect(seenBodies[1]).toMatchObject({
+      model: 'subq-savant-1.4',
+      temperature: 1,
+      reasoning_effort: 'low',
+      response_format: {
+        type: 'json_object',
+      },
+    });
     const parseJson = parseRes.json<{ engine: string; model: string; records: Array<{ rut: string; status: string }> }>();
     expect(parseJson.engine).toBe('subq');
     expect(parseJson.model).toBe('subq-savant-1.4');

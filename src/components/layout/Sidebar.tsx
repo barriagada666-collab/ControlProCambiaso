@@ -2,6 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { APP_ROUTES } from '../../config/appConfig';
 import { Icon } from '../common/UiComponents';
+import { BrandLogo } from '../common/BrandLogo';
 import { UserRole } from '../../types/domain';
 
 interface SidebarProps {
@@ -29,12 +30,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       aria-label="Navegación principal"
       className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 border-r border-slate-200 dark:border-gray-800 flex-col transition-all duration-300 ease-in-out z-20 shadow-xs`}
     >
-      <div className="p-6 flex items-center justify-between border-b border-slate-50 dark:border-gray-800">
-        {isOpen
-          ? <span className="font-black text-xl text-slate-800 dark:text-white">Asistencia<span className="text-indigo-600">Pro</span></span>
-          : <div className="w-8 h-8 bg-indigo-600 rounded-lg" aria-hidden="true" />}
+      <div
+        className="px-4 py-4 flex items-center justify-between border-b-2 transition-colors"
+        style={{ backgroundColor: '#082840', borderBottomColor: '#c8a878' }}
+      >
+        <BrandLogo compact={!isOpen} showSubtitle={isOpen} />
         {isMobile && (
-          <button onClick={() => setIsOpen(false)} aria-label="Cerrar menú" className="text-slate-400 hover:text-slate-600">
+          <button onClick={() => setIsOpen(false)} aria-label="Cerrar menú" className="text-slate-300 hover:text-white">
             <Icon name="plus" className="rotate-45 w-5 h-5" />
           </button>
         )}

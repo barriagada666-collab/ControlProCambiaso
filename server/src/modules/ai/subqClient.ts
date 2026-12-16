@@ -149,7 +149,7 @@ export const testSubqConnection = async (options: SubqClientOptions): Promise<Su
     Boolean(options.allowLocalInTest)
   );
   const model = (options.model ?? SUBQ_DEFAULT_MODEL).trim() || SUBQ_DEFAULT_MODEL;
-  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 12_000, 100), 60_000);
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 25_000, 100), 90_000);
   const startedAt = Date.now();
   const checkedAt = new Date().toISOString();
 
@@ -198,7 +198,8 @@ export const testSubqConnection = async (options: SubqClientOptions): Promise<Su
       availableModels.length === 0 ||
       availableModels.some(id => id === model || id.startsWith('subq-savant'));
 
-    // Verifica además capacidad real de inferencia sobre chat/completions con el modelo configurado.
+    // Verifica además capacidad real de inferencia sobre chat/completions con parámetros oficiales de Savant.
+    // Nota oficial docs.subq.ai: temperature debe ser 1 (u omitirse), y se omite max_tokens para no agotar tokens de razonamiento.
     const remainingMs = Math.max(500, timeoutMs - (Date.now() - startedAt));
     const chatRes = await fetch(`${endpoint}/chat/completions`, {
       method: 'POST',
@@ -208,14 +209,14 @@ export const testSubqConnection = async (options: SubqClientOptions): Promise<Su
       },
       body: JSON.stringify({
         model,
+        temperature: 1,
+        reasoning_effort: 'low',
         messages: [
           {
             role: 'user',
             content: 'Confirma disponibilidad respondiendo exactamente: {"ok":true}',
           },
         ],
-        max_tokens: 24,
-        temperature: 0,
       }),
       signal: AbortSignal.timeout(remainingMs),
     });
@@ -313,6 +314,9 @@ export class SubqApiError extends Error {
   }
 }
 
+/** Formato JSON garantizado compatible con SubQ Savant 1.4 sin latencia excesiva de compilación gramatical. */
+const SUBQ_JSON_OBJECT_FORMAT = { type: 'json_object' } as const;
+
 /** Envía contenido de Outlook/archivo a SubQ Savant 1.4 para extracción JSON estructurada. */
 export const analyzeAttendanceTextWithSubq = async (
   input: AnalyzeAttendanceTextInput
@@ -322,7 +326,7 @@ export const analyzeAttendanceTextWithSubq = async (
     Boolean(input.allowLocalInTest)
   );
   const model = (input.model ?? SUBQ_DEFAULT_MODEL).trim() || SUBQ_DEFAULT_MODEL;
-  const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 25_000, 100), 90_000);
+  const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 90_000, 100), 120_000);
   const startedAt = Date.now();
 
   const systemPrompt = [
@@ -351,7 +355,9 @@ export const analyzeAttendanceTextWithSubq = async (
       },
       body: JSON.stringify({
         model,
-        temperature: 0,
+        temperature: 1,
+        reasoning_effort: 'low',
+        response_format: SUBQ_JSON_OBJECT_FORMAT,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: input.text.slice(0, 48_000) },
