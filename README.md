@@ -59,6 +59,26 @@ npm run typecheck  # verificación de tipos estricta
 npm run check      # typecheck + tests + build
 ```
 
+## API y backend (opcional)
+
+El frontend funciona por sí solo con `localStorage`, pero el repositorio incluye una
+API real en `server/` (Fastify + Drizzle + PostgreSQL) con autenticación JWT/Keycloak,
+validación Zod, migraciones SQL y pruebas de integración.
+
+```sh
+# Sin Docker ni PostgreSQL: API en memoria (PGlite)
+cd server
+npm install
+npm run dev:memory   # http://localhost:3001
+
+# Con Docker (PostgreSQL, Valkey, MinIO, API y web)
+cp .env.example .env
+docker compose up --build
+# web: http://localhost:3000 · api: http://localhost:3001 · minio: http://localhost:9001
+```
+
+Más detalles, variables de entorno y endpoints en [`server/README.md`](server/README.md).
+
 ## Estructura
 
 ```
@@ -75,6 +95,9 @@ src/
   services/           Exportación PDF
   utils/              RUT, fechas, feriados, estadísticas, imágenes y storage
 public/               Recursos estáticos
+server/               API (Fastify + Drizzle + PostgreSQL) y sus pruebas
+docker-compose.yml    Infraestructura OSS completa
+Dockerfile.web        Imagen de la web (build Vite + Caddy)
 vite.config.ts        Configuración de Vite
 tsconfig.json         TypeScript en modo estricto
 ```

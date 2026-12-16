@@ -1,0 +1,43 @@
+import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { loadConfig } from './config';
+import { runMigrations } from './db/migrate';
+import * as schema from './db/schema';
+import { buildApp } from './app';
+import type { AppDb } from './db/client';
+
+/**
+ * Modo desarrollo sin Docker ni PostgreSQL: levanta la API con PGlite
+ * (PostgreSQL embebido en memoria), aplica migraciones y escucha en PORT.
+ */
+const config = loadConfig({
+  ...process.env,
+  NODE_ENV: process.env.NODE_ENV ?? 'development',
+  AUTH_SECRET: process.env.AUTH_SECRET ?? 'dev-memory-secret-with-enough-length',
+});
+
+const client = new PGlite();
+await client.waitReady;
+
+await runMigrations({
+  exec: async sql => { await client.exec(sql); },
+  query: async (sql, params) => {
+    const result = await client.query(sql, params);
+    return { rows: result.rows };
+  },
+}, fileURLToPath(new URL('../drizzle', import.meta.url)));
+
+const db = drizzle(client, { schema });
+const app = await buildApp({ db: db as unknown as AppDb, config, logger: true });
+
+const shutdown = async (): Promise<void> => {
+  await app.close();
+  await client.close();
+  process.exit(0);
+};
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
+
+await app.listen({ port: config.PORT, host: config.HOST });
+app.log.info('API en memoria lista. Usa POST /api/auth/dev-login para obtener un token.');

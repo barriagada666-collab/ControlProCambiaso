@@ -1,0 +1,33 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppDb } from '../../db/client';
+import { requireRole } from '../../plugins/auth';
+import { conflict, notFound } from '../../plugins/errors';
+import { countWorkersBySection } from '../workers/repository';
+import {
+  createSection, deleteSection, findSectionById, findSectionByName, listSections,
+} from './repository';
+
+const createSectionSchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
+const sectionParamsSchema = z.object({ id: z.string().uuid('Id inválido.') });
+
+export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => {
+  app.get('/api/sections', async () => listSections(db));
+
+  app.post('/api/sections', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
+    const { name } = createSectionSchema.parse(request.body);
+    if (await findSectionByName(db, name)) throw conflict('La sección ya existe.');
+    const section = await createSection(db, name);
+    return reply.code(201).send(section);
+  });
+
+  app.delete('/api/sections/:id', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
+    const { id } = sectionParamsSchema.parse(request.params);
+    const section = await findSectionById(db, id);
+    if (!section) throw notFound('Sección no encontrada.');
+    const inUse = await countWorkersBySection(db, section.name);
+    if (inUse > 0) throw conflict(`No se puede eliminar: ${inUse} trabajador(es) usan esta sección.`);
+    await deleteSection(db, id);
+    return reply.code(204).send();
+  });
+};
