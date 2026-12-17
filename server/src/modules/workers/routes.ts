@@ -5,6 +5,7 @@ import { formatRut } from '../../domain/rut.js';
 import { requireRole } from '../../plugins/auth.js';
 import { conflict, notFound } from '../../plugins/errors.js';
 import { ensureSection } from '../sections/repository.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 import {
   bulkUpdateWorkers, createWorker, createWorkersBulk, deleteWorker, findByRut, findExistingRutsIn,
   findWorkerById, listWorkers, setWorkerActive, updateWorker,
@@ -43,13 +44,22 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
     const worker = await db.transaction(async tx => {
       if (await findByRut(tx, rut)) throw conflict('Ya existe un trabajador con ese RUT.');
       const sectionName = await ensureSection(tx, input.section);
-      return createWorker(tx, {
+      const created = await createWorker(tx, {
         ...input,
         ...synced,
         rut,
         section: sectionName,
         rotatingShiftCode: (input.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? null,
       });
+      await appendConfigAudit(tx, {
+        entityType: 'WORKER',
+        entityId: created.id,
+        sectionName: created.section,
+        action: 'CREATE',
+        newConfig: { rut: created.rut, name: created.name, section: created.section, shift: created.shift },
+        changedBy: request.user?.username ?? 'system',
+      });
+      return created;
     });
     return reply.code(201).send(worker);
   });
@@ -95,6 +105,16 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
       }
 
       const created = await createWorkersBulk(tx, toInsert);
+      if (created.length > 0) {
+        await appendConfigAudit(tx, {
+          entityType: 'WORKER_BULK',
+          entityId: `bulk-${Date.now()}`,
+          action: 'IMPORT',
+          newConfig: { createdCount: created.length, skippedCount: skipped.length },
+          changedBy: request.user?.username ?? 'system',
+          reason: `Importación masiva de trabajadores (${created.length})`,
+        });
+      }
       return { created, skipped };
     });
 
@@ -125,6 +145,15 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
 
       const updated = await updateWorker(tx, id, patch);
       if (!updated) throw notFound('Trabajador no encontrado.');
+      await appendConfigAudit(tx, {
+        entityType: 'WORKER',
+        entityId: updated.id,
+        sectionName: updated.section,
+        action: 'UPDATE',
+        previousConfig: { name: existing.name, rut: existing.rut, section: existing.section, shift: existing.shift },
+        newConfig: { name: updated.name, rut: updated.rut, section: updated.section, shift: updated.shift },
+        changedBy: request.user?.username ?? 'system',
+      });
       return updated;
     });
 
@@ -135,6 +164,15 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
     const { id } = workerIdParamsSchema.parse(request.params);
     const worker = await setWorkerActive(db, id, false);
     if (!worker) throw notFound('Trabajador no encontrado.');
+    await appendConfigAudit(db, {
+      entityType: 'WORKER',
+      entityId: worker.id,
+      sectionName: worker.section,
+      action: 'ARCHIVE',
+      previousConfig: { active: true },
+      newConfig: { active: false },
+      changedBy: request.user?.username ?? 'system',
+    });
     return worker;
   });
 
@@ -142,6 +180,15 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
     const { id } = workerIdParamsSchema.parse(request.params);
     const worker = await setWorkerActive(db, id, true);
     if (!worker) throw notFound('Trabajador no encontrado.');
+    await appendConfigAudit(db, {
+      entityType: 'WORKER',
+      entityId: worker.id,
+      sectionName: worker.section,
+      action: 'RESTORE',
+      previousConfig: { active: false },
+      newConfig: { active: true },
+      changedBy: request.user?.username ?? 'system',
+    });
     return worker;
   });
 
@@ -163,7 +210,19 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
         patch.rotatingShiftCode = input.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null;
       }
       if (input.active !== undefined) patch.active = input.active;
-      return bulkUpdateWorkers(tx, input.ids, patch);
+      const updatedWorkers = await bulkUpdateWorkers(tx, input.ids, patch);
+      if (updatedWorkers.length > 0) {
+        await appendConfigAudit(tx, {
+          entityType: 'WORKER_BULK',
+          entityId: `bulk-update-${Date.now()}`,
+          sectionName: patch.section ?? null,
+          action: 'BULK_UPDATE',
+          newConfig: { affectedCount: updatedWorkers.length, workerIds: input.ids, patch },
+          changedBy: request.user?.username ?? 'system',
+          reason: `Edición masiva por lotes (${updatedWorkers.length} trabajadores)`,
+        });
+      }
+      return updatedWorkers;
     });
     return { updated };
   });

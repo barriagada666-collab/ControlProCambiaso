@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { APP_ROUTES } from '../../config/appConfig';
+import { APP_CONFIG, APP_ROUTES } from '../../config/appConfig';
 import { Icon } from '../common/UiComponents';
 import { BrandLogo } from '../common/BrandLogo';
 import { UserRole } from '../../types/domain';
@@ -28,19 +28,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       aria-label="Navegación principal"
-      className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 flex-col transition-all duration-300 ease-in-out z-20 relative shadow-[4px_0_24px_-12px_rgba(8,40,64,0.12)]`}
+      className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 flex-col transition-[width] duration-300 ease-in-out z-20 relative shadow-[4px_0_24px_-12px_rgba(8,40,64,0.12)]`}
     >
       {!isMobile && <div className="divider-fade-v absolute right-0 top-0 bottom-0 pointer-events-none" />}
       <div
-        className="min-h-[84px] px-4 py-3 flex items-center justify-center relative border-b-2 transition-colors shrink-0"
+        className="min-h-[84px] px-4 py-3 flex items-center justify-center relative border-b-2 shrink-0"
         style={{ backgroundColor: '#082840', borderBottomColor: '#c8a878' }}
       >
         <BrandLogo compact={!isOpen} showSubtitle={isOpen} centered />
         {isMobile && (
           <button
+            type="button"
             onClick={() => setIsOpen(false)}
             aria-label="Cerrar menú"
-            className="absolute right-3 top-3 p-1 text-slate-300 hover:text-white"
+            className="absolute right-3 top-3 p-1 text-slate-200 hover:text-white"
           >
             <Icon name="plus" className="rotate-45 w-5 h-5" />
           </button>
@@ -68,6 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-4">
         {!isMobile && (
           <button
+            type="button"
             onClick={() => setIsOpen(!isOpen)}
             aria-label={isOpen ? 'Contraer menú' : 'Expandir menú'}
             className="w-full p-2 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg flex justify-center mb-2 text-slate-600 dark:text-slate-300"
@@ -85,6 +87,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Icon name="logout" />
           {isOpen && <span>Salir</span>}
         </button>
+        <p className="mt-2.5 text-center text-[10px] font-bold tracking-wider text-slate-500 dark:text-slate-400">
+          {isOpen ? `ControlPro Cambiaso v${APP_CONFIG.version}` : `v${APP_CONFIG.version}`}
+        </p>
       </div>
     </aside>
   );

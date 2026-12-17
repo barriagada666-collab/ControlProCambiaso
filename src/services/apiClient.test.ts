@@ -10,6 +10,8 @@ import {
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
+  parseWithSubqApi,
+  recordExportAuditApi,
   renameSectionApi,
   upsertAttendanceApi,
 } from './apiClient';
@@ -174,5 +176,21 @@ describe('apiClient', () => {
     const reqInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
     const headers = reqInit?.headers as Record<string, string> | undefined;
     expect(headers?.['x-request-id']).toMatch(/^[0-9a-f-]{16,}$/i);
+  });
+
+  it('reenvía AbortSignal en parseWithSubqApi y recordExportAuditApi nunca bloquea en error de red', async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(
+      new Response(JSON.stringify({ engine: 'subq', model: 'subq-savant-1.4', latencyMs: 12, records: [], rawJson: {} }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      recordExportAuditApi('tok', { format: 'PDF', module: 'Informes', fileName: 'test.pdf', rowCount: 10 })
+    ).resolves.toBeUndefined();
+
+    const ac = new AbortController();
+    await parseWithSubqApi('tok', { text: 'test', sourceType: 'OUTLOOK_TEXT', sourceName: 'Demo' }, ac.signal);
+    const secondCallInit = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
+    expect(secondCallInit?.signal).toBeDefined();
   });
 });

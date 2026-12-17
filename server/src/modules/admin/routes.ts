@@ -6,11 +6,13 @@ import {
   appParameters,
   appUsers,
   attendanceHistory,
+  configurationAuditLogs,
   importBatches,
   type AppUserRow,
 } from '../../db/schema.js';
 import { ROLES, requireRole } from '../../plugins/auth.js';
 import { badRequest, conflict, notFound } from '../../plugins/errors.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 
 const DEFAULT_SYSTEM_PARAMS = {
   minAttendanceThreshold: 0.85,
@@ -159,6 +161,14 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         .where(eq(appUsers.id, id))
         .returning();
       if (!updated) throw notFound('Usuario no encontrado.');
+      await appendConfigAudit(tx, {
+        entityType: 'USER',
+        entityId: updated.id,
+        action: 'UPDATE',
+        previousConfig: { role: existing.role, active: existing.active, name: existing.name },
+        newConfig: { role: updated.role, active: updated.active, name: updated.name },
+        changedBy: request.user?.username ?? 'admin',
+      });
       return serializeUser(updated);
     });
   });
@@ -180,6 +190,14 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         .where(eq(appUsers.id, id))
         .returning();
       if (!updated) throw notFound('Usuario no encontrado.');
+      await appendConfigAudit(tx, {
+        entityType: 'USER',
+        entityId: updated.id,
+        action: nextActive ? 'ACTIVATE' : 'DEACTIVATE',
+        previousConfig: { active: existing.active },
+        newConfig: { active: updated.active },
+        changedBy: request.user?.username ?? 'admin',
+      });
       return serializeUser(updated);
     });
   });
@@ -206,6 +224,13 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         target: appParameters.key,
         set: { value: serialized, updatedAt: new Date(), updatedBy: request.user?.username ?? 'system' },
       });
+    await appendConfigAudit(db, {
+      entityType: 'PARAMETER_REASONS',
+      entityId: 'reasons',
+      action: 'UPDATE',
+      newConfig: { count: deduplicated.length },
+      changedBy: request.user?.username ?? 'system',
+    });
     return { reasons: deduplicated };
   });
 
@@ -223,6 +248,13 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         target: appParameters.key,
         set: { value: serialized, updatedAt: new Date(), updatedBy: request.user?.username ?? 'system' },
       });
+    await appendConfigAudit(db, {
+      entityType: 'PARAMETER_SYSTEM',
+      entityId: 'system',
+      action: 'UPDATE',
+      newConfig: clean,
+      changedBy: request.user?.username ?? 'admin',
+    });
     return { system: clean };
   });
 
@@ -244,12 +276,49 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         target: appParameters.key,
         set: { value: serialized, updatedAt: new Date(), updatedBy: request.user?.username ?? 'system' },
       });
+    await appendConfigAudit(db, {
+      entityType: 'ROLE_PERMISSIONS',
+      entityId: 'rolePermissions',
+      action: 'UPDATE',
+      newConfig: normalized,
+      changedBy: request.user?.username ?? 'admin',
+    });
     return { rolePermissions: normalized };
+  });
+
+  const exportAuditSchema = z.object({
+    format: z.enum(['CSV', 'XLSX', 'PDF', 'JSON']),
+    module: z.string().trim().min(1).max(60),
+    scope: z.string().trim().max(160).default('General'),
+    fileName: z.string().trim().max(180).optional(),
+    rowCount: z.coerce.number().int().min(0).max(500_000).default(0),
+  }).strict();
+
+  /** Registra trazabilidad de exportaciones CSV/XLSX/PDF en la bitácora persistente. */
+  app.post('/api/admin/audit/export', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
+    const input = exportAuditSchema.parse(request.body);
+    await appendConfigAudit(db, {
+      entityType: 'EXPORT',
+      entityId: `${input.module}-${input.format}-${Date.now()}`,
+      sectionName: input.scope,
+      action: `EXPORT_${input.format}`,
+      newConfig: {
+        module: input.module,
+        format: input.format,
+        scope: input.scope,
+        fileName: input.fileName,
+        rowCount: input.rowCount,
+        correlationId: request.id,
+      },
+      changedBy: request.user?.username ?? 'system',
+      reason: `Exportación ${input.format} desde ${input.module}`,
+    });
+    return reply.code(201).send({ recorded: true });
   });
 
   /** Auditoría consolidada para el módulo ADMINISTRACIÓN. */
   app.get('/api/admin/audit', { preHandler: requireRole('ADMIN') }, async () => {
-    const [changes, batches] = await Promise.all([
+    const [changes, batches, configChanges] = await Promise.all([
       db.select().from(attendanceHistory).orderBy(desc(attendanceHistory.changedAt)).limit(80),
       db
         .select({
@@ -268,6 +337,7 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         .from(importBatches)
         .orderBy(desc(importBatches.createdAt))
         .limit(40),
+      db.select().from(configurationAuditLogs).orderBy(desc(configurationAuditLogs.changedAt)).limit(80),
     ]);
 
     return {
@@ -280,6 +350,16 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
         ...b,
         createdAt: b.createdAt.toISOString(),
         rolledBackAt: b.rolledBackAt?.toISOString() ?? null,
+      })),
+      configChanges: configChanges.map(cfg => ({
+        id: cfg.id,
+        entityType: cfg.entityType,
+        entityId: cfg.entityId,
+        sectionName: cfg.sectionName ?? null,
+        action: cfg.action,
+        reason: cfg.reason ?? null,
+        changedBy: cfg.changedBy ?? null,
+        changedAt: cfg.changedAt.toISOString(),
       })),
     };
   });

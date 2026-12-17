@@ -69,13 +69,14 @@ const QUICK_PILLS: { status: AttendanceStatus; typeCode: string; code: string; l
   { status: AttendanceStatus.PC, typeCode: 'PC', code: 'PC', label: 'Pacto Compensatorio' },
 ];
 
-const diffMinutesClock = (fromTime: string, toTime: string): number | undefined => {
+const diffMinutesClock = (fromTime: string, toTime: string, allowOvernight = false): number | undefined => {
   const m1 = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(fromTime.trim());
   const m2 = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(toTime.trim());
   if (!m1 || !m2) return undefined;
   const a = Number(m1[1]) * 60 + Number(m1[2]);
   const b = Number(m2[1]) * 60 + Number(m2[2]);
-  return b >= a ? b - a : (24 * 60 - a + b);
+  if (b >= a) return b - a;
+  return allowOvernight ? (24 * 60 - a + b) : 0;
 };
 
 export const AttendanceCalendar = () => {
@@ -297,11 +298,12 @@ export const AttendanceCalendar = () => {
     setIsSaving(true);
     try {
       const hhmm = (v: string) => (/^\d{2}:\d{2}$/.test(v) ? v : undefined);
+      const allowOvernight = Boolean(modalDaySchedule?.crossesMidnight);
       const lateMinutes = modalTypeCode === 'AT' && modalScheduledStart && modalActualStart
-        ? diffMinutesClock(modalScheduledStart, modalActualStart)
+        ? diffMinutesClock(modalScheduledStart, modalActualStart, allowOvernight)
         : undefined;
       const earlyExitMinutes = modalTypeCode === 'PP' && modalExitMode === 'EARLY_EXIT' && modalActualEnd && modalScheduledEnd
-        ? diffMinutesClock(modalActualEnd, modalScheduledEnd)
+        ? diffMinutesClock(modalActualEnd, modalScheduledEnd, allowOvernight)
         : undefined;
 
       const extras = {
@@ -394,8 +396,36 @@ export const AttendanceCalendar = () => {
       return;
     }
 
-    if (useRange && (!rangeEndDate || rangeEndDate < selectedDate)) {
-      setValidationError('La fecha de término debe ser igual o posterior a la fecha de inicio.');
+    if (useRange) {
+      if (!rangeEndDate || rangeEndDate < selectedDate) {
+        setValidationError('La fecha de término debe ser igual o posterior a la fecha de inicio.');
+        return;
+      }
+      const startObj = parseDateKey(selectedDate);
+      const endObj = parseDateKey(rangeEndDate);
+      if (startObj && endObj && (endObj.getTime() - startObj.getTime()) / 86_400_000 > 366) {
+        setValidationError('El rango por operación no puede superar 366 días.');
+        return;
+      }
+    }
+
+    const allowOvernight = Boolean(modalDaySchedule?.crossesMidnight);
+    if (modalTypeCode === 'AT' && modalScheduledStart && modalActualStart) {
+      const mins = diffMinutesClock(modalScheduledStart, modalActualStart, allowOvernight);
+      if (mins !== undefined && mins <= 0) {
+        setValidationError('En Atrasado (AT), la hora de entrada real debe ser posterior a la programada.');
+        return;
+      }
+    }
+    if (modalTypeCode === 'PP' && modalExitMode === 'EARLY_EXIT' && modalActualEnd && modalScheduledEnd) {
+      const mins = diffMinutesClock(modalActualEnd, modalScheduledEnd, allowOvernight);
+      if (mins !== undefined && mins <= 0) {
+        setValidationError('En Retiro Anticipado (PP), la hora de salida real debe ser anterior al término programado.');
+        return;
+      }
+    }
+    if (modalTypeCode === 'PC' && modalPcAgreedHours.trim() && Number(modalPcAgreedHours) <= 0) {
+      setValidationError('En Pacto Compensatorio (PC), las horas pactadas deben ser mayores a 0.');
       return;
     }
 
@@ -512,8 +542,9 @@ export const AttendanceCalendar = () => {
           title={pendingConfirmation.title}
           message={pendingConfirmation.message}
           type={pendingConfirmation.type}
+          isLoading={isSaving}
           onConfirm={() => void pendingConfirmation.action()}
-          onCancel={() => setPendingConfirmation(null)}
+          onCancel={() => { if (!isSaving) setPendingConfirmation(null); }}
         />
       )}
 
@@ -906,7 +937,7 @@ export const AttendanceCalendar = () => {
 
       <BaseModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => { if (!isSaving) setIsModalOpen(false); }}
         title={`Registro diario: ${modalWorker?.name ?? ''} · ${selectedDate ?? ''}`}
         footer={
           modalTab === 'form' ? (
@@ -942,27 +973,28 @@ export const AttendanceCalendar = () => {
       >
         <div className="space-y-4">
           {/* Sub-tabs: Formulario / Historial de cambios */}
-          <div className="flex justify-between items-center gap-2 border-b border-slate-100 dark:border-gray-700 pb-2">
+          <div className="flex justify-between items-center gap-2 pb-2">
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setModalTab('form')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'form' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-gray-700 dark:text-gray-300'}`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'form' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}`}
               >
                 Registro y Novedad
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('history')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'history' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-gray-700 dark:text-gray-300'}`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${modalTab === 'history' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}`}
               >
                 Historial de cambios ({cellHistory.length})
               </button>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">
-              Responsable: <strong className="text-slate-600 dark:text-gray-200">{user?.name} ({user?.username})</strong>
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              Responsable: <strong className="text-slate-800 dark:text-gray-100">{user?.name} ({user?.username})</strong>
             </span>
           </div>
+          <div className="divider-fade" />
 
           {modalTab === 'history' ? (
             <div className="space-y-2 max-h-80 overflow-y-auto">
@@ -1109,7 +1141,7 @@ export const AttendanceCalendar = () => {
               {modalTypeCode === 'AT' && (
                 <div className="p-3 rounded-xl bg-orange-50/60 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 space-y-2 text-xs">
                   <div className="font-bold text-orange-800 dark:text-orange-200">
-                    Detalle AT (Atrasado){modalScheduledStart && modalActualStart ? ` · Atraso calculado: ${diffMinutesClock(modalScheduledStart, modalActualStart) ?? 0} min` : ''}
+                    Detalle AT (Atrasado){modalScheduledStart && modalActualStart ? ` · Atraso calculado: ${diffMinutesClock(modalScheduledStart, modalActualStart, Boolean(modalDaySchedule?.crossesMidnight)) ?? 0} min` : ''}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Entrada programada</span><input type="time" value={modalScheduledStart} onChange={e => setModalScheduledStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>

@@ -16,6 +16,9 @@ export interface AiEngineMeta {
   engine: 'subq' | 'local';
   model?: string;
   latencyMs?: number;
+  promptChars?: number;
+  cached?: boolean;
+  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
   rawJson?: unknown;
 }
 
@@ -62,6 +65,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
   const [jsonModalOpen, setJsonModalOpen] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -322,23 +326,45 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
     setSelectedRowIds(new Set());
   };
 
+  const conflictCount = useMemo(
+    () => readyRows.filter(r => r.classification === 'CONFLICT').length,
+    [readyRows]
+  );
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       <ConfirmationModal
         isOpen={confirmOpen}
         title="Confirmar importación transaccional"
-        message={`Se importarán ${readyRows.length} registro(s) de asistencia (${newWorkersToCreate.length} trabajador(es) nuevo(s)) en una transacción segura con rollback disponible. ${revalidated.rows.length - readyRows.length} fila(s) no seleccionadas o pendientes se conservarán para revisión.`}
+        message={`Se importarán ${readyRows.length} registro(s) de asistencia (${newWorkersToCreate.length} trabajador(es) nuevo(s)) en una transacción segura con rollback disponible.${conflictCount > 0 ? ` Atención: ${conflictCount} conflicto(s) aceptado(s) sobrescribirán marcas previas en la base de datos.` : ''} ${revalidated.rows.length - readyRows.length} fila(s) no seleccionadas o pendientes se conservarán para revisión.`}
         confirmText="Importar definitivamente"
         cancelText="Seguir editando"
-        type="info"
+        type={conflictCount > 0 ? 'warning' : 'info'}
         isLoading={isCommitting}
         onConfirm={() => void handleConfirmImport()}
-        onCancel={() => setConfirmOpen(false)}
+        onCancel={() => { if (!isCommitting) setConfirmOpen(false); }}
+      />
+
+      <ConfirmationModal
+        isOpen={confirmDeleteSelected}
+        title="Quitar filas de la vista previa"
+        message={`¿Deseas quitar ${selectedRowIds.size} fila(s) seleccionada(s) de esta previsualización? No afecta los datos guardados en la base de datos hasta confirmar la importación.`}
+        confirmText="Sí, quitar filas"
+        cancelText="Cancelar"
+        type="warning"
+        onConfirm={() => {
+          batchDeleteSelected();
+          setConfirmDeleteSelected(false);
+        }}
+        onCancel={() => setConfirmDeleteSelected(false)}
       />
 
       <BaseModal
         isOpen={jsonModalOpen}
-        onClose={() => setJsonModalOpen(false)}
+        onClose={() => {
+          setCopiedMsg(null);
+          setJsonModalOpen(false);
+        }}
         title={`JSON estructurado — ${aiEngineMeta?.engine === 'subq' ? `SubQ ${aiEngineMeta.model ?? 'subq-savant-1.4'}` : 'Motor estructural local'}`}
         footer={
           <div className="flex justify-end gap-2">
@@ -377,14 +403,17 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
       </datalist>
 
       {/* Cabecera e indicadores IA */}
-      <div className="bg-white dark:bg-gray-800 p-4 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs space-y-3">
+      <div className="surface-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-black dark:text-white">Previsualización inteligente — {sourceName}</h2>
+              <h2 className="text-lg font-black text-slate-900 dark:text-white">Previsualización inteligente — {sourceName}</h2>
               {aiEngineMeta?.engine === 'subq' ? (
-                <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">
-                  SubQ {aiEngineMeta.model ?? 'subq-savant-1.4'}{aiEngineMeta.latencyMs != null ? ` · ${aiEngineMeta.latencyMs} ms` : ''}
+                <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+                  SubQ {aiEngineMeta.model ?? 'subq-savant-1.4'}
+                  {aiEngineMeta.latencyMs != null ? ` · ${aiEngineMeta.latencyMs} ms` : ''}
+                  {aiEngineMeta.usage?.totalTokens ? ` · ${aiEngineMeta.usage.totalTokens} tok` : ''}
+                  {aiEngineMeta.cached ? ' · Caché' : ''}
                 </Badge>
               ) : (
                 <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
@@ -430,8 +459,8 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => setFilter('ALL')}
-              className={`px-3 py-1 rounded-full text-xs font-bold border ${filter === 'ALL' ? 'bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900' : 'border-slate-200 text-slate-600 dark:border-gray-700 dark:text-gray-300'}`}
+              onClick={() => { setFilter('ALL'); setPage(1); }}
+              className={`px-3 py-1 rounded-full text-xs font-bold border ${filter === 'ALL' ? 'bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900' : 'border-slate-300 text-slate-700 dark:border-gray-600 dark:text-gray-200'}`}
             >
               Todos ({revalidated.rows.length})
             </button>
@@ -541,7 +570,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
               <Button size="sm" variant="secondary" onClick={() => batchSetAccepted(true)}>Incluir</Button>
               <Button size="sm" variant="secondary" onClick={() => batchSetAccepted(false)}>Excluir</Button>
               <Button size="sm" variant="soft" onClick={batchEnableNewWorkersSelected}>+ Crear trab. sel.</Button>
-              <Button size="sm" variant="danger" onClick={batchDeleteSelected}>Eliminar sel.</Button>
+              <Button size="sm" variant="danger" onClick={() => setConfirmDeleteSelected(true)}>Eliminar sel.</Button>
             </>
           )}
         </div>
@@ -801,7 +830,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
       </div>
 
       {/* Pie de acciones */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-gray-800 p-3 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-3 p-3.5">
         <div className="text-xs text-slate-600 dark:text-gray-300">
           Seleccionados para importar: <strong className="text-indigo-600 dark:text-indigo-300">{readyRows.length}</strong> registro(s)
           {newWorkersToCreate.length > 0 && ` · Se crearán ${newWorkersToCreate.length} trabajador(es) nuevo(s)`}

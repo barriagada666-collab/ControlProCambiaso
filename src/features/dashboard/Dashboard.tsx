@@ -5,11 +5,11 @@ import { STATUS_CONFIG } from '../../config/appConfig';
 import { formatDateKey } from '../../utils/dateUtils';
 import { generatePDFReport } from '../../services/pdfExportService';
 import { triggerBlobDownload } from '../../services/excelExportService';
+import { recordExportAuditApi } from '../../services/apiClient';
 import { logEvent } from '../../utils/logger';
 import {
   calculateDailyOverview,
   calculateExecutiveSectionInsights,
-  calculateTopLateWorkers,
   calculateWeeklyStats,
   countConsecutiveAbsences,
   formatMonthKeyLabel,
@@ -24,7 +24,7 @@ const escapeCsv = (value: unknown): string => {
 };
 
 export const Dashboard = () => {
-  const { workers, attendance, user, sections, sectionItems, systemParams } = useApp();
+  const { workers, attendance, user, sections, sectionItems, systemParams, authToken } = useApp();
   const { toast, showToast, hideToast } = useToast();
   const [sectionFilter, setSectionFilter] = useState<string | null>(null);
   const [monthFilter, setMonthFilter] = useState<string>('');
@@ -47,10 +47,6 @@ export const Dashboard = () => {
 
   const weeklyStats = useMemo(() => {
     return calculateWeeklyStats(workers, attendance, sectionFilter);
-  }, [workers, attendance, sectionFilter]);
-
-  const topLateWorkers = useMemo(() => {
-    return calculateTopLateWorkers(workers, attendance, sectionFilter);
   }, [workers, attendance, sectionFilter]);
 
   const executiveInsights = useMemo(
@@ -77,6 +73,15 @@ export const Dashboard = () => {
         user?.name || 'Usuario',
         sectionFilter
       );
+      if (authToken) {
+        void recordExportAuditApi(authToken, {
+          format: 'PDF',
+          module: 'Dashboard',
+          scope: sectionFilter ?? 'Todas las Secciones',
+          fileName: `Reporte_${todayKey}.pdf`,
+          rowCount: dailyStats.totalWorkers,
+        });
+      }
       showToast('Reporte PDF descargado', 'success');
     } catch (error) {
       logEvent('error', 'Dashboard', 'exportPDF', 'Error generando reporte PDF', { err: error });
@@ -104,6 +109,15 @@ export const Dashboard = () => {
     });
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     triggerBlobDownload(blob, `Asistencia_${todayKey}.csv`);
+    if (authToken) {
+      void recordExportAuditApi(authToken, {
+        format: 'CSV',
+        module: 'Dashboard',
+        scope: sectionFilter ?? 'Todas las Secciones',
+        fileName: `Asistencia_${todayKey}.csv`,
+        rowCount: active.length,
+      });
+    }
     showToast('Reporte CSV descargado', 'success');
   };
 
@@ -192,8 +206,13 @@ export const Dashboard = () => {
         <Card className="p-5 border-l-4 border-l-indigo-600">
           <div className="flex justify-between items-start">
             <div>
-              <p className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase">Dotación Activa</p>
-              <h3 className="text-3xl font-black text-slate-900 dark:text-white mt-0.5">{dailyStats.totalWorkers}</h3>
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase">Dotación Activa / Total</p>
+              <h3 className="text-3xl font-black text-slate-900 dark:text-white mt-0.5">
+                {dailyStats.totalWorkers}
+                {executiveInsights.totalWorkersAll !== dailyStats.totalWorkers && (
+                  <span className="text-sm font-bold text-slate-500 dark:text-slate-400"> / {executiveInsights.totalWorkersAll}</span>
+                )}
+              </h3>
               <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{unmarkedCount} sin marcar hoy</span>
             </div>
             <Icon name="users" className="text-indigo-500/40 dark:text-indigo-400/50 w-8 h-8" />
@@ -267,12 +286,12 @@ export const Dashboard = () => {
           </Card>
 
           <Card className="p-5 border-t-4 border-t-amber-500">
-            <p className="text-[11px] font-black uppercase tracking-wide text-slate-600 dark:text-slate-300">Ausencias por Tipo ({activePeriodLabel})</p>
+            <p className="text-[11px] font-black uppercase tracking-wide text-slate-600 dark:text-slate-300">Ausencias y Novedades ({activePeriodLabel})</p>
             <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
               {executiveInsights.totals.totalAbsences} <span className="text-sm font-bold text-red-600 dark:text-red-300">({executiveInsights.totals.absenceRate}%)</span>
             </div>
             <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
-              AS: {executiveInsights.totals.asCount} · AC: {executiveInsights.totals.acCount} · LIC: {executiveInsights.totals.licCount} · VAC: {executiveInsights.totals.vacCount} · PE: {executiveInsights.totals.peCount}
+              AS: {executiveInsights.totals.asCount} · AC: {executiveInsights.totals.acCount} · LIC: {executiveInsights.totals.licCount} · VAC: {executiveInsights.totals.vacCount} · PE: {executiveInsights.totals.peCount} · AT: {executiveInsights.totals.atCount} · PC: {executiveInsights.totals.pcCount}
             </p>
           </Card>
 
@@ -486,6 +505,94 @@ export const Dashboard = () => {
             </Card>
           </div>
 
+          {/* Gráficos de Evolución Mensual / Anual y Distribución por Tipo */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card title="Evolución Mensual y Anual" subtitle="Comparativa visual de ausencias (AS+AC), licencias (LIC) y atrasos (AT)">
+              <div className="p-4 space-y-4">
+                {executiveInsights.monthlyBreakdown.length === 0 ? (
+                  <p className="text-center text-slate-600 dark:text-slate-300 py-8 text-xs">Sin datos históricos para graficar.</p>
+                ) : (() => {
+                  const recent = executiveInsights.monthlyBreakdown.slice(-6);
+                  const maxVal = Math.max(1, ...recent.map(m => m.totalAbsences + m.licCount + m.atCount));
+                  return (
+                    <>
+                      <div className="flex items-end justify-between gap-2 h-44 pt-4">
+                        {recent.map(m => {
+                          const hAbs = Math.round((m.totalAbsences / maxVal) * 100);
+                          const hLic = Math.round((m.licCount / maxVal) * 100);
+                          const hAt = Math.round((m.atCount / maxVal) * 100);
+                          return (
+                            <div key={m.monthKey} className="flex-1 flex flex-col items-center justify-end gap-1.5 h-full" title={`${m.label}: Aus ${m.totalAbsences}, LIC ${m.licCount}, AT ${m.atCount}`}>
+                              <span className="text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200">
+                                {m.totalAbsences + m.licCount + m.atCount}
+                              </span>
+                              <div className="w-full max-w-[42px] flex items-end justify-center gap-0.5 h-32 bg-slate-100/80 dark:bg-gray-900/50 rounded-t-lg px-1 pt-1">
+                                <div className="flex-1 bg-red-500 rounded-t transition-all" style={{ height: `${hAbs}%` }} title={`Ausencias: ${m.totalAbsences}`} />
+                                <div className="flex-1 bg-pink-500 rounded-t transition-all" style={{ height: `${hLic}%` }} title={`Licencias LIC: ${m.licCount}`} />
+                                <div className="flex-1 bg-amber-500 rounded-t transition-all" style={{ height: `${hAt}%` }} title={`Atrasos AT: ${m.atCount}`} />
+                              </div>
+                              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate max-w-full">
+                                {m.monthKey.slice(5)}/{m.monthKey.slice(2, 4)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="divider-fade" />
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        <div className="flex items-center gap-3">
+                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-red-500 inline-block" /> Ausencias</span>
+                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-pink-500 inline-block" /> LIC</span>
+                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" /> AT</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {executiveInsights.yearlyBreakdown.map(y => (
+                            <span key={y.year} className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-gray-900 font-mono font-bold text-slate-700 dark:text-slate-200">
+                              {y.year}: {y.totalAbsences} aus. ({y.absenceRate}%)
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </Card>
+
+            <Card title="Distribución por Tipo de Novedad" subtitle={`Frecuencia real de eventos en ${activePeriodLabel}`}>
+              <div className="p-4 space-y-2.5">
+                {(() => {
+                  const t = executiveInsights.totals;
+                  const distItems = [
+                    { code: 'AS', label: 'Ausente sin aviso (AS)', count: t.asCount, color: '#ef4444' },
+                    { code: 'AC', label: 'Ausente con aviso (AC)', count: t.acCount, color: '#f59e0b' },
+                    { code: 'LIC', label: 'Licencia médica (LIC)', count: t.licCount, color: '#ec4899' },
+                    { code: 'AT', label: 'Atrasos (AT)', count: t.atCount, color: '#f97316' },
+                    { code: 'PE', label: 'Permiso Especial (PE)', count: t.peCount, color: '#8b5cf6' },
+                    { code: 'VAC', label: 'Vacaciones (VAC)', count: t.vacCount, color: '#3b82f6' },
+                    { code: 'LIB', label: 'Libre / Descanso (LIB)', count: t.libCount, color: '#14b8a6' },
+                    { code: 'PC', label: 'Pacto Compensatorio (PC)', count: t.pcCount, color: '#6366f1' },
+                  ].filter(item => item.count > 0);
+                  const maxItem = Math.max(1, ...distItems.map(i => i.count));
+                  if (distItems.length === 0) {
+                    return <p className="text-center text-slate-600 dark:text-slate-300 py-8 text-xs">Sin novedades o incidencias en este período.</p>;
+                  }
+                  return distItems.map(item => (
+                    <div key={item.code} className="space-y-1">
+                      <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        <span>{item.label}</span>
+                        <span className="font-mono font-bold">{item.count}</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-slate-200/70 dark:bg-gray-700 overflow-hidden">
+                        <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((item.count / maxItem) * 100)}%`, backgroundColor: item.color }} />
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </Card>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-6">
               <Card title="Tendencia Semanal (Días Laborables)" className="p-2 h-80 flex flex-col">
@@ -587,21 +694,23 @@ export const Dashboard = () => {
                 </div>
               </Card>
 
-              <Card title="Top Atrasos (Mes Actual)">
+              <Card title={`Top Atrasos (${activePeriodLabel})`}>
                 <div className="p-4 space-y-2">
-                  {topLateWorkers.map((t, i) => (
+                  {executiveInsights.topLateWorkersPeriod.map((t, i) => (
                     <div key={t.worker.id}>
                       <div className="flex justify-between items-center py-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${i === 0 ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200' : 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}`}>#{i + 1}</span>
-                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[130px]">{t.worker.name}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${i === 0 ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200' : 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}`}>#{i + 1}</span>
+                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[140px]">{t.worker.name}</span>
                         </div>
-                        <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">{t.count} veces</Badge>
+                        <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                          {t.lateCount} {t.lateCount === 1 ? 'vez' : 'veces'}{t.lateMinutes > 0 ? ` (${t.lateMinutes}m)` : ''}
+                        </Badge>
                       </div>
-                      {i < topLateWorkers.length - 1 && <div className="divider-fade mt-1" />}
+                      {i < executiveInsights.topLateWorkersPeriod.length - 1 && <div className="divider-fade mt-1" />}
                     </div>
                   ))}
-                  {topLateWorkers.length === 0 && <p className="text-center text-slate-500 dark:text-slate-300 py-2 text-xs">Sin atrasos registrados</p>}
+                  {executiveInsights.topLateWorkersPeriod.length === 0 && <p className="text-center text-slate-600 dark:text-slate-300 py-2 text-xs">Sin atrasos registrados en el período</p>}
                 </div>
               </Card>
 

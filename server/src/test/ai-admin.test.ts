@@ -276,11 +276,33 @@ describe('integración real SubQ Savant 1.4', () => {
         type: 'json_object',
       },
     });
-    const parseJson = parseRes.json<{ engine: string; model: string; records: Array<{ rut: string; status: string }> }>();
+    const parseJson = parseRes.json<{
+      engine: string;
+      model: string;
+      promptChars: number;
+      cached?: boolean;
+      usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+      records: Array<{ rut: string; status: string }>;
+    }>();
     expect(parseJson.engine).toBe('subq');
     expect(parseJson.model).toBe('subq-savant-1.4');
+    expect(parseJson.promptChars).toBeGreaterThan(100);
+    expect(parseJson.cached).toBe(false);
+    expect(parseJson.usage?.totalTokens).toBe(180);
     expect(parseJson.records).toHaveLength(1);
     expect(parseJson.records[0]?.status).toBe('LICENSE');
+
+    // 3a) Segunda llamada idéntica reutiliza caché acotada de SubQ sin invocar endpoint remoto
+    const seenBeforeCache = seenBodies.length;
+    const parseCachedRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/ai/parse',
+      headers: sup,
+      payload: { text: '02-11-2026 Jonathan Fernández 18.031.944-1 L / M', referenceYear: 2026 },
+    });
+    expect(parseCachedRes.statusCode).toBe(200);
+    expect(parseCachedRes.json<{ cached?: boolean }>().cached).toBe(true);
+    expect(seenBodies.length).toBe(seenBeforeCache);
 
     // 3b) Formato compacto rows + codeMap para máxima velocidad
     mockHandler = (_req, _body, res) => {
@@ -384,5 +406,20 @@ describe('integración real SubQ Savant 1.4', () => {
     await ctx.app.inject({ method: 'POST', url: `/api/users/${supId}/toggle`, headers: admin });
     const afterRevoke = await ctx.app.inject({ method: 'GET', url: '/api/sections', headers: supTokenHeaders });
     expect(afterRevoke.statusCode).toBe(401);
+
+    // Exportación auditada y consolidada en configurationAuditLogs
+    const expAudit = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/admin/audit/export',
+      headers: admin,
+      payload: { format: 'PDF', module: 'CartaGantt', scope: 'Extrusión', fileName: 'Carta_Gantt_2026-11.pdf', rowCount: 29 },
+    });
+    expect(expAudit.statusCode).toBe(201);
+
+    const auditView = await ctx.app.inject({ method: 'GET', url: '/api/admin/audit', headers: admin });
+    expect(auditView.statusCode).toBe(200);
+    const auditBody = auditView.json<{ configChanges: Array<{ entityType: string; action: string }> }>();
+    expect(auditBody.configChanges.some(c => c.entityType === 'EXPORT' && c.action === 'EXPORT_PDF')).toBe(true);
+    expect(auditBody.configChanges.some(c => c.entityType === 'USER' && c.action === 'DEACTIVATE')).toBe(true);
   });
 });

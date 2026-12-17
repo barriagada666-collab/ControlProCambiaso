@@ -372,4 +372,60 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(hectorRows).toHaveLength(30);
     expect(hectorRows.every(r => r.classification === 'INCOMPLETE')).toBe(true);
   });
+
+  it('minimiza PII en filas ambiguas enviadas a SubQ usando refKey y rehidrata al construir resultados', () => {
+    const extWorkers: Worker[] = [
+      makeWorker('w1', 'Brian Soublett', '19.643.163-2', 'Sellado'),
+    ];
+    const sheet = [
+      {
+        name: 'SELLADO NOVIEMBRE 2026',
+        matrix: [
+          ['Año 2026', 'Mes : NOVIEMBRE', null, null, null, null, null],
+          ['NOMBRES', 'RUT', 1, 2, 3, 4, 5],
+          ['Brian Soublett', '19.643.163-2', 'Permiso por matrimonio civil', 'P', 'P', 'P', 'P'],
+        ],
+      },
+    ];
+    const plan = prepareTabularHybridForSubq('SELLADO.xlsx', sheet);
+    expect(plan.useHybridCsvMode).toBe(true);
+    expect(plan.ambiguousEvents).toHaveLength(1);
+    expect(plan.ambiguousEvents[0].refKey).toBe('AMB_1');
+    expect(plan.hybridPromptText).toContain('AMB_1');
+    expect(plan.hybridPromptText).not.toContain('Brian Soublett');
+    expect(plan.hybridPromptText).not.toContain('19.643.163-2');
+
+    const built = buildSmartRowsFromHybridSubq({
+      events: plan.deterministicEvents,
+      ambiguousEvents: plan.ambiguousEvents,
+      codeMap: { P: 'P' },
+      ambiguousRecords: [
+        {
+          workerName: 'AMB_1',
+          rut: '',
+          section: 'Sellado',
+          date: '2026-11-01',
+          dateStart: '2026-11-01',
+          dateEnd: '2026-11-01',
+          status: 'PE',
+          typeCode: 'PE',
+          typeName: 'Permiso especial',
+          reason: 'Matrimonio',
+          observations: '',
+          documentRef: '',
+          missingInfo: [],
+          confidence: 0.98,
+        },
+      ],
+      workers: extWorkers,
+      attendance: {},
+      catalog: DEFAULT_ATTENDANCE_CATALOG,
+      defaultSection: 'Sellado',
+    });
+
+    const peRow = built.rows.find(r => r.typeCode === 'PE');
+    expect(peRow?.workerId).toBe('w1');
+    expect(peRow?.workerName).toBe('Brian Soublett');
+    expect(peRow?.rut).toBe('19.643.163-2');
+  });
 });

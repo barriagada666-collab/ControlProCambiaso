@@ -2,6 +2,23 @@
 
 Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
 
+## [1.2.0] — 2026-12-17
+
+### SubQ Savant 1.4, Privacidad (PII) y Cancelación
+- Caché acotado por hash SHA-256 (TTL 5 min, máx. 60 entradas), detección/alerta de truncamiento de prompt (`> 48.000` chars) y propagación de `AbortSignal` desde `ImportsView.tsx` y `AppContext.tsx` hacia `POST /api/ai/parse`, incorporando botón **Cancelar análisis IA** y medición de latencia real + consumo de tokens en `OutlookAiPreview.tsx`.
+- Omisión de consulta de nómina PII en backend durante modo tabular híbrido `[MODO_NORMALIZACION_TABULAR_CSV]` y reemplazo de nombres/RUT en `FILAS_TEXTO_AMBIGUO_CSV` por identificadores opacos `AMB_*` rehidratados localmente en el navegador (`outlookAiParser.ts`).
+
+### Auditoría Inmutable y Endurecimiento de Exportaciones XLSX / CSV / PDF
+- Registro de trazabilidad en `configuration_audit_logs` para secciones (`CREATE`/`UPDATE`/`DELETE`), catálogo de novedades, usuarios, roles, parámetros, respaldos JSON, configuración IA y descargas **XLSX / CSV / PDF** (`POST /api/admin/audit/export`), con tabla dedicada en `Administración → Auditoría`.
+- Endurecimiento de `excelExportService.ts` (soporte nativo de fórmulas `SUM`/`IF` con formato `0.0%`, estilos totales, ajuste de texto, saneamiento XML 1.0, dedup de nombres `<= 31` chars, `<dimension>` y `<autoFilter>`) y `pdfExportService.ts` (saneamiento WinAnsi/Unicode, dimensiones matemáticas para 31 días y manejo de estado vacío/títulos extensos).
+
+### UX/UI, Validaciones y Prevención de Doble Envío
+- Eliminación de backdrops `fixed inset-0` interceptores en `TopBar.tsx` (cierre por clic externo con `mousedown`), eliminación del desfase visual blanco-sobre-blanco al alternar modo claro/oscuro (`index.html`, `AppLayout.tsx`, `Sidebar.tsx`, `UiComponents.tsx`), y ajuste compacto de tabla en `WorkersHubView.tsx` con `0 px` de desbordamiento horizontal.
+- Bloqueos anti doble-envío (`isLoading`/`disabled`), confirmación previa con vista previa del alcance en cambios masivos de `WorkersHubView`, `AttendanceGantt`, `OutlookAiPreview`, `ImportsView`, `CatalogView`, `MaintainersView`, `PlanningMaintainerTabs` y `AdminView`, además de validación horaria coherente para `AT`/`PP`/`PC` y turnos que cruzan medianoche (`AttendanceCalendar.tsx`).
+
+### Dashboard y Analítica
+- Nuevos gráficos **Evolución Mensual y Anual** y **Distribución por Tipo de Novedad**, contadores de dotación activa/total y registros `AT`/`PC`, más ranking de atrasos sincronizado con el período y sección seleccionados (`statsUtils.ts`, `Dashboard.tsx`).
+
 ## [1.1.0] — 2026-12-17
 
 ### Interfaz, Contraste y Líneas Difuminadas

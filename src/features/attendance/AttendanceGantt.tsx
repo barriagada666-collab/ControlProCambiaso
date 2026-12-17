@@ -3,8 +3,9 @@ import { useApp } from '../../context/AppContext';
 import { Button, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { classifyAttendanceRecord, getSelectableCatalogItems } from '../../domain/attendanceCatalog';
 import { useToast } from '../../hooks/useToast';
-import { downloadXlsxWorkbook, triggerBlobDownload } from '../../services/excelExportService';
+import { downloadXlsxWorkbook, triggerBlobDownload, type ExcelCellValue } from '../../services/excelExportService';
 import { generateGanttPdfReport } from '../../services/pdfExportService';
+import { recordExportAuditApi } from '../../services/apiClient';
 import { AttendanceStatus, RotatingShiftCode, UserRole, WorkScheduleCode } from '../../types/domain';
 import { formatDateKey, isWeekend } from '../../utils/dateUtils';
 import { getOfficialHolidayInfo } from '../../utils/holidaysUtils';
@@ -36,7 +37,7 @@ interface AttendanceGanttProps {
 }
 
 export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = false, onCellClick }) => {
-  const { user, workers, attendance, catalog, sectionItems, planning, bulkMarkAttendance, bulkDeleteAttendance } = useApp();
+  const { user, workers, attendance, catalog, sectionItems, planning, bulkMarkAttendance, bulkDeleteAttendance, authToken } = useApp();
   const { toast, showToast, hideToast } = useToast();
   const isViewer = user?.role === UserRole.VIEWER;
   const [month, setMonth] = useState(() => new Date());
@@ -213,14 +214,22 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
     ].join(','));
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     triggerBlobDownload(blob, `Carta_Gantt_${monthPrefix}.csv`);
+    if (authToken) {
+      void recordExportAuditApi(authToken, {
+        format: 'CSV',
+        module: 'CartaGantt',
+        scope: sectionFilter || 'Todas las secciones',
+        fileName: `Carta_Gantt_${monthPrefix}.csv`,
+        rowCount: visibleWorkers.length,
+      });
+    }
     showToast('Calendario Gantt exportado a CSV correctamente.', 'success');
   };
 
   const handleExportGanttXlsx = () => {
     const headers = ['Sección', 'Departamento', 'Jornada', 'Turno', 'RUT', 'Trabajador', ...dayMeta.map(m => `${m.day} ${m.weekdayShort}`), 'Presentes', 'Atrasos', 'Ausencias', 'Libres', 'Justificados'];
-    const rows: (string | number)[][] = [];
+    const rows: ExcelCellValue[][] = [];
     const sectionSummary = new Map<string, { workers: number; p: number; at: number; aus: number; lib: number; just: number }>();
-    let grandP = 0; let grandAt = 0; let grandAus = 0; let grandLib = 0; let grandJust = 0;
 
     for (const group of groups) {
       for (const worker of group.workers) {
@@ -236,31 +245,72 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
           else if (mark === 'LIC' || mark === 'VAC' || mark === 'PE' || mark === 'PC') just++;
           return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
         });
-        grandP += p; grandAt += at; grandAus += aus; grandLib += lib; grandJust += just;
         const secStat = sectionSummary.get(worker.section) ?? { workers: 0, p: 0, at: 0, aus: 0, lib: 0, just: 0 };
         secStat.workers++; secStat.p += p; secStat.at += at; secStat.aus += aus; secStat.lib += lib; secStat.just += just;
         sectionSummary.set(worker.section, secStat);
         rows.push([worker.section, worker.department ?? '', worker.shift, worker.rotatingShiftCode ? `Turno ${worker.rotatingShiftCode}` : '', worker.rut, worker.name, ...cells, p, at, aus, lib, just]);
       }
     }
+
+    // Fórmulas dinámicas Excel para totales mensuales por columna resumen
+    const colToA1 = (idx: number): string => {
+      let n = idx + 1;
+      let s = '';
+      while (n > 0) {
+        const r = (n - 1) % 26;
+        s = String.fromCharCode(65 + r) + s;
+        n = Math.floor((n - 1) / 26);
+      }
+      return s;
+    };
+    const dataEndRow = rows.length + 1;
+    const sumStartCol = 6 + dayMeta.length;
     rows.push([
       'Totales diarios (Pres. / Aus.)', '', '', '', '', '',
       ...dailyTotals.map(d => `${d.present}/${d.incidents}`),
-      grandP, grandAt, grandAus, grandLib, grandJust,
+      ...(rows.length > 0
+        ? [0, 1, 2, 3, 4].map(offset => {
+            const c = colToA1(sumStartCol + offset);
+            return { formula: `SUM(${c}2:${c}${dataEndRow})`, numFmt: 'int' as const };
+          })
+        : [0, 0, 0, 0, 0]),
     ]);
 
-    const summaryRows = [...sectionSummary.entries()]
-      .sort((a, b) => b[1].aus - a[1].aus || a[0].localeCompare(b[0], 'es'))
-      .map(([sec, s]) => {
-        const evalTotal = s.p + s.at + s.aus;
-        const rate = evalTotal > 0 ? Math.round(((s.p + s.at) / evalTotal) * 1000) / 10 : 100;
-        return [sec, s.workers, s.p, s.at, s.aus, s.lib, s.just, `${rate}%`];
-      });
+    const sortedSections = [...sectionSummary.entries()].sort((a, b) => b[1].aus - a[1].aus || a[0].localeCompare(b[0], 'es'));
+    const summaryRows: ExcelCellValue[][] = sortedSections.map(([sec, s], idx) => {
+      const rNum = idx + 2;
+      return [
+        sec, s.workers, s.p, s.at, s.aus, s.lib, s.just,
+        { formula: `IF((C${rNum}+D${rNum}+E${rNum})>0,(C${rNum}+D${rNum})/(C${rNum}+D${rNum}+E${rNum}),1)`, numFmt: 'pct' },
+      ];
+    });
+    if (sortedSections.length > 0) {
+      const sumEnd = sortedSections.length + 1;
+      summaryRows.push([
+        'Totales Generales',
+        { formula: `SUM(B2:B${sumEnd})`, numFmt: 'int' },
+        { formula: `SUM(C2:C${sumEnd})`, numFmt: 'int' },
+        { formula: `SUM(D2:D${sumEnd})`, numFmt: 'int' },
+        { formula: `SUM(E2:E${sumEnd})`, numFmt: 'int' },
+        { formula: `SUM(F2:F${sumEnd})`, numFmt: 'int' },
+        { formula: `SUM(G2:G${sumEnd})`, numFmt: 'int' },
+        { formula: `IF((C${sumEnd + 1}+D${sumEnd + 1}+E${sumEnd + 1})>0,(C${sumEnd + 1}+D${sumEnd + 1})/(C${sumEnd + 1}+D${sumEnd + 1}+E${sumEnd + 1}),1)`, numFmt: 'pct' },
+      ]);
+    }
 
     downloadXlsxWorkbook(`Carta_Gantt_${monthPrefix}.xlsx`, [
       { name: `Gantt ${monthPrefix}`, headers, rows, freezeTopRow: true, freezeCols: 6, colorAttendanceCells: true },
       { name: 'Resumen por Sección', headers: ['Sección', 'Trabajadores', 'Presentes (P+PP)', 'Atrasos (AT)', 'Ausencias (AS+AC)', 'Libres (LIB)', 'Justificados', '% Asistencia'], rows: summaryRows, freezeTopRow: true },
     ]);
+    if (authToken) {
+      void recordExportAuditApi(authToken, {
+        format: 'XLSX',
+        module: 'CartaGantt',
+        scope: sectionFilter || 'Todas las secciones',
+        fileName: `Carta_Gantt_${monthPrefix}.xlsx`,
+        rowCount: visibleWorkers.length,
+      });
+    }
     showToast('Calendario Gantt Excel (.xlsx) exportado correctamente.', 'success');
   };
 
@@ -312,6 +362,15 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
         rows: pdfRows,
         dailyTotals: dailyTotals.map(d => ({ present: d.present, incidents: d.incidents })),
       });
+      if (authToken) {
+        void recordExportAuditApi(authToken, {
+          format: 'PDF',
+          module: 'CartaGantt',
+          scope: sectionFilter || 'Todas las secciones',
+          fileName: `Carta_Gantt_${monthPrefix}.pdf`,
+          rowCount: pdfRows.length,
+        });
+      }
       showToast('Calendario Gantt PDF generado correctamente.', 'success');
     } catch {
       showToast('No se pudo generar el PDF de Carta Gantt.', 'error');
@@ -348,6 +407,38 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
     }
     return dates;
   };
+
+  const batchPreview = useMemo(() => {
+    if (!confirmBatchMode || selectedWorkersList.length === 0) return null;
+    const rangeDates = enumerateRangeDates(batchStartDate, batchEndDate);
+    let targetCells = 0;
+    let overwriteCount = 0;
+    let offDayCount = 0;
+    const samples: string[] = [];
+
+    for (const w of selectedWorkersList) {
+      for (const dk of rangeDates) {
+        const dObj = new Date(`${dk}T12:00:00`);
+        const isOff = isWeekend(dObj) || Boolean(getOfficialHolidayInfo(dk, planning.holidays));
+        if (confirmBatchMode === 'apply' && batchSkipNonWorking && isOff) continue;
+        const existing = attendance[w.id]?.[dk];
+        if (confirmBatchMode === 'delete') {
+          if (existing) {
+            targetCells++;
+            if (samples.length < 4) samples.push(`${w.name} (${dk}: ${existing.typeCode ?? existing.status})`);
+          }
+        } else {
+          targetCells++;
+          if (isOff) offDayCount++;
+          if (existing) {
+            overwriteCount++;
+            if (samples.length < 4) samples.push(`${w.name} (${dk}: ${existing.typeCode ?? existing.status} → ${batchTypeCode})`);
+          }
+        }
+      }
+    }
+    return { rangeDatesCount: rangeDates.length, targetCells, overwriteCount, offDayCount, samples };
+  }, [confirmBatchMode, selectedWorkersList, batchStartDate, batchEndDate, batchSkipNonWorking, attendance, planning.holidays, batchTypeCode]);
 
   const executeBatchGantt = async () => {
     if (!confirmBatchMode || selectedWorkersList.length === 0) return;
@@ -429,15 +520,16 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
       )}
       <ConfirmationModal
         isOpen={confirmBatchMode !== null}
-        title={confirmBatchMode === 'delete' ? 'Eliminar marcas seleccionadas' : 'Aplicar edición por lotes'}
+        title={confirmBatchMode === 'delete' ? 'Eliminar marcas seleccionadas' : 'Confirmar edición masiva en Carta Gantt'}
+        isLoading={isBatchBusy}
         message={
           confirmBatchMode === 'delete'
-            ? `¿Eliminar las marcas existentes de ${selectedWorkersList.length} trabajador(es) entre ${batchStartDate} y ${batchEndDate}? Esta acción quedará en historial.`
-            : `¿Aplicar novedad "${batchTypeCode}" a ${selectedWorkersList.length} trabajador(es) entre ${batchStartDate} y ${batchEndDate}?`
+            ? `Trabajadores: ${selectedWorkersList.length} (${selectedWorkersList.slice(0, 3).map(w => w.name).join(', ')}${selectedWorkersList.length > 3 ? '…' : ''}). Rango: ${batchStartDate} al ${batchEndDate}. Se eliminarán ${batchPreview?.targetCells ?? 0} registro(s) con trazabilidad en historial.${batchPreview?.samples.length ? ` Ejemplos: ${batchPreview.samples.join(' | ')}` : ''}`
+            : `Trabajadores: ${selectedWorkersList.length} · Rango: ${batchStartDate} al ${batchEndDate}. Total celdas a escribir: ${batchPreview?.targetCells ?? 0} con código "${batchTypeCode}". Sobrescrituras sobre valores existentes: ${batchPreview?.overwriteCount ?? 0}.${(batchPreview?.offDayCount ?? 0) > 0 ? ` Atención: ${batchPreview?.offDayCount} celda(s) caen en fin de semana o feriado.` : ''}${batchPreview?.samples.length ? ` Ejemplos: ${batchPreview.samples.join(' | ')}` : ''}`
         }
-        confirmText={confirmBatchMode === 'delete' ? 'Eliminar marcas' : 'Aplicar a seleccionados'}
-        type={confirmBatchMode === 'delete' ? 'danger' : 'info'}
-        onCancel={() => setConfirmBatchMode(null)}
+        confirmText={confirmBatchMode === 'delete' ? `Eliminar (${batchPreview?.targetCells ?? 0})` : `Aplicar (${batchPreview?.targetCells ?? 0} marcas)`}
+        type={confirmBatchMode === 'delete' ? 'danger' : (batchPreview?.overwriteCount ? 'warning' : 'info')}
+        onCancel={() => { if (!isBatchBusy) setConfirmBatchMode(null); }}
         onConfirm={() => { void executeBatchGantt(); }}
       />
 

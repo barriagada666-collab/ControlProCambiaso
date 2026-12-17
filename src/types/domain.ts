@@ -424,6 +424,9 @@ export interface SubqParseResponse {
   engine: 'subq';
   model: string;
   latencyMs: number;
+  promptChars?: number;
+  truncatedPrompt?: boolean;
+  cached?: boolean;
   records: SubqExtractedRecord[];
   codeMap?: Record<string, string>;
   rawJson: unknown;
@@ -431,7 +434,19 @@ export interface SubqParseResponse {
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
 }
 
+export interface AdminConfigAuditEntry {
+  id: string;
+  entityType: string;
+  entityId: string;
+  sectionName: string | null;
+  action: string;
+  reason: string | null;
+  changedBy: string | null;
+  changedAt: string;
+}
+
 export interface AdminAuditSummary {
   changes: AttendanceHistoryEntry[];
   batches: ImportBatchAudit[];
+  configChanges?: AdminConfigAuditEntry[];
 }

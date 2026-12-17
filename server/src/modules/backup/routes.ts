@@ -18,6 +18,7 @@ import { ensureSection } from '../sections/repository.js';
 import { upsertAttendanceBulk } from '../attendance/repository.js';
 import { createWorker, findByRut } from '../workers/repository.js';
 import { createWorkerSchema } from '../workers/schemas.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 
 const OFFICIAL_CODE_SET = new Set<string>(OFFICIAL_ATTENDANCE_CODES);
 const hhMmOptional = z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/).optional();
@@ -74,13 +75,22 @@ const safeParseComp = (raw?: string | null): Record<string, unknown> | undefined
 };
 
 export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
-  app.get('/api/backup/export', { preHandler: requireRole('ADMIN') }, async () => {
+  app.get('/api/backup/export', { preHandler: requireRole('ADMIN') }, async request => {
     const [sectionRows, catalogRows, workerRows, attendanceRows] = await Promise.all([
       db.select().from(sections).orderBy(asc(sections.name)),
       db.select().from(attendanceTypes).orderBy(asc(attendanceTypes.sortOrder), asc(attendanceTypes.name)),
       db.select().from(workers).orderBy(asc(workers.name)),
       db.select().from(attendanceRecords).orderBy(asc(attendanceRecords.dateKey)),
     ]);
+
+    await appendConfigAudit(db, {
+      entityType: 'BACKUP',
+      entityId: `backup-export-${Date.now()}`,
+      action: 'EXPORT_JSON',
+      newConfig: { workers: workerRows.length, attendance: attendanceRows.length },
+      changedBy: request.user?.username ?? 'admin',
+      reason: 'Exportación de respaldo integral JSON',
+    });
 
     const rutById = new Map(workerRows.map(w => [w.id, w.rut]));
     return {
@@ -267,6 +277,14 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
       }
 
       const restoredAttendance = await upsertAttendanceBulk(tx, toUpsert);
+      await appendConfigAudit(tx, {
+        entityType: 'BACKUP',
+        entityId: `backup-restore-${Date.now()}`,
+        action: 'RESTORE',
+        newConfig: { restoredWorkers, restoredAttendance: restoredAttendance.length, skippedAttendance, restoredCatalog },
+        changedBy: actor ?? 'admin',
+        reason: 'Restauración de respaldo JSON',
+      });
       return {
         restoredWorkers,
         restoredAttendance: restoredAttendance.length,

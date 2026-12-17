@@ -32,6 +32,7 @@ export const CatalogView = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editing, setEditing] = useState<AttendanceCatalogItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -183,7 +184,7 @@ export const CatalogView = () => {
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 border-b border-slate-200 dark:border-gray-700">
+            <thead className="bg-slate-100/90 dark:bg-gray-900 uppercase font-bold text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-gray-700">
               <tr>
                 <th className="p-3">Código</th>
                 <th className="p-3">Nombre Oficial</th>
@@ -248,12 +249,24 @@ export const CatalogView = () => {
                     <td className="p-3 text-right space-x-2 whitespace-nowrap">
                       {isAdmin ? (
                         <>
-                          <Button size="sm" variant="secondary" onClick={() => openEdit(item)}>Editar</Button>
+                          <Button size="sm" variant="secondary" disabled={Boolean(togglingId)} onClick={() => openEdit(item)}>Editar</Button>
                           <Button
                             size="sm"
                             variant={item.active ? 'danger' : 'soft'}
-                            disabled={(item.code === 'PRESENT' || item.code === 'P') && item.active}
-                            onClick={() => void toggleCatalogItem(item.id).then(ok => ok && showToast(item.active ? 'Desactivado' : 'Activado', 'success'))}
+                            isLoading={togglingId === item.id}
+                            disabled={Boolean(togglingId) || ((item.code === 'PRESENT' || item.code === 'P') && item.active)}
+                            onClick={async () => {
+                              setTogglingId(item.id);
+                              try {
+                                const ok = await toggleCatalogItem(item.id);
+                                showToast(
+                                  ok ? (item.active ? 'Desactivado' : 'Activado') : 'No se pudo cambiar el estado',
+                                  ok ? 'success' : 'error'
+                                );
+                              } finally {
+                                setTogglingId(null);
+                              }
+                            }}
                           >
                             {item.active ? 'Desactivar' : 'Activar'}
                           </Button>
@@ -272,7 +285,7 @@ export const CatalogView = () => {
 
       <BaseModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => { if (!saving) setIsModalOpen(false); }}
         title={editing ? `Editar novedad: ${editing.name}` : 'Crear tipo de novedad'}
       >
         <form onSubmit={handleSave} className="space-y-4">
@@ -382,7 +395,7 @@ export const CatalogView = () => {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
+            <Button variant="ghost" disabled={saving} onClick={() => setIsModalOpen(false)}>Cancelar</Button>
             <Button type="submit" isLoading={saving} icon="check">Guardar novedad</Button>
           </div>
         </form>

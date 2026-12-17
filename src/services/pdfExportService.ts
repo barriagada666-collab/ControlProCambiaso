@@ -3,6 +3,20 @@ import { APP_CONFIG } from '../config/appConfig';
 import { classifyAttendanceRecord } from '../domain/attendanceCatalog';
 import { formatDateKey, isHoliday } from '../utils/dateUtils';
 
+/** Normaliza texto hacia WinAnsi/Windows-1252 para evitar glifos corruptos en fuente estándar Helvetica de jsPDF. */
+export const sanitizePdfText = (raw: unknown): string =>
+    String(raw ?? '')
+        .replace(/✓|✔/g, 'P')
+        .replace(/[–—]/g, '-')
+        .replace(/[•·]/g, ' - ')
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/[\u0000-\u001F]/g, ' ')
+        // Conservar ASCII + Latin-1 extendido WinAnsi soportado por Helvetica estándar
+        .replace(/[^\u0020-\u00FF€ŠŽšžŸŒœ]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
 export const generatePDFReport = async (
     workers: Worker[], 
     attendance: AttendanceData, 
@@ -143,67 +157,87 @@ export interface GerencialPdfInput {
     fileName?: string;
 }
 
-export const generateGerencialPdfReport = async (input: GerencialPdfInput): Promise<void> => {
+export const generateGerencialPdfBytes = async (input: GerencialPdfInput): Promise<Uint8Array> => {
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
         import('jspdf'),
         import('jspdf-autotable'),
     ]);
-    const doc = new jsPDF({ orientation: 'landscape' });
-    const companyName = APP_CONFIG.brandName;
-    const generatedDate = new Date().toLocaleString('es-CL');
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const companyName = sanitizePdfText(APP_CONFIG.brandName);
+    const generatedDate = sanitizePdfText(new Date().toLocaleString('es-CL'));
 
     doc.setFillColor(8, 40, 64);
     doc.rect(0, 0, 297, 26, 'F');
     doc.setFillColor(200, 168, 120);
     doc.rect(0, 25, 297, 1.5, 'F');
-    doc.setFontSize(18);
+    doc.setFontSize(16);
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.text(`${companyName} — ${input.title}`, 14, 17);
-    doc.setFontSize(9);
+    doc.text(sanitizePdfText(`${companyName} - ${input.title}`), 12, 16.5, { maxWidth: 195 });
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Generado: ${generatedDate} | Usuario: ${input.user}`, 283, 17, { align: 'right' });
+    doc.text(sanitizePdfText(`Generado: ${generatedDate} | Usuario: ${input.user}`), 285, 16.5, { align: 'right' });
 
     doc.setTextColor(31, 41, 55);
-    doc.setFontSize(10);
-    doc.text(input.subtitle, 14, 34);
+    doc.setFontSize(9.5);
+    const truncated = input.rows.length > 1500;
+    const subtitleText = sanitizePdfText(
+        `${input.subtitle}${truncated ? ` (Mostrando primeros 1.500 de ${input.rows.length} registros)` : ''}`
+    );
+    const subLines = doc.splitTextToSize(subtitleText || '-', 273) as string[];
+    doc.text(subLines, 12, 33);
 
-    // Franja KPI
-    const kpiLine = input.kpis.map(k => `${k.label}: ${k.value}`).join('   |   ');
+    // Franja KPI con ajuste automático de línea
+    const kpiLine = sanitizePdfText(input.kpis.map(k => `${k.label}: ${k.value}`).join('  |  '));
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text(kpiLine, 14, 41);
+    doc.setFontSize(8.5);
+    const kpiY = 33 + subLines.length * 4.5 + 1.5;
+    const kpiLines = doc.splitTextToSize(kpiLine || '-', 273) as string[];
+    doc.text(kpiLines, 12, kpiY);
+
+    const bodyRows = input.rows.length === 0
+        ? [['Sin registros para los filtros seleccionados', '', '', '', '', '', '', '', '', '', '']]
+        : input.rows.slice(0, 1500).map(r => [
+            sanitizePdfText(r.dateKey) || '-',
+            sanitizePdfText(r.workerRut) || '-',
+            sanitizePdfText(r.workerName) || '-',
+            sanitizePdfText(r.section) || '-',
+            sanitizePdfText(r.scheduleLabel) || '-',
+            sanitizePdfText(r.code) || '-',
+            sanitizePdfText(r.typeName) || '-',
+            sanitizePdfText(r.category) || '-',
+            sanitizePdfText(r.reason) || '-',
+            sanitizePdfText(r.comment) || '-',
+            sanitizePdfText(r.updatedBy) || '-',
+        ]);
 
     autoTable(doc, {
-        startY: 47,
+        startY: kpiY + kpiLines.length * 4 + 3,
+        margin: { left: 10, right: 10, bottom: 12 },
         head: [['Fecha', 'RUT', 'Trabajador', 'Sección', 'Jornada', 'Cód.', 'Novedad', 'Categoría', 'Motivo', 'Observaciones', 'Resp.']],
-        body: input.rows.slice(0, 1500).map(r => [
-            r.dateKey,
-            r.workerRut,
-            r.workerName,
-            r.section,
-            r.scheduleLabel || '-',
-            r.code || '-',
-            r.typeName,
-            r.category || '-',
-            r.reason || '-',
-            r.comment || '-',
-            r.updatedBy || '-',
-        ]),
+        body: bodyRows,
         theme: 'grid',
-        headStyles: { fillColor: [2, 94, 135], textColor: 255, fontStyle: 'bold' },
-        styles: { fontSize: 7.5, cellPadding: 2 },
+        headStyles: { fillColor: [2, 94, 135], textColor: 255, fontStyle: 'bold', fontSize: 7.5 },
+        styles: { fontSize: 7.2, cellPadding: 1.8, overflow: 'linebreak' },
     });
 
     const pageCount = doc.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
         doc.setPage(i);
         doc.setFontSize(8);
-        doc.setTextColor(156, 163, 175);
-        doc.text(`Página ${i} de ${pageCount} - ${companyName}`, 148, 204, { align: 'center' });
+        doc.setTextColor(100, 116, 139);
+        doc.text(sanitizePdfText(`Página ${i} de ${pageCount} - ${companyName}`), 148.5, 204, { align: 'center' });
     }
 
-    doc.save(input.fileName ?? `Informe_Gerencial_${formatDateKey(new Date())}.pdf`);
+    return new Uint8Array(doc.output('arraybuffer'));
+};
+
+export const generateGerencialPdfReport = async (input: GerencialPdfInput): Promise<void> => {
+    const bytes = await generateGerencialPdfBytes(input);
+    const { triggerBlobDownload } = await import('./excelExportService');
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), input.fileName ?? `Informe_Gerencial_${formatDateKey(new Date())}.pdf`);
 };
 
 export interface GanttPdfInput {
@@ -243,41 +277,43 @@ const GANTT_PDF_COLORS: Record<string, { bg: [number, number, number]; fg: [numb
     PC: { bg: [224, 231, 255], fg: [67, 56, 202] },
 };
 
-/** Genera el PDF horizontal completo de la Carta Gantt mensual (trabajadores, días, códigos y totales). */
-export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void> => {
+/** Genera bytes binarios PDF A4 horizontal de Carta Gantt (31 días caben dentro de 281mm útiles). */
+export const generateGanttPdfBytes = async (input: GanttPdfInput): Promise<Uint8Array> => {
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
         import('jspdf'),
         import('jspdf-autotable'),
     ]);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    const companyName = APP_CONFIG.brandName;
-    const generatedDate = new Date().toLocaleString('es-CL');
+    const companyName = sanitizePdfText(APP_CONFIG.brandName);
+    const generatedDate = sanitizePdfText(new Date().toLocaleString('es-CL'));
 
     // Cabecera corporativa Cambiaso
     doc.setFillColor(8, 40, 64);
     doc.rect(0, 0, 297, 22, 'F');
     doc.setFillColor(200, 168, 120);
     doc.rect(0, 21, 297, 1.3, 'F');
-    doc.setFontSize(15);
+    doc.setFontSize(14);
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.text(`${companyName} — Carta Gantt Mensual (${input.monthLabel})`, 10, 14);
+    doc.text(sanitizePdfText(`${companyName} - Carta Gantt Mensual (${input.monthLabel})`), 10, 14, { maxWidth: 190 });
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Generado: ${generatedDate} | Usuario: ${input.user}`, 287, 14, { align: 'right' });
+    doc.text(sanitizePdfText(`Generado: ${generatedDate} | Usuario: ${input.user}`), 287, 14, { align: 'right' });
 
     doc.setTextColor(51, 65, 85);
     doc.setFontSize(8);
-    doc.text(`Filtros: ${input.filterSummary || 'Todos los trabajadores'} | Total listado: ${input.rows.length}`, 10, 28);
+    doc.text(sanitizePdfText(`Filtros: ${input.filterSummary || 'Todos los trabajadores'} | Total listado: ${input.rows.length}`), 10, 28, { maxWidth: 277 });
     doc.setTextColor(71, 85, 105);
     doc.setFontSize(7.2);
-    doc.text('Códigos: P=Presente · PP=Retiro/Permiso · AS=Aus. s/aviso · AC=Aus. c/aviso · LIB=Libre · LIC=Licencia · VAC=Vacaciones · PE=Perm. Esp. · AT=Atraso · PC=Pacto', 10, 32.5);
+    doc.text('Códigos: P=Presente | PP=Retiro/Permiso | AS=Aus. s/aviso | AC=Aus. c/aviso | LIB=Libre | LIC=Licencia | VAC=Vacaciones | PE=Perm. Esp. | AT=Atraso | PC=Pacto', 10, 32.5);
 
+    const dayCount = Math.max(1, input.dayHeaders.length);
+    const safeDayHeaders = input.dayHeaders.map(h => sanitizePdfText(h));
     const head = [[
         'Trabajador',
         'RUT',
         'Sección',
-        ...input.dayHeaders,
+        ...safeDayHeaders,
         'P',
         'AT',
         'AUS',
@@ -285,11 +321,12 @@ export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void
         'JUS',
     ]];
 
+    const paddedDailyTotals = Array.from({ length: dayCount }, (_, i) => input.dailyTotals[i] ?? { present: 0, incidents: 0 });
     const totalRow = [
         'Totales diarios (Pres. / Aus.)',
         '',
         '',
-        ...input.dailyTotals.map(d => `${d.present}/${d.incidents}`),
+        ...paddedDailyTotals.map(d => `${d.present}/${d.incidents}`),
         input.rows.reduce((s, r) => s + r.presentCount, 0),
         input.rows.reduce((s, r) => s + r.lateCount, 0),
         input.rows.reduce((s, r) => s + r.absentCount, 0),
@@ -297,33 +334,52 @@ export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void
         input.rows.reduce((s, r) => s + r.justifiedCount, 0),
     ];
 
-    const body = [
-        ...input.rows.map(r => [
-            r.workerName,
-            r.rut,
-            r.section,
-            ...r.dayCodes,
-            r.presentCount,
-            r.lateCount,
-            r.absentCount,
-            r.libCount,
-            r.justifiedCount,
-        ]),
-        totalRow,
-    ];
+    const emptyRow = [[{
+        content: 'Sin trabajadores ni registros para mostrar en este período.',
+        colSpan: 3 + dayCount + 5,
+        styles: { halign: 'center' as const, fontStyle: 'italic' as const },
+    }]];
+    const body = input.rows.length === 0
+        ? emptyRow
+        : [
+            ...input.rows.map(r => [
+                sanitizePdfText(r.workerName) || '-',
+                sanitizePdfText(r.rut) || '-',
+                sanitizePdfText(r.section) || '-',
+                ...Array.from({ length: dayCount }, (_, i) => {
+                    const token = sanitizePdfText(r.dayCodes[i] ?? '');
+                    return token;
+                }),
+                r.presentCount,
+                r.lateCount,
+                r.absentCount,
+                r.libCount,
+                r.justifiedCount,
+            ]),
+            totalRow,
+        ];
+
+    // Ajuste matemático para encajar exactamente en 281mm útiles (A4 landscape 297mm - 16mm márgenes) hasta 31 días
+    const printableWidth = 281;
+    const workerColW = 28;
+    const rutColW = 17;
+    const sectionColW = 15;
+    const sumColW = 7.6;
+    const remainingForDays = printableWidth - (workerColW + rutColW + sectionColW + 5 * sumColW);
+    const dayColW = Math.min(5.7, Math.max(4.3, Math.floor((remainingForDays / dayCount) * 100) / 100));
 
     const firstDayColIdx = 3;
-    const lastDayColIdx = 3 + input.dayHeaders.length - 1;
+    const lastDayColIdx = 3 + dayCount - 1;
     const columnStyles: Record<number, { cellWidth?: number; halign?: 'left' | 'center' | 'right'; fontStyle?: 'bold' | 'normal' }> = {
-        0: { cellWidth: 32, fontStyle: 'bold', halign: 'left' },
-        1: { cellWidth: 19, halign: 'left' },
-        2: { cellWidth: 18, halign: 'left' },
+        0: { cellWidth: workerColW, fontStyle: 'bold', halign: 'left' },
+        1: { cellWidth: rutColW, halign: 'left' },
+        2: { cellWidth: sectionColW, halign: 'left' },
     };
     for (let c = firstDayColIdx; c <= lastDayColIdx; c++) {
-        columnStyles[c] = { cellWidth: 5.9, halign: 'center' };
+        columnStyles[c] = { cellWidth: dayColW, halign: 'center' };
     }
     for (let c = lastDayColIdx + 1; c <= lastDayColIdx + 5; c++) {
-        columnStyles[c] = { cellWidth: 7.4, halign: 'center', fontStyle: 'bold' };
+        columnStyles[c] = { cellWidth: sumColW, halign: 'center', fontStyle: 'bold' };
     }
 
     autoTable(doc, {
@@ -337,12 +393,12 @@ export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void
             textColor: 255,
             fontStyle: 'bold',
             halign: 'center',
-            fontSize: 6.2,
-            cellPadding: 0.9,
+            fontSize: dayCount >= 28 ? 5.1 : 5.8,
+            cellPadding: { top: 0.65, right: 0.2, bottom: 0.65, left: 0.2 },
         },
         styles: {
-            fontSize: 6.1,
-            cellPadding: 0.8,
+            fontSize: dayCount >= 28 ? 5.1 : 5.8,
+            cellPadding: { top: 0.6, right: 0.2, bottom: 0.6, left: 0.2 },
             lineColor: [203, 213, 225],
             lineWidth: 0.15,
             overflow: 'ellipsize',
@@ -350,7 +406,7 @@ export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void
         columnStyles,
         didParseCell: (data) => {
             if (data.section !== 'body') return;
-            const isTotalRow = data.row.index === body.length - 1;
+            const isTotalRow = input.rows.length > 0 && data.row.index === body.length - 1;
             if (isTotalRow) {
                 data.cell.styles.fillColor = [226, 232, 240];
                 data.cell.styles.textColor = [15, 23, 42];
@@ -374,8 +430,16 @@ export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void
         doc.setPage(i);
         doc.setFontSize(7.5);
         doc.setTextColor(100, 116, 139);
-        doc.text(`Página ${i} de ${pageCount} · ${companyName} · Carta Gantt ${input.monthPrefix}`, 148.5, 204, { align: 'center' });
+        doc.text(sanitizePdfText(`Página ${i} de ${pageCount} | ${companyName} | Carta Gantt ${input.monthPrefix}`), 148.5, 204, { align: 'center' });
     }
 
-    doc.save(`Carta_Gantt_${input.monthPrefix}.pdf`);
+    return new Uint8Array(doc.output('arraybuffer'));
+};
+
+export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void> => {
+    const bytes = await generateGanttPdfBytes(input);
+    const { triggerBlobDownload } = await import('./excelExportService');
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), `Carta_Gantt_${input.monthPrefix}.pdf`);
 };

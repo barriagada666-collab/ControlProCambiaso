@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG } from '../../config/appConfig';
@@ -8,6 +8,7 @@ import { AttendanceStatus, type SubqExtractedRecord, UserRole } from '../../type
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
 import { triggerBlobDownload } from '../../services/excelExportService';
+import { recordExportAuditApi } from '../../services/apiClient';
 import {
   extractFileContent,
   type ExtractedAttachment,
@@ -99,6 +100,7 @@ interface AiSessionState {
 export const ImportsView = () => {
   const {
     user,
+    authToken,
     importWorkers,
     workers,
     attendance,
@@ -127,6 +129,12 @@ export const ImportsView = () => {
   const [extractedAttachments, setExtractedAttachments] = useState<ExtractedAttachment[]>([]);
   const [rollbackTargetId, setRollbackTargetId] = useState<string | null>(null);
   const [isRollingBack, setIsRollingBack] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<'clear_unimported' | 'confirm_tabular' | null>(null);
+  const subqAbortRef = useRef<AbortController | null>(null);
+  const cancelSubqAnalysis = useCallback(() => {
+    subqAbortRef.current?.abort();
+    setProcessingLabel('Cancelando análisis IA…');
+  }, []);
   const [tabularSourceType, setTabularSourceType] = useState<SupportedSourceType>('FILE_XLSX');
   const [tabularFileName, setTabularFileName] = useState('Planilla');
 
@@ -228,10 +236,18 @@ export const ImportsView = () => {
   ): Promise<{ ok: true; count: number } | { ok: false; error: string }> => {
     setSubqError(null);
     setSubqRunning(true);
+    const abortController = new AbortController();
+    subqAbortRef.current = abortController;
+    const startedAt = performance.now();
     try {
       const combinedRecords: SubqExtractedRecord[] = [];
       const combinedJson: unknown[] = [];
       let totalLatency = 0;
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let totalTokens = 0;
+      let totalPromptChars = 0;
+      let cacheHits = 0;
       let usedModel = aiConfig?.model ?? 'subq-savant-1.4';
       let completedChunks = 0;
 
@@ -301,22 +317,31 @@ export const ImportsView = () => {
         bucket: Bucket,
         depth = 0
       ): Promise<{ ok: true } | { ok: false; error: string }> => {
+        if (abortController.signal.aborted) {
+          return { ok: false, error: 'Análisis SubQ cancelado por el usuario.' };
+        }
         let res = await analyzeWithSubq({
           text: chunk.text,
           sourceType,
           sourceName: chunk.label || sourceName,
           referenceYear: chunk.referenceYear,
-        });
-        for (let attempt = 0; !res.ok && attempt < 3 && isRateLimitError(res.error); attempt++) {
+        }, abortController.signal);
+        for (let attempt = 0; !res.ok && !abortController.signal.aborted && attempt < 3 && isRateLimitError(res.error); attempt++) {
           await sleep(2000 * 2 ** attempt);
+          if (abortController.signal.aborted) {
+            return { ok: false, error: 'Análisis SubQ cancelado por el usuario.' };
+          }
           res = await analyzeWithSubq({
             text: chunk.text,
             sourceType,
             sourceName: chunk.label || sourceName,
             referenceYear: chunk.referenceYear,
-          });
+          }, abortController.signal);
         }
         if (!res.ok) {
+          if (abortController.signal.aborted) {
+            return { ok: false, error: 'Análisis SubQ cancelado por el usuario.' };
+          }
           if (depth < 3 && isTimeoutLikeError(res.error)) {
             const halves = splitChunkInHalf(chunk);
             if (halves) {
@@ -329,6 +354,13 @@ export const ImportsView = () => {
         }
         usedModel = res.data.model;
         totalLatency += res.data.latencyMs;
+        totalPromptChars += res.data.promptChars ?? 0;
+        if (res.data.cached) cacheHits++;
+        if (res.data.usage) {
+          totalPromptTokens += res.data.usage.promptTokens ?? 0;
+          totalCompletionTokens += res.data.usage.completionTokens ?? 0;
+          totalTokens += res.data.usage.totalTokens ?? 0;
+        }
         bucket.records.push(...res.data.records);
         bucket.json.push(res.data.rawJson);
         return { ok: true };
@@ -347,7 +379,7 @@ export const ImportsView = () => {
         );
       updateLabel();
       const runWorker = async () => {
-        while (nextIndex < chunks.length) {
+        while (!abortController.signal.aborted && nextIndex < chunks.length) {
           const idx = nextIndex++;
           const outcome = await processOneChunk(chunks[idx], buckets[idx]);
           if (outcome.ok) completedChunks++;
@@ -357,6 +389,11 @@ export const ImportsView = () => {
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, runWorker));
+      if (abortController.signal.aborted) {
+        const msg = 'Análisis SubQ cancelado por el usuario.';
+        setSubqError(msg);
+        return { ok: false, error: msg };
+      }
       for (const b of buckets) {
         combinedRecords.push(...b.records);
         combinedJson.push(...b.json);
@@ -381,6 +418,7 @@ export const ImportsView = () => {
         defaultSec || outlookDefaultSection || undefined,
         planning
       );
+      const wallClockMs = Math.round(performance.now() - startedAt);
       setAiSession({
         sourceType,
         sourceName,
@@ -391,13 +429,21 @@ export const ImportsView = () => {
         aiEngineMeta: {
           engine: 'subq',
           model: usedModel,
-          latencyMs: totalLatency,
+          latencyMs: wallClockMs || totalLatency,
+          promptChars: totalPromptChars > 0 ? totalPromptChars : undefined,
+          cached: completedChunks > 0 && cacheHits === completedChunks,
+          usage: totalTokens > 0
+            ? { promptTokens: totalPromptTokens, completionTokens: totalCompletionTokens, totalTokens }
+            : undefined,
           rawJson: combinedJson.length === 1 ? combinedJson[0] : combinedJson,
         },
       });
       setStep('ai_preview');
       return { ok: true, count: parsed.rows.length };
     } finally {
+      if (subqAbortRef.current === abortController) {
+        subqAbortRef.current = null;
+      }
       setSubqRunning(false);
     }
   }, [analyzeWithSubq, aiConfig?.model, workers, attendance, catalog, outlookDefaultSection, planning]);
@@ -451,18 +497,27 @@ export const ImportsView = () => {
         setSubqRunning(true);
         setIsProcessing(true);
         setProcessingLabel('Normalizando matriz pegada con SubQ Savant 1.4…');
+        const abortController = new AbortController();
+        subqAbortRef.current = abortController;
+        const startedAt = performance.now();
         try {
           const subqRes = await analyzeWithSubq({
             text: hybridPlan.hybridPromptText,
             sourceType: 'OUTLOOK_TEXT',
             sourceName: 'Pegado Matriz Outlook (SubQ Savant 1.4)',
             referenceYear: hybridPlan.referenceYear,
-          });
+          }, abortController.signal);
+          if (abortController.signal.aborted) {
+            setSubqError('Análisis SubQ cancelado por el usuario.');
+            showToast('Análisis IA cancelado.', 'error');
+            return;
+          }
           if (subqRes.ok) {
             const parsed = buildSmartRowsFromHybridSubq({
               events: hybridPlan.deterministicEvents,
               codeMap: subqRes.data.codeMap ?? {},
               ambiguousRecords: subqRes.data.records,
+              ambiguousEvents: hybridPlan.ambiguousEvents,
               workers,
               attendance,
               catalog,
@@ -481,7 +536,10 @@ export const ImportsView = () => {
                 aiEngineMeta: {
                   engine: 'subq',
                   model: subqRes.data.model,
-                  latencyMs: subqRes.data.latencyMs,
+                  latencyMs: Math.round(performance.now() - startedAt) || subqRes.data.latencyMs,
+                  promptChars: subqRes.data.promptChars,
+                  cached: subqRes.data.cached,
+                  usage: subqRes.data.usage,
                   rawJson: subqRes.data.rawJson,
                 },
               });
@@ -493,6 +551,7 @@ export const ImportsView = () => {
             showToast(`SubQ no respondió (${subqRes.error}); usando motor matricial predeterminado.`, 'error');
           }
         } finally {
+          if (subqAbortRef.current === abortController) subqAbortRef.current = null;
           setSubqRunning(false);
           setIsProcessing(false);
         }
@@ -568,18 +627,27 @@ export const ImportsView = () => {
             setSubqError(null);
             setSubqRunning(true);
             setProcessingLabel('Normalizando planilla CSV con SubQ Savant 1.4…');
+            const abortController = new AbortController();
+            subqAbortRef.current = abortController;
+            const startedAt = performance.now();
             try {
               const subqRes = await analyzeWithSubq({
                 text: hybridPlan.hybridPromptText,
                 sourceType: extracted.sourceType,
                 sourceName: label,
                 referenceYear: hybridPlan.referenceYear,
-              });
+              }, abortController.signal);
+              if (abortController.signal.aborted) {
+                setSubqError('Análisis SubQ cancelado por el usuario.');
+                showToast('Análisis IA cancelado.', 'error');
+                return;
+              }
               if (subqRes.ok) {
                 const parsed = buildSmartRowsFromHybridSubq({
                   events: hybridPlan.deterministicEvents,
                   codeMap: subqRes.data.codeMap ?? {},
                   ambiguousRecords: subqRes.data.records,
+                  ambiguousEvents: hybridPlan.ambiguousEvents,
                   workers,
                   attendance,
                   catalog,
@@ -598,7 +666,10 @@ export const ImportsView = () => {
                     aiEngineMeta: {
                       engine: 'subq',
                       model: subqRes.data.model,
-                      latencyMs: subqRes.data.latencyMs,
+                      latencyMs: Math.round(performance.now() - startedAt) || subqRes.data.latencyMs,
+                      promptChars: subqRes.data.promptChars,
+                      cached: subqRes.data.cached,
+                      usage: subqRes.data.usage,
                       rawJson: subqRes.data.rawJson,
                     },
                   });
@@ -610,10 +681,15 @@ export const ImportsView = () => {
                 setSubqError(subqRes.error);
               }
             } finally {
+              if (subqAbortRef.current === abortController) subqAbortRef.current = null;
               setSubqRunning(false);
             }
           } else if (hybridPlan.fallbackChunks.length > 0) {
             const subqRes = await runSubqChunks(hybridPlan.fallbackChunks, extracted.sourceType, label);
+            if (!subqRes.ok && subqRes.error.toLowerCase().includes('cancelado')) {
+              showToast('Análisis IA cancelado.', 'error');
+              return;
+            }
             if (subqRes.ok && subqRes.count > 0) {
               return;
             }
@@ -791,6 +867,7 @@ export const ImportsView = () => {
   };
 
   const handleQuickCreateWorker = async (row: AttendanceImportRow) => {
+    if (creatingRowId) return;
     const name = row.rawName.trim();
     const rut = row.rawRut.trim();
     if (name.length < 4) {
@@ -843,7 +920,7 @@ export const ImportsView = () => {
   }, [analysis, workers]);
 
   const handleQuickCreateAllMissingWorkers = async () => {
-    if (missingWorkersToCreate.length === 0) return;
+    if (creatingRowId || missingWorkersToCreate.length === 0) return;
     setCreatingRowId('batch');
     try {
       const targetSection = sectionHint ?? sections[0] ?? 'Sin Sección';
@@ -977,6 +1054,15 @@ export const ImportsView = () => {
     }
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     triggerBlobDownload(blob, 'errores_import.csv');
+    if (authToken) {
+      void recordExportAuditApi(authToken, {
+        format: 'CSV',
+        module: 'ImportacionTabular',
+        scope: step,
+        fileName: 'errores_import.csv',
+        rowCount: lines.length,
+      });
+    }
   };
 
   const mappingSelect = (field: ImportField, required: boolean) => (
@@ -1116,7 +1202,21 @@ export const ImportsView = () => {
           type="warning"
           isLoading={isRollingBack}
           onConfirm={() => void handleRollback()}
-          onCancel={() => setRollbackTargetId(null)}
+          onCancel={() => { if (!isRollingBack) setRollbackTargetId(null); }}
+        />
+
+        <ConfirmationModal
+          isOpen={pendingConfirm === 'clear_unimported'}
+          title="Descartar registros pendientes"
+          message={`¿Deseas descartar los ${unimportedRows.length} registro(s) pendientes de corrección? Esta acción limpia únicamente la cola temporal de importación.`}
+          confirmText="Sí, descartar"
+          cancelText="Conservar"
+          type="warning"
+          onConfirm={() => {
+            clearUnimportedRows();
+            setPendingConfirm(null);
+          }}
+          onCancel={() => setPendingConfirm(null)}
         />
 
         {unimportedRows.length > 0 && (
@@ -1133,7 +1233,7 @@ export const ImportsView = () => {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={clearUnimportedRows}>Descartar</Button>
+              <Button size="sm" variant="secondary" onClick={() => setPendingConfirm('clear_unimported')}>Descartar</Button>
               <Button size="sm" onClick={() => setStep('unimported')}>Editar no importados ({unimportedRows.length})</Button>
             </div>
           </div>
@@ -1215,9 +1315,14 @@ export const ImportsView = () => {
                 </Badge>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
-                <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => { setOutlookText(''); setSubqError(null); }} disabled={!outlookText}>
+                <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => { setOutlookText(''); setSubqError(null); }} disabled={!outlookText || subqRunning}>
                   Limpiar
                 </Button>
+                {subqRunning && (
+                  <Button size="sm" variant="danger" className="whitespace-nowrap" onClick={cancelSubqAnalysis}>
+                    Cancelar análisis IA
+                  </Button>
+                )}
                 {aiReady && (
                   <Button size="sm" variant="soft" className="whitespace-nowrap" onClick={handleAnalyzeOutlookPaste} disabled={subqRunning}>
                     Motor predeterminado
@@ -1261,12 +1366,19 @@ export const ImportsView = () => {
                   </p>
                 )}
                 <p className="text-xs text-slate-400 mb-6">Máx. 5 MB · Detección de hojas, encabezados, tablas, correos y adjuntos</p>
-                <label className="cursor-pointer inline-block">
-                  <input type="file" className="hidden" accept=".xlsx,.xls,.csv,.pdf,.docx,.doc,.txt,.eml,.msg" onChange={handleFileChange} />
-                  <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
-                    {isProcessing ? processingLabel : 'Seleccionar archivo'}
-                  </span>
-                </label>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <label className={isProcessing ? 'cursor-wait inline-block' : 'cursor-pointer inline-block'}>
+                    <input type="file" className="hidden" disabled={isProcessing} accept=".xlsx,.xls,.csv,.pdf,.docx,.doc,.txt,.eml,.msg" onChange={handleFileChange} />
+                    <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                      {isProcessing ? processingLabel : 'Seleccionar archivo'}
+                    </span>
+                  </label>
+                  {subqRunning && (
+                    <Button size="sm" variant="danger" onClick={cancelSubqAnalysis}>
+                      Cancelar análisis IA
+                    </Button>
+                  )}
+                </div>
               </div>
             </Card>
 
@@ -1282,6 +1394,7 @@ export const ImportsView = () => {
                       size="sm"
                       variant="secondary"
                       icon="file"
+                      disabled={isProcessing}
                       onClick={() => {
                         const copy = new Uint8Array(att.content.byteLength);
                         copy.set(att.content);
@@ -1407,7 +1520,36 @@ export const ImportsView = () => {
         </div>
       </BaseModal>
 
-      <div className="bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-xs border border-slate-100 dark:border-gray-700 mb-4 space-y-3">
+      <ConfirmationModal
+        isOpen={pendingConfirm === 'clear_unimported'}
+        title="Descartar registros pendientes"
+        message={`¿Deseas limpiar los ${unimportedRows.length} registro(s) pendientes sin importar?`}
+        confirmText="Sí, limpiar"
+        cancelText="Seguir editando"
+        type="warning"
+        onConfirm={() => {
+          clearUnimportedRows();
+          setPendingConfirm(null);
+          resetFlow();
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
+      <ConfirmationModal
+        isOpen={pendingConfirm === 'confirm_tabular'}
+        title="Confirmar importación tabular"
+        message={`Se guardarán ${analysis.valid} registro(s) válido(s)${analysis.error > 0 ? ` y ${analysis.error} fila(s) con error quedarán en la bandeja de pendientes para corrección manual` : ''}. ¿Deseas continuar?`}
+        confirmText="Confirmar e importar"
+        cancelText="Seguir revisando"
+        type="info"
+        isLoading={isSubmitting}
+        onConfirm={() => {
+          void confirmImport().finally(() => setPendingConfirm(null));
+        }}
+        onCancel={() => { if (!isSubmitting) setPendingConfirm(null); }}
+      />
+
+      <div className="surface-card p-4 mb-4 space-y-3">
         <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
             <h2 className="text-xl font-black dark:text-white">
@@ -1542,8 +1684,9 @@ export const ImportsView = () => {
             <Button
               size="sm"
               variant="soft"
-              icon="user"
+              icon="users"
               isLoading={creatingRowId === 'batch'}
+              disabled={Boolean(creatingRowId)}
               onClick={() => void handleQuickCreateAllMissingWorkers()}
               className="whitespace-nowrap"
             >
@@ -1559,7 +1702,7 @@ export const ImportsView = () => {
         </div>
       </div>
 
-      <div className="flex-1 overflow-hidden border border-slate-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-xs flex flex-col">
+      <div className="surface-card flex-1 overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 sticky top-0 z-10">
@@ -1713,7 +1856,7 @@ export const ImportsView = () => {
                     {row.kind === 'attendance' && !row.workerId && (
                       <button
                         type="button"
-                        disabled={creatingRowId === row.id}
+                        disabled={Boolean(creatingRowId)}
                         onClick={() => void handleQuickCreateWorker(row)}
                         className="mt-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline"
                       >
@@ -1761,14 +1904,14 @@ export const ImportsView = () => {
         </div>
         <div className="flex gap-3">
           {step === 'unimported' ? (
-            <Button variant="secondary" onClick={clearUnimportedRows} disabled={isSubmitting}>Limpiar pendientes</Button>
+            <Button variant="secondary" onClick={() => setPendingConfirm('clear_unimported')} disabled={isSubmitting}>Limpiar pendientes</Button>
           ) : (
             <Button variant="secondary" onClick={resetFlow} disabled={isSubmitting}>Cancelar</Button>
           )}
           <Button
-            onClick={() => void confirmImport()}
+            onClick={() => setPendingConfirm('confirm_tabular')}
             isLoading={isSubmitting}
-            disabled={analysis.valid === 0}
+            disabled={analysis.valid === 0 || isSubmitting}
             className="bg-indigo-600 text-white hover:bg-indigo-700"
           >
             {analysis.kind === 'workers'

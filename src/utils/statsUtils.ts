@@ -312,14 +312,34 @@ export interface WorkerLicenseRank {
   peCount: number;
 }
 
+export interface WorkerLatePeriodRank {
+  worker: Worker;
+  lateCount: number;
+  lateMinutes: number;
+}
+
+export interface YearlyAbsenceStat {
+  year: string;
+  totalAbsences: number;
+  licCount: number;
+  atCount: number;
+  presentCount: number;
+  evaluableCount: number;
+  absenceRate: number;
+}
+
 export interface ExecutiveSectionInsights {
+  totalWorkersAll: number;
+  activeWorkersCount: number;
   availableMonths: string[];
   activeMonthFilter: string;
   worstAbsenceMonth: MonthlyAbsenceStat | null;
   monthlyBreakdown: MonthlyAbsenceStat[];
+  yearlyBreakdown: YearlyAbsenceStat[];
   sectionBreakdowns: SectionAbsenceBreakdown[];
   topAbsentWorkers: WorkerAbsenceRank[];
   topLicenseWorkers: WorkerLicenseRank[];
+  topLateWorkersPeriod: WorkerLatePeriodRank[];
   totals: {
     asCount: number;
     acCount: number;
@@ -348,9 +368,10 @@ export const calculateExecutiveSectionInsights = (
   monthFilter = ''
 ): ExecutiveSectionInsights => {
   const normalizedSection = sectionFilter && sectionFilter !== 'ALL' ? sectionFilter.toLowerCase() : '';
-  const filteredWorkers = workers.filter(
-    w => w.active && (!normalizedSection || w.section.toLowerCase() === normalizedSection)
+  const allSectionWorkers = workers.filter(
+    w => !normalizedSection || w.section.toLowerCase() === normalizedSection
   );
+  const filteredWorkers = allSectionWorkers.filter(w => w.active);
 
   const monthSet = new Set<string>();
   const monthlyAcc = new Map<string, MonthlyAbsenceStat>();
@@ -413,6 +434,32 @@ export const calculateExecutiveSectionInsights = (
     }))
     .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
 
+  const yearlyAcc = new Map<string, YearlyAbsenceStat>();
+  for (const m of monthlyBreakdown) {
+    const y = m.monthKey.slice(0, 4);
+    const curY = yearlyAcc.get(y) ?? {
+      year: y,
+      totalAbsences: 0,
+      licCount: 0,
+      atCount: 0,
+      presentCount: 0,
+      evaluableCount: 0,
+      absenceRate: 0,
+    };
+    curY.totalAbsences += m.totalAbsences;
+    curY.licCount += m.licCount;
+    curY.atCount += m.atCount;
+    curY.presentCount += m.presentCount;
+    curY.evaluableCount += m.evaluableCount;
+    yearlyAcc.set(y, curY);
+  }
+  const yearlyBreakdown = [...yearlyAcc.values()]
+    .map(y => ({
+      ...y,
+      absenceRate: y.evaluableCount > 0 ? Math.round((y.totalAbsences / y.evaluableCount) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => a.year.localeCompare(b.year));
+
   const worstAbsenceMonth =
     monthlyBreakdown.length === 0
       ? null
@@ -428,6 +475,7 @@ export const calculateExecutiveSectionInsights = (
   const sectionAcc = new Map<string, SectionAbsenceBreakdown>();
   const workerAbsAcc: WorkerAbsenceRank[] = [];
   const workerLicAcc: WorkerLicenseRank[] = [];
+  const workerLateAcc: WorkerLatePeriodRank[] = [];
   const totals = {
     asCount: 0,
     acCount: 0,
@@ -471,6 +519,8 @@ export const calculateExecutiveSectionInsights = (
     let wLic = 0;
     let wVac = 0;
     let wPe = 0;
+    let wAt = 0;
+    let wAtMins = 0;
     let wEval = 0;
 
     const recs = attendance[w.id];
@@ -516,6 +566,8 @@ export const calculateExecutiveSectionInsights = (
           secEntry.pcCount++;
           totals.pcCount++;
         } else if (cls.code === 'AT') {
+          wAt++;
+          wAtMins += recs[dateKey]?.lateMinutes ?? 0;
           wEval++;
           secEntry.atCount++;
           secEntry.presentCount++;
@@ -561,6 +613,13 @@ export const calculateExecutiveSectionInsights = (
         peCount: wPe,
       });
     }
+    if (wAt > 0) {
+      workerLateAcc.push({
+        worker: w,
+        lateCount: wAt,
+        lateMinutes: wAtMins,
+      });
+    }
   }
 
   totals.absenceRate = totals.evaluableCount > 0
@@ -583,14 +642,22 @@ export const calculateExecutiveSectionInsights = (
     .sort((a, b) => b.licCount - a.licCount || a.worker.name.localeCompare(b.worker.name, 'es'))
     .slice(0, 8);
 
+  const topLateWorkersPeriod = workerLateAcc
+    .sort((a, b) => b.lateCount - a.lateCount || b.lateMinutes - a.lateMinutes || a.worker.name.localeCompare(b.worker.name, 'es'))
+    .slice(0, 8);
+
   return {
+    totalWorkersAll: allSectionWorkers.length,
+    activeWorkersCount: filteredWorkers.length,
     availableMonths,
     activeMonthFilter,
     worstAbsenceMonth,
     monthlyBreakdown,
+    yearlyBreakdown,
     sectionBreakdowns,
     topAbsentWorkers,
     topLicenseWorkers,
+    topLateWorkersPeriod,
     totals,
   };
 };

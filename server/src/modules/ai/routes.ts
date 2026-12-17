@@ -7,6 +7,7 @@ import { aiIntegrations, attendanceTypes, sections, workers, type AiIntegrationR
 import { requireRole } from '../../plugins/auth.js';
 import { badRequest, HttpError } from '../../plugins/errors.js';
 import { decryptSecret, encryptSecret, maskSecret } from '../../plugins/secretBox.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 import {
   analyzeAttendanceTextWithSubq,
   SUBQ_DEFAULT_ENDPOINT,
@@ -142,12 +143,22 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
       .where(eq(aiIntegrations.provider, AI_PROVIDER))
       .returning();
 
+    await appendConfigAudit(db, {
+      entityType: 'AI_CONFIG',
+      entityId: AI_PROVIDER,
+      action: 'UPDATE',
+      previousConfig: { model: current.model, endpointUrl: current.endpointUrl, enabled: current.enabled, hasApiKey: Boolean(current.encryptedApiKey) },
+      newConfig: { model: updated?.model, endpointUrl: updated?.endpointUrl, enabled: updated?.enabled, apiKeyUpdated: input.apiKey !== undefined },
+      changedBy: request.user?.username ?? 'admin',
+      reason: 'Configuración SubQ Savant 1.4',
+    });
+
     return toSafeView(updated);
   });
 
   /** Elimina la API Key almacenada y limpia estado/errores previos. Solo ADMIN. */
   app.delete('/api/ai/config', { preHandler: requireRole('ADMIN') }, async request => {
-    await ensureSubqRow(db);
+    const previous = await ensureSubqRow(db);
     const [updated] = await db
       .update(aiIntegrations)
       .set({
@@ -162,6 +173,15 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
       })
       .where(eq(aiIntegrations.provider, AI_PROVIDER))
       .returning();
+
+    await appendConfigAudit(db, {
+      entityType: 'AI_CONFIG',
+      entityId: AI_PROVIDER,
+      action: 'DELETE',
+      previousConfig: { model: previous.model, endpointUrl: previous.endpointUrl, hasApiKey: Boolean(previous.encryptedApiKey) },
+      changedBy: request.user?.username ?? 'admin',
+      reason: 'Eliminación de API Key SubQ',
+    });
 
     return toSafeView(updated);
   });
@@ -240,6 +260,7 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
       throw badRequest('No se pudo descifrar la API Key de SubQ. Reingrésala en Administración.');
     }
 
+    const isTabularCsv = input.text.startsWith('[MODO_NORMALIZACION_TABULAR_CSV]');
     const [sectionRows, catalogRows, workerRows] = await Promise.all([
       db.select({ name: sections.name }).from(sections).orderBy(asc(sections.name)),
       db.select({
@@ -252,17 +273,28 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
         .from(attendanceTypes)
         .where(and(eq(attendanceTypes.active, true), eq(attendanceTypes.isHistorical, false)))
         .orderBy(asc(attendanceTypes.sortOrder)),
-      db.select({
-        rut: workers.rut,
-        name: workers.name,
-        section: workers.section,
-        scheduleCode: workers.scheduleCode,
-        rotatingShiftCode: workers.rotatingShiftCode,
-      })
-        .from(workers)
-        .where(eq(workers.active, true))
-        .orderBy(asc(workers.name)),
+      isTabularCsv
+        ? Promise.resolve([])
+        : db.select({
+            rut: workers.rut,
+            name: workers.name,
+            section: workers.section,
+            scheduleCode: workers.scheduleCode,
+            rotatingShiftCode: workers.rotatingShiftCode,
+          })
+            .from(workers)
+            .where(eq(workers.active, true))
+            .orderBy(asc(workers.name)),
     ]);
+
+    const reqAbortController = new AbortController();
+    const onReqClose = () => {
+      if (!request.raw.complete || request.raw.destroyed) {
+        reqAbortController.abort(new DOMException('Cliente cerró la solicitud', 'AbortError'));
+      }
+    };
+    request.raw.once('close', onReqClose);
+    const parseStartedAt = Date.now();
 
     try {
       const outcome = await analyzeAttendanceTextWithSubq({
@@ -276,22 +308,36 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
         catalog: catalogRows,
         workersHint: workerRows,
         referenceYear: input.referenceYear,
+        signal: reqAbortController.signal,
       });
 
       await db
         .update(aiIntegrations)
         .set({
           lastStatus: 'CONNECTED',
-          lastLatencyMs: outcome.latencyMs,
+          lastLatencyMs: outcome.cached ? row.lastLatencyMs : outcome.latencyMs,
           lastTestedAt: new Date(),
           lastError: null,
         })
         .where(eq(aiIntegrations.provider, AI_PROVIDER));
 
+      request.log.info({
+        requestId: request.id,
+        module: 'ai',
+        model: outcome.model,
+        latencyMs: outcome.latencyMs,
+        promptChars: outcome.promptChars,
+        cached: Boolean(outcome.cached),
+        usage: outcome.usage,
+      }, 'SubQ parse completado');
+
       return {
         engine: 'subq',
         model: outcome.model,
         latencyMs: outcome.latencyMs,
+        promptChars: outcome.promptChars,
+        truncatedPrompt: outcome.truncatedPrompt,
+        cached: outcome.cached,
         records: outcome.records,
         codeMap: outcome.codeMap,
         rawJson: outcome.rawJson,
@@ -299,18 +345,34 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
         usage: outcome.usage,
       };
     } catch (error) {
+      const failedLatencyMs = Date.now() - parseStartedAt;
       if (error instanceof SubqApiError) {
         await db
           .update(aiIntegrations)
           .set({
             lastStatus: error.connectionStatus,
+            lastLatencyMs: failedLatencyMs,
             lastTestedAt: new Date(),
             lastError: error.message,
           })
           .where(eq(aiIntegrations.provider, AI_PROVIDER));
-        throw new HttpError(error.httpStatus, error.message, { code: error.connectionStatus });
+        throw new HttpError(error.httpStatus, error.message, {
+          code: error.connectionStatus,
+          upstreamStatus: error.upstreamStatus,
+        });
       }
+      await db
+        .update(aiIntegrations)
+        .set({
+          lastStatus: 'ERROR',
+          lastLatencyMs: failedLatencyMs,
+          lastTestedAt: new Date(),
+          lastError: error instanceof Error ? error.message.slice(0, 280) : 'Error interno SubQ',
+        })
+        .where(eq(aiIntegrations.provider, AI_PROVIDER));
       throw error;
+    } finally {
+      request.raw.removeListener('close', onReqClose);
     }
   });
 };

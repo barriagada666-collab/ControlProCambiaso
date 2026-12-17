@@ -78,6 +78,7 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
   const [showPreview, setShowPreview] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   useEffect(() => {
     if (!sections.includes(selectedSection) && sections[0]) {
@@ -167,7 +168,11 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
   };
 
   const handleConfirmSave = async () => {
-    setConfirmSave(false);
+    if (validFrom && validTo && validTo < validFrom) {
+      setConfirmSave(false);
+      showToast('La vigencia hasta no puede ser anterior a la vigencia desde.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       const res = await saveSectionSchedule(selectedSection, {
@@ -183,6 +188,7 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
         const warnNote = res.warnings.length > 0 ? ` (${res.warnings.join(' · ')})` : '';
         showToast(`Programación de ${selectedSection} guardada${warnNote}`, 'success');
         setChangeReason('');
+        setConfirmSave(false);
       } else {
         showToast('No se pudo guardar la programación de la sección.', 'error');
       }
@@ -234,11 +240,22 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
             <Button
               size="sm"
               variant="secondary"
-              disabled={!copySourceSection || !canEdit}
+              isLoading={copying}
+              disabled={!copySourceSection || !canEdit || copying || saving}
               onClick={async () => {
-                if (!copySourceSection) return;
-                const ok = await copySectionSchedule(selectedSection, copySourceSection);
-                if (ok) showToast(`Configuración copiada desde ${copySourceSection} hacia ${selectedSection} (independiente)`, 'success');
+                if (!copySourceSection || copying) return;
+                setCopying(true);
+                try {
+                  const ok = await copySectionSchedule(selectedSection, copySourceSection);
+                  showToast(
+                    ok
+                      ? `Configuración copiada desde ${copySourceSection} hacia ${selectedSection} (independiente)`
+                      : `No se pudo clonar la matriz de ${copySourceSection}.`,
+                    ok ? 'success' : 'error'
+                  );
+                } finally {
+                  setCopying(false);
+                }
               }}
             >
               Clonar matriz
@@ -409,7 +426,18 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
 
         {canEdit && (
           <div className="flex justify-end">
-            <Button icon="check" isLoading={saving} onClick={() => setConfirmSave(true)}>
+            <Button
+              icon="check"
+              isLoading={saving}
+              disabled={saving || copying}
+              onClick={() => {
+                if (validFrom && validTo && validTo < validFrom) {
+                  showToast('La vigencia hasta no puede ser anterior a la vigencia desde.', 'error');
+                  return;
+                }
+                setConfirmSave(true);
+              }}
+            >
               Guardar configuración de {selectedSection}
             </Button>
           </div>
@@ -466,7 +494,8 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
             : `¿Confirmas guardar la programación semanal y política de feriados para "${selectedSection}"?`
         }
         type={contradictions.length > 0 ? 'warning' : 'info'}
-        onCancel={() => setConfirmSave(false)}
+        isLoading={saving}
+        onCancel={() => { if (!saving) setConfirmSave(false); }}
         onConfirm={() => void handleConfirmSave()}
       />
     </div>
@@ -489,6 +518,7 @@ export const WorkSchedulesTab: React.FC<NotifyProps> = ({ showToast }) => {
   });
   const [reasonByCode, setReasonByCode] = useState<Record<string, string>>({});
   const [confirmCode, setConfirmCode] = useState<WorkScheduleCode | null>(null);
+  const [savingCode, setSavingCode] = useState<WorkScheduleCode | null>(null);
 
   useEffect(() => {
     const list = planning.workSchedules.length > 0 ? planning.workSchedules : DEFAULT_WORK_SCHEDULES;
@@ -498,20 +528,33 @@ export const WorkSchedulesTab: React.FC<NotifyProps> = ({ showToast }) => {
   }, [planning.workSchedules]);
 
   const handleSave = async (code: WorkScheduleCode) => {
-    setConfirmCode(null);
     const d = drafts[code];
     if (!d) return;
-    const ok = await updateWorkSchedule(code, {
-      startTime: d.startTime,
-      endTime: d.endTime,
-      enabled: d.enabled,
-      color: d.color,
-      validFrom: d.validFrom,
-      validTo: d.validTo,
-      reason: reasonByCode[code]?.trim() || undefined,
-    });
-    if (ok) showToast(`Jornada ${SCHEDULE_LABELS[code]} actualizada`, 'success');
-    else showToast('Error actualizando jornada.', 'error');
+    if (d.validFrom && d.validTo && d.validTo < d.validFrom) {
+      setConfirmCode(null);
+      showToast('La vigencia hasta no puede ser anterior a la vigencia desde.', 'error');
+      return;
+    }
+    setSavingCode(code);
+    try {
+      const ok = await updateWorkSchedule(code, {
+        startTime: d.startTime,
+        endTime: d.endTime,
+        enabled: d.enabled,
+        color: d.color,
+        validFrom: d.validFrom,
+        validTo: d.validTo,
+        reason: reasonByCode[code]?.trim() || undefined,
+      });
+      if (ok) {
+        showToast(`Jornada ${SCHEDULE_LABELS[code]} actualizada`, 'success');
+        setConfirmCode(null);
+      } else {
+        showToast('Error actualizando jornada.', 'error');
+      }
+    } finally {
+      setSavingCode(null);
+    }
   };
 
   return (
@@ -617,7 +660,8 @@ export const WorkSchedulesTab: React.FC<NotifyProps> = ({ showToast }) => {
         isOpen={Boolean(confirmCode)}
         title="Confirmar cambio de jornada"
         message={confirmCode ? `¿Guardar horario actualizado para jornada ${SCHEDULE_LABELS[confirmCode]}?` : ''}
-        onCancel={() => setConfirmCode(null)}
+        isLoading={Boolean(savingCode)}
+        onCancel={() => { if (!savingCode) setConfirmCode(null); }}
         onConfirm={() => confirmCode && void handleSave(confirmCode)}
       />
     </div>
@@ -643,6 +687,7 @@ export const ShiftsConfigTab: React.FC<NotifyProps> = ({ showToast }) => {
   const [validFrom, setValidFrom] = useState('');
   const [validTo, setValidTo] = useState('');
   const [active, setActive] = useState(true);
+  const [savingShift, setSavingShift] = useState(false);
   const [notes, setNotes] = useState('');
   const [reason, setReason] = useState('');
 
@@ -696,30 +741,48 @@ export const ShiftsConfigTab: React.FC<NotifyProps> = ({ showToast }) => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingShift) return;
+    if (allowedSchedules.length === 0) {
+      showToast('Selecciona al menos una jornada habilitada (Mañana, Tarde o Noche).', 'error');
+      return;
+    }
+    if (validFrom && validTo && validTo < validFrom) {
+      showToast('La vigencia hasta no puede ser anterior a la vigencia desde.', 'error');
+      return;
+    }
+    if (!Number.isFinite(cycleDays) || cycleDays < 1 || cycleDays > 90) {
+      showToast('La duración del ciclo debe estar entre 1 y 90 días.', 'error');
+      return;
+    }
     const seq = sequenceText
       .split(',')
       .map(s => s.trim().toUpperCase())
       .filter((s): s is WorkScheduleCode | 'LIB' => ['MANANA', 'TARDE', 'NOCHE', 'LIB'].includes(s));
 
-    const ok = await saveShiftConfig(section, shiftCode, {
-      name: name.trim() || `Turno ${shiftCode}`,
-      workingDays,
-      restDays,
-      allowedSchedules,
-      rotationCycle: {
-        cycleDays: Math.max(1, cycleDays),
-        sequence: seq.length > 0 ? seq : ['MANANA'],
-        workDaysCount: Math.max(0, workDaysCount),
-        restDaysCount: Math.max(0, restDaysCount),
-      },
-      validFrom: validFrom || null,
-      validTo: validTo || null,
-      active,
-      notes: notes.trim() || undefined,
-      reason: reason.trim() || undefined,
-    });
-    if (ok) showToast(`Configuración de Turno ${shiftCode} en ${section} guardada`, 'success');
-    else showToast('Error al guardar turno.', 'error');
+    setSavingShift(true);
+    try {
+      const ok = await saveShiftConfig(section, shiftCode, {
+        name: name.trim() || `Turno ${shiftCode}`,
+        workingDays,
+        restDays,
+        allowedSchedules,
+        rotationCycle: {
+          cycleDays: Math.max(1, cycleDays),
+          sequence: seq.length > 0 ? seq : ['MANANA'],
+          workDaysCount: Math.max(0, workDaysCount),
+          restDaysCount: Math.max(0, restDaysCount),
+        },
+        validFrom: validFrom || null,
+        validTo: validTo || null,
+        active,
+        notes: notes.trim() || undefined,
+        reason: reason.trim() || undefined,
+      });
+      if (ok) showToast(`Configuración de Turno ${shiftCode} en ${section} guardada`, 'success');
+      else showToast('Error al guardar turno.', 'error');
+    } finally {
+      setSavingShift(false);
+    }
   };
 
   return (
@@ -826,7 +889,7 @@ export const ShiftsConfigTab: React.FC<NotifyProps> = ({ showToast }) => {
 
         {canEdit && (
           <div className="flex justify-end">
-            <Button type="submit" icon="check">Guardar Turno {shiftCode} en {section}</Button>
+            <Button type="submit" icon="check" isLoading={savingShift}>Guardar Turno {shiftCode} en {section}</Button>
           </div>
         )}
       </form>
@@ -857,6 +920,7 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
 
   // Modal nuevo feriado regional/especial
   const [showHolModal, setShowHolModal] = useState(false);
+  const [savingHol, setSavingHol] = useState(false);
   const [hDate, setHDate] = useState('');
   const [hName, setHName] = useState('');
   const [hType, setHType] = useState<ChileanHolidayType>('REGIONAL');
@@ -864,6 +928,9 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
   const [hIrrenunciable, setHIrrenunciable] = useState(false);
 
   // Excepción por fecha
+  const [savingEx, setSavingEx] = useState(false);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<{ kind: 'holiday' | 'exception'; id: string; label: string } | null>(null);
+  const [deletingItemBusy, setDeletingItemBusy] = useState(false);
   const [exDate, setExDate] = useState('');
   const [exScope, setExScope] = useState<'SECTION' | 'WORKER'>('SECTION');
   const [exSection, setExSection] = useState(sections[0] ?? 'Extrusión');
@@ -903,47 +970,67 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
 
   const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await createCustomHoliday({
-      dateKey: hDate,
-      name: hName.trim(),
-      holidayType: hType,
-      territorialScope: hScope.trim(),
-      irrenunciable: hIrrenunciable,
-      movable: false,
-      source: 'Registro interno autorizado (BCN / Ley Chilena)',
-    });
-    if (ok) {
-      showToast('Feriado registrado correctamente', 'success');
-      setShowHolModal(false);
-      setHName('');
+    if (savingHol) return;
+    setSavingHol(true);
+    try {
+      const ok = await createCustomHoliday({
+        dateKey: hDate,
+        name: hName.trim(),
+        holidayType: hType,
+        territorialScope: hScope.trim(),
+        irrenunciable: hIrrenunciable,
+        movable: false,
+        source: 'Registro interno autorizado (BCN / Ley Chilena)',
+      });
+      if (ok) {
+        showToast('Feriado registrado correctamente', 'success');
+        setShowHolModal(false);
+        setHName('');
+      } else {
+        showToast('No se pudo registrar el feriado.', 'error');
+      }
+    } finally {
+      setSavingHol(false);
     }
   };
 
   const handleAddException = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingEx) return;
     if (!exDate || exReason.trim().length < 3) {
       showToast('Completa la fecha y el motivo de la excepción.', 'error');
+      return;
+    }
+    if (exWorkStatus === 'WORKS' && exSchedules.length === 0) {
+      showToast('Selecciona al menos una jornada habilitada para la excepción laboral.', 'error');
       return;
     }
     if (exHoliday && exWorkStatus === 'WORKS' && !exLegalAck) {
       showToast('Debes aceptar la advertencia legal antes de autorizar trabajo en feriado oficial.', 'error');
       return;
     }
-    const created = await createScheduleException({
-      dateKey: exDate,
-      scope: exScope,
-      sectionName: exScope === 'SECTION' ? exSection : undefined,
-      workerId: exScope === 'WORKER' ? exWorkerId : undefined,
-      workStatus: exWorkStatus,
-      allowedSchedules: exWorkStatus === 'WORKS' ? exSchedules : [],
-      shiftCode: exShift || null,
-      reason: exReason.trim(),
-      legalWarningAck: exLegalAck,
-    });
-    if (created) {
-      showToast('Excepción por fecha registrada con auditoría', 'success');
-      setExReason('');
-      setExLegalAck(false);
+    setSavingEx(true);
+    try {
+      const created = await createScheduleException({
+        dateKey: exDate,
+        scope: exScope,
+        sectionName: exScope === 'SECTION' ? exSection : undefined,
+        workerId: exScope === 'WORKER' ? exWorkerId : undefined,
+        workStatus: exWorkStatus,
+        allowedSchedules: exWorkStatus === 'WORKS' ? exSchedules : [],
+        shiftCode: exShift || null,
+        reason: exReason.trim(),
+        legalWarningAck: exLegalAck,
+      });
+      if (created) {
+        showToast('Excepción por fecha registrada con auditoría', 'success');
+        setExReason('');
+        setExLegalAck(false);
+      } else {
+        showToast('No se pudo registrar la excepción.', 'error');
+      }
+    } finally {
+      setSavingEx(false);
     }
   };
 
@@ -1004,7 +1091,13 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
                   {isAdmin && (
                     <td className="p-2.5 text-right">
                       {!h.source.includes('BCN Chile') && (
-                        <Button size="sm" variant="danger" onClick={() => void deleteChileanHoliday(h.id)}>Eliminar</Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => setConfirmDeleteItem({ kind: 'holiday', id: h.id, label: `${h.dateKey} · ${h.name}` })}
+                        >
+                          Eliminar
+                        </Button>
                       )}
                     </td>
                   )}
@@ -1103,7 +1196,7 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
             )}
 
             <div className="flex justify-end">
-              <Button type="submit" size="sm" icon="plus">Crear excepción por fecha</Button>
+              <Button type="submit" size="sm" icon="plus" isLoading={savingEx}>Crear excepción por fecha</Button>
             </div>
           </form>
         )}
@@ -1125,14 +1218,22 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
                   {ex.shiftCode && <span className="ml-2 text-indigo-600 font-bold">Turno {ex.shiftCode}</span>}
                   <div className="text-slate-500 mt-0.5">{ex.reason} · Autorizó: {ex.authorizedBy}</div>
                 </div>
-                {canEdit && <Button size="sm" variant="danger" onClick={() => void deleteScheduleException(ex.id)}>Quitar</Button>}
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => setConfirmDeleteItem({ kind: 'exception', id: ex.id, label: `${ex.dateKey} · ${ex.reason}` })}
+                  >
+                    Quitar
+                  </Button>
+                )}
               </div>
             ))
           )}
         </div>
       </Card>
 
-      <BaseModal isOpen={showHolModal} onClose={() => setShowHolModal(false)} title="Registrar feriado regional / comunal / especial">
+      <BaseModal isOpen={showHolModal} onClose={() => { if (!savingHol) setShowHolModal(false); }} title="Registrar feriado regional / comunal / especial">
         <form onSubmit={handleAddHoliday} className="space-y-3">
           <Input label="Fecha" type="date" value={hDate} onChange={e => setHDate(e.target.value)} required />
           <Input label="Nombre del feriado" value={hName} onChange={e => setHName(e.target.value)} required />
@@ -1149,11 +1250,33 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
             Feriado irrenunciable (Ley 19.973)
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" onClick={() => setShowHolModal(false)}>Cancelar</Button>
-            <Button type="submit">Guardar feriado</Button>
+            <Button variant="ghost" disabled={savingHol} onClick={() => setShowHolModal(false)}>Cancelar</Button>
+            <Button type="submit" isLoading={savingHol}>Guardar feriado</Button>
           </div>
         </form>
       </BaseModal>
+
+      <ConfirmationModal
+        isOpen={Boolean(confirmDeleteItem)}
+        title={confirmDeleteItem?.kind === 'holiday' ? 'Eliminar feriado personalizado' : 'Quitar excepción de horario'}
+        message={`¿Confirmas eliminar "${confirmDeleteItem?.label ?? ''}"?`}
+        type="danger"
+        isLoading={deletingItemBusy}
+        onCancel={() => { if (!deletingItemBusy) setConfirmDeleteItem(null); }}
+        onConfirm={async () => {
+          if (!confirmDeleteItem || deletingItemBusy) return;
+          setDeletingItemBusy(true);
+          try {
+            const ok = confirmDeleteItem.kind === 'holiday'
+              ? await deleteChileanHoliday(confirmDeleteItem.id)
+              : await deleteScheduleException(confirmDeleteItem.id);
+            setConfirmDeleteItem(null);
+            showToast(ok ? 'Registro eliminado correctamente' : 'No se pudo eliminar el registro.', ok ? 'success' : 'error');
+          } finally {
+            setDeletingItemBusy(false);
+          }
+        }}
+      />
     </div>
   );
 };

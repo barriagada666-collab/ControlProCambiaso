@@ -51,14 +51,18 @@ export const MaintainersView: React.FC = () => {
   const [newSectionColor, setNewSectionColor] = useState<string>(SECTION_COLOR_PALETTE[0]);
   const [editingSec, setEditingSec] = useState<{ idOrName: string; name: string; color: string } | null>(null);
   const [confirmDeleteSec, setConfirmDeleteSec] = useState<string | null>(null);
+  const [savingSec, setSavingSec] = useState(false);
+  const [deletingSec, setDeletingSec] = useState(false);
 
   // Motivos CRUD
   const [newReason, setNewReason] = useState('');
+  const [savingReasons, setSavingReasons] = useState(false);
 
   // Parámetros editables si Admin
   const [minRate, setMinRate] = useState(Math.round(systemParams.minAttendanceThreshold * 100));
   const [maxConsec, setMaxConsec] = useState(systemParams.maxConsecutiveAbsences);
   const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde' | 'Noche'>(systemParams.defaultShift);
+  const [savingParams, setSavingParams] = useState(false);
 
   useEffect(() => {
     setMinRate(Math.round(systemParams.minAttendanceThreshold * 100));
@@ -68,48 +72,80 @@ export const MaintainersView: React.FC = () => {
 
   const handleAddSection = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSectionName.trim()) return;
-    const ok = await addSection(newSectionName.trim(), newSectionColor);
-    if (ok) {
-      showToast('Sección agregada con color único', 'success');
-      setNewSectionName('');
-    } else {
-      showToast('No se pudo crear la sección (verifica que no exista).', 'error');
+    if (!newSectionName.trim() || savingSec) return;
+    setSavingSec(true);
+    try {
+      const ok = await addSection(newSectionName.trim(), newSectionColor);
+      if (ok) {
+        showToast('Sección agregada con color único', 'success');
+        setNewSectionName('');
+      } else {
+        showToast('No se pudo crear la sección (verifica que no exista).', 'error');
+      }
+    } finally {
+      setSavingSec(false);
     }
   };
 
   const handleSaveSectionEdit = async () => {
-    if (!editingSec) return;
-    const ok = await updateSection(editingSec.idOrName, {
-      name: editingSec.name,
-      color: editingSec.color,
-    });
-    if (ok) {
-      showToast('Sección y color actualizados', 'success');
-      setEditingSec(null);
-    } else {
-      showToast('No se pudo actualizar la sección.', 'error');
+    if (!editingSec || savingSec) return;
+    if (!editingSec.name.trim()) {
+      showToast('El nombre de la sección es obligatorio.', 'error');
+      return;
+    }
+    setSavingSec(true);
+    try {
+      const ok = await updateSection(editingSec.idOrName, {
+        name: editingSec.name.trim(),
+        color: editingSec.color,
+      });
+      if (ok) {
+        showToast('Sección y color actualizados', 'success');
+        setEditingSec(null);
+      } else {
+        showToast('No se pudo actualizar la sección.', 'error');
+      }
+    } finally {
+      setSavingSec(false);
     }
   };
 
   const handleAddReason = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newReason.trim();
-    if (trimmed.length < 2) return;
-    const ok = await saveReasonsCatalog([...reasonsCatalog, trimmed]);
-    if (ok) {
-      setNewReason('');
-      showToast('Motivo agregado al catálogo', 'success');
+    if (trimmed.length < 2 || savingReasons) return;
+    if (reasonsCatalog.some(r => r.toLowerCase() === trimmed.toLowerCase())) {
+      showToast('Ese motivo ya existe en el catálogo.', 'error');
+      return;
+    }
+    setSavingReasons(true);
+    try {
+      const ok = await saveReasonsCatalog([...reasonsCatalog, trimmed]);
+      if (ok) {
+        setNewReason('');
+        showToast('Motivo agregado al catálogo', 'success');
+      } else {
+        showToast('No se pudo guardar el motivo.', 'error');
+      }
+    } finally {
+      setSavingReasons(false);
     }
   };
 
   const handleDeleteReason = async (reason: string) => {
+    if (savingReasons) return;
     if (reasonsCatalog.length <= 1) {
       showToast('Debe existir al menos un motivo configurado.', 'error');
       return;
     }
-    const ok = await saveReasonsCatalog(reasonsCatalog.filter(r => r !== reason));
-    if (ok) showToast('Motivo eliminado', 'success');
+    setSavingReasons(true);
+    try {
+      const ok = await saveReasonsCatalog(reasonsCatalog.filter(r => r !== reason));
+      if (ok) showToast('Motivo eliminado', 'success');
+      else showToast('No se pudo eliminar el motivo.', 'error');
+    } finally {
+      setSavingReasons(false);
+    }
   };
 
   return (
@@ -192,7 +228,7 @@ export const MaintainersView: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <Button type="submit" icon="plus">Agregar Sección</Button>
+              <Button type="submit" icon="plus" isLoading={savingSec}>Agregar Sección</Button>
             </form>
           </Card>
 
@@ -222,8 +258,8 @@ export const MaintainersView: React.FC = () => {
                         <span className="font-mono text-xs text-slate-500">{editingSec.color}</span>
                       </div>
                       <div className="flex gap-2 justify-end">
-                        <Button size="sm" variant="ghost" onClick={() => setEditingSec(null)}>Cancelar</Button>
-                        <Button size="sm" onClick={() => void handleSaveSectionEdit()}>Guardar</Button>
+                        <Button size="sm" variant="ghost" disabled={savingSec} onClick={() => setEditingSec(null)}>Cancelar</Button>
+                        <Button size="sm" isLoading={savingSec} onClick={() => void handleSaveSectionEdit()}>Guardar</Button>
                       </div>
                     </div>
                   ) : (
@@ -276,7 +312,16 @@ export const MaintainersView: React.FC = () => {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => void saveReasonsCatalog(DEFAULT_REASONS_CATALOG).then(ok => ok && showToast('Motivos restaurados', 'success'))}
+              isLoading={savingReasons}
+              onClick={async () => {
+                setSavingReasons(true);
+                try {
+                  const ok = await saveReasonsCatalog(DEFAULT_REASONS_CATALOG);
+                  showToast(ok ? 'Motivos restaurados' : 'Error al restaurar motivos', ok ? 'success' : 'error');
+                } finally {
+                  setSavingReasons(false);
+                }
+              }}
             >
               Restaurar sugeridos
             </Button>
@@ -288,7 +333,7 @@ export const MaintainersView: React.FC = () => {
               onChange={e => setNewReason(e.target.value)}
               placeholder="Ej: Control médico preventivo"
             />
-            <Button type="submit" icon="plus">Agregar Motivo</Button>
+            <Button type="submit" icon="plus" isLoading={savingReasons}>Agregar Motivo</Button>
           </form>
 
           <div className="flex flex-wrap gap-2">
@@ -300,9 +345,10 @@ export const MaintainersView: React.FC = () => {
                 <span>{reason}</span>
                 <button
                   type="button"
+                  disabled={savingReasons}
                   onClick={() => void handleDeleteReason(reason)}
                   aria-label={`Quitar ${reason}`}
-                  className="text-slate-400 hover:text-red-500"
+                  className="text-slate-500 hover:text-red-600 disabled:opacity-40 font-bold"
                 >
                   ×
                 </button>
@@ -394,14 +440,28 @@ export const MaintainersView: React.FC = () => {
           {isAdmin ? (
             <div className="flex justify-end">
               <Button
+                isLoading={savingParams}
                 onClick={async () => {
-                  const ok = await saveSystemParams({
-                    ...systemParams,
-                    minAttendanceThreshold: Math.min(1, Math.max(0.1, minRate / 100)),
-                    maxConsecutiveAbsences: Math.min(30, Math.max(1, maxConsec)),
-                    defaultShift,
-                  });
-                  showToast(ok ? 'Parámetros guardados' : 'Error guardando parámetros', ok ? 'success' : 'error');
+                  if (!Number.isFinite(minRate) || minRate < 10 || minRate > 100) {
+                    showToast('La meta de asistencia debe estar entre 10% y 100%.', 'error');
+                    return;
+                  }
+                  if (!Number.isFinite(maxConsec) || maxConsec < 1 || maxConsec > 30) {
+                    showToast('El umbral de días consecutivos debe estar entre 1 y 30.', 'error');
+                    return;
+                  }
+                  setSavingParams(true);
+                  try {
+                    const ok = await saveSystemParams({
+                      ...systemParams,
+                      minAttendanceThreshold: Math.min(1, Math.max(0.1, minRate / 100)),
+                      maxConsecutiveAbsences: Math.min(30, Math.max(1, maxConsec)),
+                      defaultShift,
+                    });
+                    showToast(ok ? 'Parámetros guardados' : 'Error guardando parámetros', ok ? 'success' : 'error');
+                  } finally {
+                    setSavingParams(false);
+                  }
                 }}
               >
                 Guardar parámetros
@@ -421,12 +481,19 @@ export const MaintainersView: React.FC = () => {
           title="Eliminar sección"
           message={`¿Confirmas eliminar la sección "${confirmDeleteSec}"?`}
           type="danger"
-          onCancel={() => setConfirmDeleteSec(null)}
+          isLoading={deletingSec}
+          onCancel={() => { if (!deletingSec) setConfirmDeleteSec(null); }}
           onConfirm={async () => {
+            if (deletingSec) return;
             const target = confirmDeleteSec;
-            setConfirmDeleteSec(null);
-            const ok = await deleteSection(target);
-            if (ok) showToast('Sección eliminada', 'success');
+            setDeletingSec(true);
+            try {
+              const ok = await deleteSection(target);
+              setConfirmDeleteSec(null);
+              showToast(ok ? 'Sección eliminada' : 'No se pudo eliminar la sección', ok ? 'success' : 'error');
+            } finally {
+              setDeletingSec(false);
+            }
           }}
         />
       )}

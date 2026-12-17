@@ -142,7 +142,7 @@ export interface CardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 't
 }
 
 export const Card = ({ children, title, subtitle, className = '', ...props }: CardProps) => (
-  <div {...props} className={`bg-white/95 dark:bg-gray-800/95 rounded-2xl surface-card transition-colors ${className}`}>
+  <div {...props} className={`bg-white/95 dark:bg-gray-800/95 rounded-2xl surface-card ${className}`}>
     {(title || subtitle) && (
       <div>
         <div className="px-5 py-4">

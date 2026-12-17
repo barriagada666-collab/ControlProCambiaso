@@ -6,6 +6,7 @@ import { scheduleExceptions, workerAssignments } from '../../db/schema.js';
 import { requireRole } from '../../plugins/auth.js';
 import { conflict, notFound } from '../../plugins/errors.js';
 import { countWorkersBySection } from '../workers/repository.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 import {
   createSection, deleteSection, findSectionById, findSectionByName, listSections, updateSection,
 } from './repository.js';
@@ -30,6 +31,14 @@ export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => 
     const { name, color } = sectionBodySchema.parse(request.body);
     if (await findSectionByName(db, name)) throw conflict('La sección ya existe.');
     const section = await createSection(db, name, color);
+    await appendConfigAudit(db, {
+      entityType: 'SECTION',
+      entityId: section.id,
+      sectionName: section.name,
+      action: 'CREATE',
+      newConfig: { name: section.name, color: section.color },
+      changedBy: request.user?.username ?? 'system',
+    });
     return reply.code(201).send(section);
   });
 
@@ -43,11 +52,23 @@ export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => 
         const duplicate = await findSectionByName(tx, name);
         if (duplicate && duplicate.id !== id) throw conflict('Ya existe otra sección con ese nombre.');
       }
-      return updateSection(tx, id, {
+      const next = await updateSection(tx, id, {
         name,
         color,
         previousName: current.name,
       });
+      if (next) {
+        await appendConfigAudit(tx, {
+          entityType: 'SECTION',
+          entityId: next.id,
+          sectionName: next.name,
+          action: 'UPDATE',
+          previousConfig: { name: current.name, color: current.color },
+          newConfig: { name: next.name, color: next.color },
+          changedBy: request.user?.username ?? 'system',
+        });
+      }
+      return next;
     });
     if (!updated) throw notFound('Sección no encontrada.');
     return updated;
@@ -75,6 +96,14 @@ export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => 
         throw conflict('No se puede eliminar: existen excepciones de calendario asociadas a esta sección.');
       }
       await deleteSection(tx, id);
+      await appendConfigAudit(tx, {
+        entityType: 'SECTION',
+        entityId: section.id,
+        sectionName: section.name,
+        action: 'DELETE',
+        previousConfig: { name: section.name, color: section.color },
+        changedBy: request.user?.username ?? 'admin',
+      });
     });
     return reply.code(204).send();
   });

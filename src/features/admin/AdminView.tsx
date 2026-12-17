@@ -71,6 +71,7 @@ export const AdminView: React.FC = () => {
   const [newUserName, setNewUserName] = useState('');
   const [newUserRole, setNewUserRole] = useState<UserRole>(UserRole.SUPERVISOR);
   const [creatingUser, setCreatingUser] = useState(false);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   // --- Estado Parámetros & Permisos ---
   const [minThreshold, setMinThreshold] = useState(Math.round(systemParams.minAttendanceThreshold * 100));
@@ -78,11 +79,15 @@ export const AdminView: React.FC = () => {
   const [workingDays, setWorkingDays] = useState<number[]>(systemParams.workingDays);
   const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde' | 'Noche'>(systemParams.defaultShift);
   const [permsDraft, setPermsDraft] = useState(rolePermissions);
+  const [savingPerms, setSavingPerms] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
 
   // --- Estado Respaldo ---
   const [backupBusy, setBackupBusy] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [restoreConfirm, setRestoreConfirm] = useState<unknown | null>(null);
   const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(null);
+  const [busyConfirm, setBusyConfirm] = useState(false);
 
   useEffect(() => {
     if (aiConfig) {
@@ -479,12 +484,18 @@ export const AdminView: React.FC = () => {
                       <select
                         aria-label={`Rol de ${u.username}`}
                         value={u.role}
-                        onChange={e =>
-                          void updateAppUser(u.id, { role: e.target.value as UserRole }).then(
-                            ok => ok && showToast('Rol actualizado', 'success')
-                          )
-                        }
-                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold"
+                        disabled={Boolean(busyUserId)}
+                        onChange={async e => {
+                          const nextRole = e.target.value as UserRole;
+                          setBusyUserId(u.id);
+                          try {
+                            const ok = await updateAppUser(u.id, { role: nextRole });
+                            showToast(ok ? 'Rol actualizado' : 'No se pudo actualizar el rol.', ok ? 'success' : 'error');
+                          } finally {
+                            setBusyUserId(null);
+                          }
+                        }}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold disabled:opacity-50"
                       >
                         <option value={UserRole.ADMIN}>ADMIN</option>
                         <option value={UserRole.SUPERVISOR}>SUPERVISOR</option>
@@ -500,7 +511,17 @@ export const AdminView: React.FC = () => {
                       <Button
                         size="sm"
                         variant={u.active ? 'danger' : 'soft'}
-                        onClick={() => void toggleAppUserActive(u.id).then(ok => ok && showToast('Estado actualizado', 'success'))}
+                        isLoading={busyUserId === u.id}
+                        disabled={Boolean(busyUserId)}
+                        onClick={async () => {
+                          setBusyUserId(u.id);
+                          try {
+                            const ok = await toggleAppUserActive(u.id);
+                            showToast(ok ? 'Estado actualizado' : 'No se pudo cambiar el estado del usuario.', ok ? 'success' : 'error');
+                          } finally {
+                            setBusyUserId(null);
+                          }
+                        }}
                       >
                         {u.active ? 'Desactivar' : 'Activar'}
                       </Button>
@@ -523,9 +544,16 @@ export const AdminView: React.FC = () => {
               <p className="text-xs text-slate-500">Define qué módulos del menú principal puede visitar cada rol.</p>
             </div>
             <Button
+              isLoading={savingPerms}
+              disabled={savingPerms}
               onClick={async () => {
-                const ok = await saveRolePermissions(permsDraft);
-                if (ok) showToast('Matriz de permisos guardada', 'success');
+                setSavingPerms(true);
+                try {
+                  const ok = await saveRolePermissions(permsDraft);
+                  showToast(ok ? 'Matriz de permisos guardada' : 'No se pudo guardar la matriz de permisos.', ok ? 'success' : 'error');
+                } finally {
+                  setSavingPerms(false);
+                }
               }}
             >
               Guardar permisos
@@ -640,14 +668,29 @@ export const AdminView: React.FC = () => {
 
           <div className="flex justify-end">
             <Button
+              isLoading={savingConfig}
+              disabled={savingConfig}
               onClick={async () => {
-                const ok = await saveSystemParams({
-                  minAttendanceThreshold: Math.min(1, Math.max(0.1, minThreshold / 100)),
-                  maxConsecutiveAbsences: Math.min(30, Math.max(1, maxConsec)),
-                  workingDays,
-                  defaultShift,
-                });
-                if (ok) showToast('Configuración guardada', 'success');
+                if (!Number.isFinite(minThreshold) || minThreshold < 10 || minThreshold > 100) {
+                  showToast('La meta mínima de asistencia debe estar entre 10% y 100%.', 'error');
+                  return;
+                }
+                if (!Number.isFinite(maxConsec) || maxConsec < 1 || maxConsec > 30) {
+                  showToast('Los días seguidos de alerta deben estar entre 1 y 30.', 'error');
+                  return;
+                }
+                setSavingConfig(true);
+                try {
+                  const ok = await saveSystemParams({
+                    minAttendanceThreshold: Math.min(1, Math.max(0.1, minThreshold / 100)),
+                    maxConsecutiveAbsences: Math.min(30, Math.max(1, maxConsec)),
+                    workingDays,
+                    defaultShift,
+                  });
+                  showToast(ok ? 'Configuración guardada' : 'No se pudo guardar la configuración.', ok ? 'success' : 'error');
+                } finally {
+                  setSavingConfig(false);
+                }
               }}
             >
               Guardar configuración
@@ -708,22 +751,68 @@ export const AdminView: React.FC = () => {
           </Card>
 
           <Card className="p-5 space-y-3">
-            <h3 className="font-bold text-slate-800 dark:text-white">Últimos Cambios en Asistencia</h3>
-            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700">
+            <h3 className="font-bold text-slate-900 dark:text-white">Auditoría de Configuración, Seguridad y Exportaciones</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Trazabilidad inmutable de cambios de usuarios, secciones, catálogo, API SubQ, respaldos y descargas XLSX/CSV/PDF.
+            </p>
+            <div className="divider-fade" />
+            <div className="overflow-x-auto max-h-80">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-100/90 dark:bg-gray-900 text-slate-700 dark:text-slate-200 uppercase font-bold sticky top-0 border-b border-slate-200 dark:border-gray-700">
+                  <tr>
+                    <th className="p-2.5">Fecha</th>
+                    <th className="p-2.5">Módulo / Entidad</th>
+                    <th className="p-2.5">Acción</th>
+                    <th className="p-2.5">Resumen</th>
+                    <th className="p-2.5">Actor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-gray-700/70">
+                  {(adminAudit?.configChanges ?? []).map(ev => (
+                    <tr key={ev.id} className="hover:bg-slate-50/70 dark:hover:bg-gray-700/30">
+                      <td className="p-2.5 font-mono whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        {new Date(ev.changedAt).toLocaleString('es-CL')}
+                      </td>
+                      <td className="p-2.5 font-bold text-slate-900 dark:text-white">{ev.entityType}</td>
+                      <td className="p-2.5">
+                        <Badge className="bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">{ev.action}</Badge>
+                      </td>
+                      <td className="p-2.5 text-slate-700 dark:text-slate-200">
+                        {ev.sectionName ? <span className="font-semibold text-indigo-700 dark:text-indigo-300 mr-1.5">[{ev.sectionName}]</span> : null}
+                        {ev.reason ?? ev.entityId}
+                      </td>
+                      <td className="p-2.5 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">{ev.changedBy ?? 'sistema'}</td>
+                    </tr>
+                  ))}
+                  {(!adminAudit?.configChanges || adminAudit.configChanges.length === 0) && (
+                    <tr>
+                      <td colSpan={5} className="p-4 text-center text-slate-500 dark:text-slate-400">
+                        Sin eventos de configuración o exportación registrados aún.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <h3 className="font-bold text-slate-900 dark:text-white">Últimos Cambios en Asistencia</h3>
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/70 dark:divide-gray-700/70">
               {(adminAudit?.changes ?? []).map(c => (
                 <div key={c.id} className="py-2 text-xs flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold">{c.workerName}</span>
-                    <span className="font-mono text-slate-400 ml-2">{c.dateKey}</span>
-                    <span className="ml-2 text-indigo-600 font-bold">{c.previousStatus ?? '—'} → {c.newStatus ?? c.action}</span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 ml-2">{c.dateKey}</span>
+                    <span className="ml-2 text-indigo-700 dark:text-indigo-300 font-bold">{c.previousStatus ?? '—'} → {c.newStatus ?? c.action}</span>
                   </div>
-                  <div className="text-slate-400">
+                  <div className="text-slate-500 dark:text-slate-400">
                     {c.changedBy ?? 'sistema'} · {c.source} · {new Date(c.changedAt).toLocaleString('es-CL')}
                   </div>
                 </div>
               ))}
               {(!adminAudit || adminAudit.changes.length === 0) && (
-                <div className="p-4 text-center text-xs text-slate-400">Sin cambios registrados todavía.</div>
+                <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">Sin cambios registrados todavía.</div>
               )}
             </div>
           </Card>
@@ -761,13 +850,14 @@ export const AdminView: React.FC = () => {
           <Card className="p-6 space-y-4">
             <h3 className="font-bold text-lg text-slate-800 dark:text-white">Restaurar o Inicializar</h3>
             <div className="flex flex-wrap gap-3">
-              <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-sm cursor-pointer">
+              <label className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-sm ${backupBusy || busyConfirm ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}>
                 <Icon name="upload" className="w-4 h-4" />
                 Cargar archivo de respaldo (.json)
                 <input
                   type="file"
                   accept="application/json,.json"
                   className="hidden"
+                  disabled={backupBusy || busyConfirm}
                   onChange={async e => {
                     const inputEl = e.target;
                     const file = inputEl.files?.[0];
@@ -786,12 +876,17 @@ export const AdminView: React.FC = () => {
 
               <Button
                 variant="secondary"
+                isLoading={loadingDemo}
+                disabled={loadingDemo || backupBusy || busyConfirm}
                 onClick={async () => {
+                  setLoadingDemo(true);
                   try {
                     const count = await loadDemoData();
                     showToast(count > 0 ? `${count} trabajadores demo cargados` : 'Datos demo ya existentes', 'success');
                   } catch {
                     showToast('No se pudieron cargar los datos de ejemplo.', 'error');
+                  } finally {
+                    setLoadingDemo(false);
                   }
                 }}
               >
@@ -807,12 +902,19 @@ export const AdminView: React.FC = () => {
         title="Eliminar API Key de SubQ"
         message="Se borrará la API Key cifrada y el historial de última conexión SubQ. Podrás configurarla nuevamente cuando desees."
         type="danger"
-        onCancel={() => setConfirmDeleteAi(false)}
+        isLoading={busyConfirm}
+        onCancel={() => { if (!busyConfirm) setConfirmDeleteAi(false); }}
         onConfirm={async () => {
-          setConfirmDeleteAi(false);
-          const ok = await deleteAiConfig();
-          setLastTestResult(null);
-          if (ok) showToast('Configuración SubQ eliminada', 'success');
+          if (busyConfirm) return;
+          setBusyConfirm(true);
+          try {
+            const ok = await deleteAiConfig();
+            setLastTestResult(null);
+            setConfirmDeleteAi(false);
+            showToast(ok ? 'Configuración SubQ eliminada' : 'No se pudo eliminar la configuración SubQ.', ok ? 'success' : 'error');
+          } finally {
+            setBusyConfirm(false);
+          }
         }}
       />
 
@@ -822,14 +924,23 @@ export const AdminView: React.FC = () => {
           title="Revertir lote de importación"
           message="Se restaurarán los registros previos y se removerán los trabajadores creados únicamente por ese lote."
           type="danger"
-          onCancel={() => setRollbackConfirmId(null)}
+          isLoading={busyConfirm}
+          onCancel={() => { if (!busyConfirm) setRollbackConfirmId(null); }}
           onConfirm={async () => {
+            if (busyConfirm) return;
             const id = rollbackConfirmId;
-            setRollbackConfirmId(null);
-            const ok = await rollbackImportBatch(id);
-            if (ok) {
-              void refreshAdminAudit();
-              showToast('Lote revertido correctamente', 'success');
+            setBusyConfirm(true);
+            try {
+              const ok = await rollbackImportBatch(id);
+              setRollbackConfirmId(null);
+              if (ok) {
+                void refreshAdminAudit();
+                showToast('Lote revertido correctamente', 'success');
+              } else {
+                showToast('No se pudo revertir el lote.', 'error');
+              }
+            } finally {
+              setBusyConfirm(false);
             }
           }}
         />
@@ -841,16 +952,25 @@ export const AdminView: React.FC = () => {
           title="Restaurar respaldo completo"
           message="Esta operación fusionará o actualizará trabajadores, catálogo y marcas desde el JSON seleccionado."
           type="warning"
-          onCancel={() => setRestoreConfirm(null)}
+          isLoading={busyConfirm}
+          onCancel={() => { if (!busyConfirm) setRestoreConfirm(null); }}
           onConfirm={async () => {
+            if (busyConfirm) return;
             const payload = restoreConfirm;
-            setRestoreConfirm(null);
-            const res = await restoreSystemBackup(payload);
-            if (res) {
-              showToast(
-                `Restaurado: ${res.restoredWorkers} trabajadores y ${res.restoredAttendance} marcas`,
-                'success'
-              );
+            setBusyConfirm(true);
+            try {
+              const res = await restoreSystemBackup(payload);
+              setRestoreConfirm(null);
+              if (res) {
+                showToast(
+                  `Restaurado: ${res.restoredWorkers} trabajadores y ${res.restoredAttendance} marcas`,
+                  'success'
+                );
+              } else {
+                showToast('No se pudo restaurar el respaldo JSON.', 'error');
+              }
+            } finally {
+              setBusyConfirm(false);
             }
           }}
         />

@@ -194,5 +194,21 @@ describe('statsUtils', () => {
     expect(insights.topLicenseWorkers).toHaveLength(1);
     expect(insights.topLicenseWorkers[0].worker.name).toBe('Gonzalo Durán');
     expect(insights.topLicenseWorkers[0].licCount).toBe(2);
+
+    // Dotación filtrada vs total + desglose anual + ranking de atrasos del período
+    const extWithInactive: Worker[] = [
+      ...extWorkers,
+      worker({ id: 'e4', name: 'Inactivo Extrusión', rut: '11.111.111-1', section: 'Extrusión', active: false }),
+    ];
+    const allInsights = calculateExecutiveSectionInsights(extWithInactive, data, 'ALL', '2026-11');
+    expect(allInsights.totalWorkersAll).toBe(5);
+    expect(allInsights.activeWorkersCount).toBe(4);
+    const extrusionInsights = calculateExecutiveSectionInsights(extWithInactive, data, 'Extrusión', '2026-11');
+    expect(extrusionInsights.totalWorkersAll).toBe(4);
+    expect(extrusionInsights.activeWorkersCount).toBe(3);
+    expect(insights.yearlyBreakdown.some(y => y.year === '2026' && y.atCount === 1)).toBe(true);
+    expect(insights.topLateWorkersPeriod).toHaveLength(1);
+    expect(insights.topLateWorkersPeriod[0].worker.name).toBe('Matías Garrido');
+    expect(insights.topLateWorkersPeriod[0].lateCount).toBe(1);
   });
 });

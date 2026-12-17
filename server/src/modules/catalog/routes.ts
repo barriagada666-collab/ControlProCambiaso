@@ -3,6 +3,7 @@ import type { AppDb } from '../../db/client.js';
 import { defaultCategoryForStatus, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance.js';
 import { requireRole } from '../../plugins/auth.js';
 import { badRequest, conflict, notFound } from '../../plugins/errors.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 import {
   createAttendanceType, findAttendanceTypeByCode, findAttendanceTypeById,
   findAttendanceTypeByName, listAttendanceTypes, updateAttendanceType,
@@ -40,7 +41,7 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
         if (input.code) throw conflict('Ya existe una novedad con ese código.');
         code = `${baseCode.slice(0, 20)}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       }
-      return createAttendanceType(tx, {
+      const row = await createAttendanceType(tx, {
         code,
         name: input.name,
         shortCode: input.shortCode.toUpperCase(),
@@ -60,6 +61,14 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
         isSystem: false,
         sortOrder: input.sortOrder,
       });
+      await appendConfigAudit(tx, {
+        entityType: 'CATALOG_TYPE',
+        entityId: row.id,
+        action: 'CREATE',
+        newConfig: { code: row.code, name: row.name, shortCode: row.shortCode, active: row.active },
+        changedBy: request.user?.username ?? 'admin',
+      });
+      return row;
     });
     return reply.code(201).send(created);
   });
@@ -90,6 +99,14 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
         ...(input.shortCode ? { shortCode: input.shortCode.toUpperCase() } : {}),
       });
       if (!updated) throw notFound('Tipo de novedad no encontrado.');
+      await appendConfigAudit(tx, {
+        entityType: 'CATALOG_TYPE',
+        entityId: updated.id,
+        action: 'UPDATE',
+        previousConfig: { name: existing.name, shortCode: existing.shortCode, active: existing.active },
+        newConfig: { name: updated.name, shortCode: updated.shortCode, active: updated.active },
+        changedBy: request.user?.username ?? 'admin',
+      });
       return updated;
     });
   });
@@ -105,6 +122,14 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
       }
       const updated = await updateAttendanceType(tx, id, { active: nextActive });
       if (!updated) throw notFound('Tipo de novedad no encontrado.');
+      await appendConfigAudit(tx, {
+        entityType: 'CATALOG_TYPE',
+        entityId: updated.id,
+        action: nextActive ? 'ACTIVATE' : 'DEACTIVATE',
+        previousConfig: { active: existing.active },
+        newConfig: { active: updated.active },
+        changedBy: request.user?.username ?? 'admin',
+      });
       return updated;
     });
   });

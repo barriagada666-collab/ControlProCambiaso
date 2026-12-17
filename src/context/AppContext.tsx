@@ -121,6 +121,7 @@ export interface BulkAttendanceDeleteItem {
 // --- ESTADO GLOBAL ---
 interface AppState {
   user: User | null;
+  authToken: string | null;
   theme: Theme;
   backendMode: BackendMode;
   workers: Worker[];
@@ -183,7 +184,10 @@ interface AppState {
   saveAiConfig: (input: { apiKey?: string; model?: string; endpointUrl?: string; enabled?: boolean }) => Promise<AiConfigSummary | null>;
   deleteAiConfig: () => Promise<boolean>;
   testAiConnection: (input?: { apiKey?: string; model?: string; endpointUrl?: string; timeoutMs?: number }) => Promise<SubqTestResult | null>;
-  analyzeWithSubq: (input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number }) => Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }>;
+  analyzeWithSubq: (
+    input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number },
+    signal?: AbortSignal
+  ) => Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }>;
   refreshAdminAudit: () => Promise<void>;
   addCatalogItem: (item: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>) => Promise<boolean>;
   updateCatalogItem: (id: string, patch: Partial<Omit<AttendanceCatalogItem, 'id' | 'code' | 'isSystem'>>) => Promise<boolean>;
@@ -1294,9 +1298,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [user?.role, backendMode, authToken, handleApiError]);
 
-  const analyzeWithSubq = useCallback(async (input: {
-    text: string; sourceType?: string; sourceName?: string; referenceYear?: number;
-  }): Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }> => {
+  const analyzeWithSubq = useCallback(async (
+    input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number },
+    signal?: AbortSignal
+  ): Promise<{ ok: true; data: SubqParseResponse } | { ok: false; error: string }> => {
     if (!canWriteRole(user?.role)) {
       return { ok: false, error: 'Tu rol no tiene permisos para procesar con IA.' };
     }
@@ -1304,10 +1309,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'SubQ Savant 1.4 requiere sesión conectada al backend API.' };
     }
     try {
-      const data = await parseWithSubqApi(authToken, input);
+      const data = await parseWithSubqApi(authToken, input, signal);
       void refreshAiConfig();
       return { ok: true, data };
     } catch (error) {
+      if ((error instanceof DOMException && error.name === 'AbortError') || signal?.aborted) {
+        return { ok: false, error: 'Análisis SubQ cancelado por el usuario.' };
+      }
       void refreshAiConfig();
       const message = error instanceof Error ? error.message : 'Fallo al invocar SubQ Savant 1.4.';
       return { ok: false, error: message };
@@ -1851,7 +1859,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
 
   const value = useMemo<AppState>(() => ({
-    user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    user, authToken, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
     appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
@@ -1864,7 +1872,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncChileanHolidays, createCustomHoliday, deleteChileanHoliday, createScheduleException, deleteScheduleException, assignWorkerSchedule,
     loadDemoData, setUnimportedRows, clearUnimportedRows, dismissStorageError,
   }), [
-    user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
+    user, authToken, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
     appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,

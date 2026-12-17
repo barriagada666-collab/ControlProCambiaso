@@ -529,7 +529,17 @@ export const WorkersHubView: React.FC = () => {
                     size="sm"
                     variant="soft"
                     disabled={!batchSection || selectedIds.size === 0 || isBulkBusy}
-                    onClick={() => runBulkPatch({ section: batchSection }, `Sección cambiada a ${batchSection}`)}
+                    onClick={() => {
+                      const selWorkers = workers.filter(w => selectedIds.has(w.id));
+                      const origSections = [...new Set(selWorkers.map(w => w.section))].slice(0, 4).join(', ');
+                      setPendingConfirm({
+                        isOpen: true,
+                        title: 'Confirmar cambio masivo de sección',
+                        message: `Trabajadores seleccionados: ${selWorkers.length} (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''}). Sección actual: [${origSections}] → Nuevo valor: "${batchSection}".`,
+                        type: 'info',
+                        action: () => runBulkPatch({ section: batchSection }, `Sección cambiada a ${batchSection}`),
+                      });
+                    }}
                   >
                     Aplicar Sección
                   </Button>
@@ -548,7 +558,19 @@ export const WorkersHubView: React.FC = () => {
                     size="sm"
                     variant="soft"
                     disabled={!batchShift || selectedIds.size === 0 || isBulkBusy}
-                    onClick={() => batchShift && runBulkPatch({ shift: batchShift, scheduleCode: workerShiftToScheduleCode(batchShift) }, `Jornada cambiada a ${batchShift}`)}
+                    onClick={() => {
+                      if (!batchShift) return;
+                      const selWorkers = workers.filter(w => selectedIds.has(w.id));
+                      const origShifts = [...new Set(selWorkers.map(w => w.shift))].slice(0, 4).join(', ');
+                      const targetShift = batchShift;
+                      setPendingConfirm({
+                        isOpen: true,
+                        title: 'Confirmar cambio masivo de jornada',
+                        message: `Trabajadores seleccionados: ${selWorkers.length} (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''}). Jornada actual: [${origShifts}] → Nueva jornada: "${targetShift}".`,
+                        type: 'info',
+                        action: () => runBulkPatch({ shift: targetShift, scheduleCode: workerShiftToScheduleCode(targetShift) }, `Jornada cambiada a ${targetShift}`),
+                      });
+                    }}
                   >
                     Aplicar Jornada
                   </Button>
@@ -566,13 +588,23 @@ export const WorkersHubView: React.FC = () => {
                     size="sm"
                     variant="soft"
                     disabled={!batchRotShift || selectedIds.size === 0 || isBulkBusy}
-                    onClick={() =>
-                      batchRotShift &&
-                      runBulkPatch(
-                        { rotatingShiftCode: batchRotShift === 'CLEAR' ? null : batchRotShift },
-                        batchRotShift === 'CLEAR' ? 'Turno rotativo limpiado' : `Turno cambiado a ${batchRotShift}`
-                      )
-                    }
+                    onClick={() => {
+                      if (!batchRotShift) return;
+                      const selWorkers = workers.filter(w => selectedIds.has(w.id));
+                      const origShifts = [...new Set(selWorkers.map(w => w.rotatingShiftCode ?? 'Sin turno'))].slice(0, 4).join(', ');
+                      const nextRot = batchRotShift === 'CLEAR' ? null : batchRotShift;
+                      setPendingConfirm({
+                        isOpen: true,
+                        title: 'Confirmar cambio masivo de turno rotativo',
+                        message: `Trabajadores seleccionados: ${selWorkers.length} (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''}). Turno actual: [${origShifts}] → Nuevo valor: "${nextRot ? `Turno ${nextRot}` : 'Sin turno asignado'}".`,
+                        type: 'info',
+                        action: () =>
+                          runBulkPatch(
+                            { rotatingShiftCode: nextRot },
+                            nextRot ? `Turno cambiado a ${nextRot}` : 'Turno rotativo limpiado'
+                          ),
+                      });
+                    }}
                   >
                     Aplicar Turno
                   </Button>
@@ -580,15 +612,16 @@ export const WorkersHubView: React.FC = () => {
                     size="sm"
                     variant="danger"
                     disabled={selectedIds.size === 0 || isBulkBusy}
-                    onClick={() =>
+                    onClick={() => {
+                      const selWorkers = workers.filter(w => selectedIds.has(w.id));
                       setPendingConfirm({
                         isOpen: true,
                         title: 'Archivar trabajadores seleccionados',
-                        message: `¿Archivar ${selectedIds.size} trabajador(es)? Conservarán su historial de asistencia intacto.`,
+                        message: `¿Archivar ${selWorkers.length} trabajador(es) (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''})? Activo → Archivado (conserva historial).`,
                         type: 'warning',
                         action: () => runBulkPatch({ active: false }, 'Trabajadores archivados'),
-                      })
-                    }
+                      });
+                    }}
                   >
                     Archivar lote
                   </Button>
@@ -717,62 +750,70 @@ export const WorkersHubView: React.FC = () => {
                           />
                         </th>
                       )}
-                      <th className="px-2.5 py-2.5">Trabajador</th>
-                      <th className="px-2.5 py-2.5">RUT</th>
-                      <th className="px-2.5 py-2.5">Sección</th>
-                      <th className="px-2.5 py-2.5">Cargo</th>
-                      <th className="px-2.5 py-2.5">Jornada / Turno</th>
-                      <th className="px-2.5 py-2.5">Estado</th>
-                      <th className="sticky right-0 z-10 bg-slate-100/95 dark:bg-gray-800/95 px-2.5 py-2.5 text-right shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">Acciones</th>
+                      <th className="px-2 py-2.5">Trabajador</th>
+                      <th className="px-1.5 py-2.5">RUT</th>
+                      <th className="px-1.5 py-2.5">Sección</th>
+                      <th className="hidden xl:table-cell px-1.5 py-2.5">Cargo</th>
+                      <th className="px-1.5 py-2.5">Jornada</th>
+                      <th className="px-1.5 py-2.5">Estado</th>
+                      <th className="sticky right-0 z-10 bg-slate-100 dark:bg-gray-900 border-l border-slate-200 dark:border-gray-700 px-2 py-2.5 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody>
                     {pagedWorkers.map(w => {
                       const secColor = getSectionColor(w.section, sectionItems);
+                      const isRowSel = selectedIds.has(w.id);
                       return (
-                        <tr key={w.id} className={`border-b border-slate-200/60 dark:border-gray-700/60 hover:bg-slate-50/80 dark:hover:bg-gray-700/30 ${selectedIds.has(w.id) ? 'bg-sky-50/60 dark:bg-sky-900/20' : ''}`}>
+                        <tr key={w.id} className={`group border-b border-slate-200/60 dark:border-gray-700/60 hover:bg-slate-50 dark:hover:bg-gray-700/30 ${isRowSel ? 'bg-sky-50/70 dark:bg-sky-900/20' : ''}`}>
                           {canEdit && (
-                            <td className="px-2.5 py-2.5 text-center">
+                            <td className="px-2 py-2 text-center w-8">
                               <input
                                 type="checkbox"
-                                checked={selectedIds.has(w.id)}
+                                checked={isRowSel}
                                 onChange={() => toggleSelect(w.id)}
                                 aria-label={`Seleccionar ${w.name}`}
                                 className="w-4 h-4 accent-[#0c4a6e] rounded"
                               />
                             </td>
                           )}
-                          <td className="px-2.5 py-2.5 font-bold text-slate-800 dark:text-white whitespace-nowrap">{w.name}</td>
-                          <td className="px-2.5 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{w.rut}</td>
-                          <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          <td className="px-2 py-2 font-bold text-slate-800 dark:text-white min-w-[155px] max-w-[195px]">
+                            <div className="truncate" title={w.name}>{w.name}</div>
+                            {w.jobTitle && (
+                              <div className="xl:hidden text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                {w.jobTitle}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-1.5 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">{w.rut}</td>
+                          <td className="px-1.5 py-2 whitespace-nowrap">
                             <span
-                              className="px-2 py-0.5 rounded-full text-xs font-bold border"
+                              className="px-2 py-0.5 rounded-full text-[11px] font-bold border"
                               style={getSectionBadgeStyle(secColor)}
                             >
                               {w.section}
                             </span>
                           </td>
-                          <td className="px-2.5 py-2.5 text-slate-600 dark:text-gray-300 max-w-[140px] truncate">{w.jobTitle || '—'}</td>
-                          <td className="px-2.5 py-2.5 text-xs font-semibold whitespace-nowrap">
+                          <td className="hidden xl:table-cell px-1.5 py-2 text-slate-600 dark:text-gray-300 max-w-[110px] truncate">{w.jobTitle || '—'}</td>
+                          <td className="px-1.5 py-2 text-[11px] font-semibold whitespace-nowrap">
                             <span>{w.shift}</span>
                             {w.rotatingShiftCode && (
-                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-black">
+                              <span className="ml-1 px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-black">
                                 {w.rotatingShiftCode}
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          <td className="px-1.5 py-2 whitespace-nowrap">
                             <Badge color={w.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
                               {w.active ? 'Activo' : 'Archivado'}
                             </Badge>
                           </td>
-                          <td className="sticky right-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xs px-2.5 py-2.5 text-right whitespace-nowrap shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
-                            <div className="inline-flex items-center gap-1">
-                              <Button size="sm" variant="ghost" onClick={() => void openProfile(w)}>
+                          <td className={`sticky right-0 z-10 border-l border-slate-200/80 dark:border-gray-700/80 px-1.5 py-2 text-right whitespace-nowrap ${isRowSel ? 'bg-sky-50 dark:bg-gray-800' : 'bg-white dark:bg-gray-800'} group-hover:bg-slate-50 dark:group-hover:bg-gray-750`}>
+                            <div className="inline-flex items-center gap-0.5">
+                              <Button size="sm" variant="ghost" className="!px-1.5 !py-1 text-xs" onClick={() => void openProfile(w)}>
                                 Ficha
                               </Button>
                               {canEdit && (
-                                <Button size="sm" variant="ghost" onClick={() => openEditModal(w)}>
+                                <Button size="sm" variant="ghost" className="!px-1.5 !py-1 text-xs" onClick={() => openEditModal(w)}>
                                   Editar
                                 </Button>
                               )}
@@ -780,6 +821,10 @@ export const WorkersHubView: React.FC = () => {
                                 <Button
                                   size="sm"
                                   variant="danger"
+                                  icon="trash"
+                                  aria-label={`Eliminar ${w.name}`}
+                                  title="Eliminar trabajador"
+                                  className="!px-2 !py-1.5"
                                   onClick={() =>
                                     setPendingConfirm({
                                       isOpen: true,
@@ -792,9 +837,7 @@ export const WorkersHubView: React.FC = () => {
                                       },
                                     })
                                   }
-                                >
-                                  Eliminar
-                                </Button>
+                                />
                               )}
                             </div>
                           </td>
@@ -872,23 +915,23 @@ export const WorkersHubView: React.FC = () => {
       {/* Modal Ficha Crear / Editar */}
       <BaseModal
         isOpen={formModalOpen}
-        onClose={() => setFormModalOpen(false)}
+        onClose={() => { if (!isSaving && !isProcessingPhoto) setFormModalOpen(false); }}
         title={editingWorker.id ? `Editar ficha: ${editingWorker.name}` : 'Registrar nuevo trabajador'}
       >
         <form onSubmit={handleSaveWorker} className="space-y-4">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-gray-700 overflow-hidden flex items-center justify-center border">
+            <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-gray-700 overflow-hidden flex items-center justify-center border border-slate-200 dark:border-gray-600">
               {editingWorker.photo ? (
                 <img src={editingWorker.photo} alt="Foto" className="w-full h-full object-cover" />
               ) : (
-                <Icon name="camera" className="w-6 h-6 text-slate-400" />
+                <Icon name="camera" className="w-6 h-6 text-slate-500 dark:text-slate-300" />
               )}
             </div>
             <div>
-              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-gray-700 text-xs font-bold cursor-pointer">
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-gray-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer">
                 <Icon name="camera" className="w-4 h-4" />
                 {isProcessingPhoto ? 'Procesando...' : 'Subir foto opcional'}
-                <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
+                <input type="file" accept="image/*" className="hidden" disabled={isSaving || isProcessingPhoto} onChange={handlePhotoUpload} />
               </label>
             </div>
           </div>
@@ -912,15 +955,19 @@ export const WorkersHubView: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Sección</label>
+              <label htmlFor="worker-section-select" className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase mb-1.5">Sección</label>
               <select
+                id="worker-section-select"
                 value={editingWorker.section ?? ''}
                 onChange={e => setEditingWorker(prev => ({ ...prev, section: e.target.value }))}
-                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+                className="w-full px-3 py-3 rounded-xl border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
               >
+                {editingWorker.section && !sections.includes(editingWorker.section) && (
+                  <option value={editingWorker.section}>{editingWorker.section} (legada)</option>
+                )}
                 {sections.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
-              {formErrors.section && <p className="text-xs text-red-500 font-bold mt-1">{formErrors.section}</p>}
+              {formErrors.section && <p className="text-xs text-red-600 dark:text-red-300 font-bold mt-1">{formErrors.section}</p>}
             </div>
             <Input
               label="Departamento / Área"
@@ -977,9 +1024,10 @@ export const WorkersHubView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-gray-700">
-            <Button variant="ghost" onClick={() => setFormModalOpen(false)}>Cancelar</Button>
-            <Button type="submit" isLoading={isSaving}>Guardar ficha</Button>
+          <div className="divider-fade my-2" />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setFormModalOpen(false)} disabled={isSaving || isProcessingPhoto}>Cancelar</Button>
+            <Button type="submit" isLoading={isSaving} disabled={isSaving || isProcessingPhoto}>Guardar ficha</Button>
           </div>
         </form>
       </BaseModal>
@@ -1075,7 +1123,21 @@ export const WorkersHubView: React.FC = () => {
                   <Button
                     size="sm"
                     isLoading={savingAssign}
+                    disabled={savingAssign}
                     onClick={async () => {
+                      if (savingAssign) return;
+                      if (assignWorkDays.length === 0) {
+                        showToast('Selecciona al menos un día laboral para la asignación.', 'error');
+                        return;
+                      }
+                      if (!assignValidFrom) {
+                        showToast('Indica fecha de inicio de vigencia.', 'error');
+                        return;
+                      }
+                      if (assignValidTo && assignValidTo < assignValidFrom) {
+                        showToast('La fecha de término debe ser igual o posterior a la fecha de inicio.', 'error');
+                        return;
+                      }
                       setSavingAssign(true);
                       try {
                         const restDays = [0, 1, 2, 3, 4, 5, 6].filter(d => !assignWorkDays.includes(d));
@@ -1118,18 +1180,18 @@ export const WorkersHubView: React.FC = () => {
                 Historial de asignaciones de jornada y turno ({workerAssignments.length})
               </h4>
               {workerAssignments.length === 0 ? (
-                <div className="text-xs text-slate-400">Usa la configuración vigente de su sección.</div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">Usa la configuración vigente de su sección.</div>
               ) : (
-                <div className="max-h-32 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 border border-slate-100 dark:border-gray-700 rounded-xl text-xs">
+                <div className="max-h-32 overflow-y-auto border border-slate-200/80 dark:border-gray-700 rounded-xl text-xs">
                   {workerAssignments.map(a => (
-                    <div key={a.id} className="p-2 flex flex-wrap justify-between gap-2">
+                    <div key={a.id} className="p-2 flex flex-wrap justify-between gap-2 border-b border-slate-200/60 dark:border-gray-700/60 last:border-b-0">
                       <div>
                         <span className="font-bold">{SCHEDULE_LABELS[a.scheduleCode]}</span>
                         {a.shiftCode && <span className="ml-1.5 font-black text-indigo-600">· Turno {a.shiftCode}</span>}
                         {a.isException && <Badge className="ml-1.5 bg-amber-100 text-amber-800">Excepción</Badge>}
-                        {a.reason && <span className="ml-2 text-slate-500">({a.reason})</span>}
+                        {a.reason && <span className="ml-2 text-slate-600 dark:text-slate-300">({a.reason})</span>}
                       </div>
-                      <span className="font-mono text-slate-400">{a.validFrom}{a.validTo ? ` → ${a.validTo}` : ' → vigente'}</span>
+                      <span className="font-mono text-slate-600 dark:text-slate-300">{a.validFrom}{a.validTo ? ` → ${a.validTo}` : ' → vigente'}</span>
                     </div>
                   ))}
                 </div>
@@ -1137,13 +1199,13 @@ export const WorkersHubView: React.FC = () => {
             </div>
 
             <div>
-              <h4 className="text-xs font-black uppercase text-slate-500 mb-2">
+              <h4 className="text-xs font-black uppercase text-slate-600 dark:text-slate-300 mb-2">
                 Bitácora reciente de asistencia e historial de cambios
               </h4>
               {loadingProfileHistory ? (
-                <div className="text-xs text-slate-400 py-4 text-center">Cargando historial desde base de datos...</div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 py-4 text-center">Cargando historial desde base de datos...</div>
               ) : profileHistory.length > 0 ? (
-                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 border border-slate-100 dark:border-gray-700 rounded-xl">
+                <div className="max-h-48 overflow-y-auto border border-slate-200/80 dark:border-gray-700 rounded-xl">
                   {profileHistory.map(h => {
                     const cls = classifyAttendanceRecord(
                       { status: h.newStatus ?? AttendanceStatus.PRESENT, typeCode: h.newTypeCode, comment: h.newComment },
@@ -1151,20 +1213,20 @@ export const WorkersHubView: React.FC = () => {
                     );
                     const redactMedical = isViewer && cls.code === 'LIC';
                     return (
-                      <div key={h.id} className="p-2.5 text-xs flex items-center justify-between gap-2">
+                      <div key={h.id} className="p-2.5 text-xs flex items-center justify-between gap-2 border-b border-slate-200/60 dark:border-gray-700/60 last:border-b-0">
                         <div>
                           <span className="font-mono font-bold mr-2">{h.dateKey}</span>
-                          <span className="font-bold text-indigo-600">{h.newTypeCode ?? h.newStatus ?? h.action}</span>
-                          {!redactMedical && h.newComment && <span className="text-slate-500 ml-2">· {h.newComment}</span>}
-                          {redactMedical && <span className="text-slate-400 italic ml-2">· Detalle médico reservado</span>}
+                          <span className="font-bold text-indigo-600 dark:text-indigo-300">{h.newTypeCode ?? h.newStatus ?? h.action}</span>
+                          {!redactMedical && h.newComment && <span className="text-slate-600 dark:text-slate-300 ml-2">· {h.newComment}</span>}
+                          {redactMedical && <span className="text-slate-600 dark:text-slate-300 italic ml-2">· Detalle médico reservado</span>}
                         </div>
-                        <span className="text-[10px] text-slate-400">{h.changedBy ?? 'sistema'} · {h.source}</span>
+                        <span className="text-[10px] text-slate-600 dark:text-slate-300">{h.changedBy ?? 'sistema'} · {h.source}</span>
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div className="text-xs text-slate-400 py-3 text-center">Sin eventos registrados en bitácora reciente.</div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 py-3 text-center">Sin eventos registrados en bitácora reciente.</div>
               )}
             </div>
           </div>
@@ -1178,10 +1240,10 @@ export const WorkersHubView: React.FC = () => {
           title={pendingConfirm.title}
           message={pendingConfirm.message}
           type={pendingConfirm.type}
-          onCancel={() => setPendingConfirm(null)}
+          isLoading={isBulkBusy || isSaving}
+          onCancel={() => { if (!isBulkBusy && !isSaving) setPendingConfirm(null); }}
           onConfirm={() => {
-            void pendingConfirm.action();
-            setPendingConfirm(null);
+            void Promise.resolve(pendingConfirm.action()).finally(() => setPendingConfirm(null));
           }}
         />
       )}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   fallbackCodeFromStatus,
@@ -59,6 +60,9 @@ export interface SubqExtractedRecord {
 export interface SubqParseOutcome {
   model: string;
   latencyMs: number;
+  promptChars: number;
+  truncatedPrompt?: boolean;
+  cached?: boolean;
   records: SubqExtractedRecord[];
   codeMap: Record<string, string>;
   rawJson: unknown;
@@ -451,18 +455,65 @@ export interface AnalyzeAttendanceTextInput extends SubqClientOptions {
   catalog: Array<{ code: string; name: string; shortCode?: string; baseStatus: string }>;
   workersHint?: Array<{ rut: string; name: string; section: string; scheduleCode?: string; rotatingShiftCode?: string | null }>;
   referenceYear?: number;
+  signal?: AbortSignal;
+  bypassCache?: boolean;
 }
 
 export class SubqApiError extends Error {
   constructor(
     public readonly connectionStatus: SubqConnectionStatus,
     public readonly httpStatus: number,
-    message: string
+    message: string,
+    public readonly upstreamStatus?: number
   ) {
     super(message);
     this.name = 'SubqApiError';
   }
 }
+
+const SUBQ_CACHE_TTL_MS = 5 * 60 * 1000;
+const SUBQ_CACHE_MAX_ENTRIES = 60;
+const subqParseCache = new Map<string, { expiresAt: number; outcome: SubqParseOutcome }>();
+
+const buildSubqCacheKey = (parts: string[]): string =>
+  createHash('sha256').update(parts.join('\u0001')).digest('hex');
+
+const readSubqCache = (key: string): SubqParseOutcome | null => {
+  const entry = subqParseCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) {
+    subqParseCache.delete(key);
+    return null;
+  }
+  return entry.outcome;
+};
+
+const writeSubqCache = (key: string, outcome: SubqParseOutcome): void => {
+  if (subqParseCache.size >= SUBQ_CACHE_MAX_ENTRIES) {
+    const oldestKey = subqParseCache.keys().next().value;
+    if (oldestKey) subqParseCache.delete(oldestKey);
+  }
+  subqParseCache.set(key, { expiresAt: Date.now() + SUBQ_CACHE_TTL_MS, outcome });
+};
+
+const buildCombinedAbortSignal = (timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; cleanup: () => void } => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => {
+    ctrl.abort(new DOMException(`Timeout ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+  const onExternalAbort = () => ctrl.abort(external?.reason ?? new DOMException('Solicitud cancelada por el usuario', 'AbortError'));
+  if (external) {
+    if (external.aborted) onExternalAbort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      external?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+};
 
 /** Formato JSON garantizado compatible con SubQ Savant 1.4 sin latencia excesiva de compilación gramatical. */
 const SUBQ_JSON_OBJECT_FORMAT = { type: 'json_object' } as const;
@@ -508,19 +559,44 @@ export const analyzeAttendanceTextWithSubq = async (
         .filter(Boolean)
         .join('\n');
 
+  const truncatedPrompt = input.text.length > 48_000;
+  const effectiveUserText = truncatedPrompt ? input.text.slice(0, 48_000) : input.text;
+  const promptChars = systemPrompt.length + effectiveUserText.length;
+
+  const cacheKey = buildSubqCacheKey([
+    endpoint,
+    model,
+    input.apiKey,
+    String(input.referenceYear ?? ''),
+    systemPrompt,
+    effectiveUserText,
+  ]);
+  if (!input.bypassCache) {
+    const hit = readSubqCache(cacheKey);
+    if (hit) {
+      return {
+        ...hit,
+        latencyMs: 0,
+        cached: true,
+        usage: hit.usage ? { ...hit.usage, promptTokens: 0, completionTokens: 0, totalTokens: 0 } : undefined,
+      };
+    }
+  }
+
   const parseBody: Record<string, unknown> = {
     model,
     temperature: 1,
     response_format: SUBQ_JSON_OBJECT_FORMAT,
     messages: [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: input.text.slice(0, 48_000) },
+      { role: 'user', content: effectiveUserText },
     ],
   };
   if (model.toLowerCase().includes('savant')) {
     parseBody.reasoning_effort = 'low';
   }
 
+  const { signal: reqSignal, cleanup: cleanupAbort } = buildCombinedAbortSignal(timeoutMs, input.signal);
   let response: Response;
   try {
     response = await fetch(`${endpoint}/chat/completions`, {
@@ -531,9 +607,12 @@ export const analyzeAttendanceTextWithSubq = async (
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(parseBody),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: reqSignal,
     });
   } catch (error) {
+    if (input.signal?.aborted) {
+      throw new SubqApiError('ERROR', 499, 'Análisis cancelado por el usuario.');
+    }
     const connStatus = mapFailureStatus(undefined, error);
     const detail = error instanceof Error ? sanitizeErrorText(error.message, input.apiKey) : 'Error de red';
     throw new SubqApiError(
@@ -543,6 +622,8 @@ export const analyzeAttendanceTextWithSubq = async (
         ? `Tiempo de espera agotado al procesar con SubQ (${timeoutMs} ms).`
         : `Error de red llamando a SubQ: ${detail}`
     );
+  } finally {
+    cleanupAbort();
   }
 
   const latencyMs = Date.now() - startedAt;
@@ -556,7 +637,8 @@ export const analyzeAttendanceTextWithSubq = async (
         : response.status === 429
           ? 429
           : 502,
-      `SubQ rechazó la solicitud (${response.status}): ${detail}`
+      `SubQ rechazó la solicitud (${response.status}): ${detail}`,
+      response.status
     );
   }
 
@@ -596,13 +678,21 @@ export const analyzeAttendanceTextWithSubq = async (
     normalizedCodeMap[cleanKey] = resolveCatalogMeta(String(v), '', '', input.catalog).typeCode;
   }
 
-  return {
+  const warnings = [...(data.warnings ?? data.w ?? [])];
+  if (truncatedPrompt) {
+    warnings.push(`Texto recortado a 48.000 caracteres desde ${input.text.length} caracteres originales.`);
+  }
+
+  const outcome: SubqParseOutcome = {
     model,
     latencyMs,
+    promptChars,
+    truncatedPrompt,
+    cached: false,
     records: normalizedRecords,
     codeMap: normalizedCodeMap,
     rawJson: validated.data,
-    warnings: data.warnings ?? data.w ?? [],
+    warnings,
     usage: payload.usage
       ? {
           promptTokens: payload.usage.prompt_tokens,
@@ -611,4 +701,6 @@ export const analyzeAttendanceTextWithSubq = async (
         }
       : undefined,
   };
+  writeSubqCache(cacheKey, outcome);
+  return outcome;
 };

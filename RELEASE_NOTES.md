@@ -1,4 +1,48 @@
-# Release Notes — ControlPro Cambiaso v1.1.0
+# Release Notes — ControlPro Cambiaso v1.2.0
+
+**Fecha:** 2026-12-17  
+**Rama:** `audit/integral`  
+**Etiqueta previa:** `v1.1.0`
+
+---
+
+## Resumen de la versión
+
+La versión **v1.2.0** consolida la auditoría integral multi-área de UX/UI, IA SubQ Savant 1.4, integridad de auditoría en base de datos y endurecimiento de exportaciones:
+
+- **SubQ Savant 1.4 y Privacidad:** Caché acotado por SHA-256 (5 min, máx. 60 entradas), alerta de truncamiento de prompt (`> 48.000` caracteres), cancelación en vivo con `AbortController` (**Cancelar análisis IA**), telemetría de latencia y tokens en previsualización, y minimización de PII mediante identificadores opacos `AMB_*` sin enviar nombres ni RUT en filas ambiguas.
+- **Trazabilidad y Auditoría Total (`configuration_audit_logs`):** Registro persistente en servidor para secciones (`CREATE`/`UPDATE`/`DELETE`), catálogo, usuarios, roles, parámetros, configuración IA, respaldos JSON y descargas **XLSX / CSV / PDF** (`POST /api/admin/audit/export`), visible en **Administración → Auditoría**.
+- **Exportaciones Endurecidas:** Soporte de fórmulas reales (`SUM`, `IF` con formato `0.0%`), `wrapText`, saneamiento XML 1.0 y nombres de hoja únicos `<= 31` chars en Excel (`.xlsx`), además de saneamiento WinAnsi (`✓ → P`), ajuste automático de 31 días y manejo de estados vacíos en PDF apaisado Carta Gantt e Informes Gerenciales.
+- **UX/UI, Contrastes y Estabilidad de Formularios:** Eliminación de backdrops `fixed inset-0` interceptores en `TopBar`, cambio instantáneo de tema claro/oscuro sin parpadeo, tabla de Trabajadores ajustada con `0 px` de desbordamiento horizontal, nuevos gráficos de **Evolución Mensual y Anual** y **Distribución por Tipo de Novedad** en Dashboard, validaciones horarias de `AT`/`PP`/`PC` y turnos nocturnos, más bloqueos anti doble-envío y confirmaciones con vista previa previa en todas las acciones por lote.
+
+---
+
+## Artefactos oficiales (`release/v1.2.0/`)
+
+| Artefacto | Tamaño | SHA-256 |
+|---|---|---|
+| `ControlProCambiaso_v1.2.0_PORTABLE_ZERO_DEPENDENCIES.zip` | 53.60 MB | `42eb81f93eed8269b724146c01c90a0095a73522050d27741ad802e976f379d8` |
+| `ControlProCambiaso_v1.2.0_SETUP_ZERO_DEPENDENCIES.exe` | 53.80 MB | `4f8433da4f3645907e4d019653a28e8e4d86fe9d47fa4190b11cbecaaabc62e` |
+| `ControlProCambiaso_v1.2.0_DEBUG.zip` | 15.72 MB | `7c3ee57bb616e56f0647e98be90050402b7eb20b5289cd5de01927e3e360e730` |
+
+### Verificación de integridad (PowerShell)
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\ControlProCambiaso_v1.2.0_*
+```
+
+Comparar los resultados contra [checksums_sha256.txt](release/v1.2.0/checksums_sha256.txt).
+
+## Evidencia de validación v1.2.0
+
+- **Backend (`server/`):** `tsc --noEmit` (0 errores), **39/39 pruebas** Vitest + PGlite aprobadas (4 archivos, 16.67s), `tsc -p tsconfig.build.json` limpio, `0` vulnerabilidades de producción (`npm audit --omit=dev`).
+- **Frontend:** `tsc --noEmit` (0 errores), **105/105 pruebas** Vitest aprobadas en 17 archivos (8.25s; incluye fórmulas/saneamiento XLSX y benchmark 500×31, generación real PDF Carta Gantt 31 días y Gerencial, minimización PII `AMB_*` y análisis de matriz TSV Extrusión Noviembre 2026), `vite build` en 2.56s sin advertencias, `0` vulnerabilidades de producción.
+- **Pruebas E2E en navegador real (`http://localhost:3000`):** `0` errores de consola en todo el recorrido; login Administrador `API DB`; clics reales de puntero en TopBar (Notificaciones, Menú de usuario y alternancia instantánea Claro/Oscuro); tabla de Trabajadores con `0 px` de desbordamiento horizontal; importación de matriz TSV (`108` novedades válidas persistidas, `4` trabajadores creados, `60` filas incompletas retenidas); validación horaria `AT`; vista previa de lotes en Gantt y Trabajadores; descargas reales verificadas (`Carta_Gantt_2026-11.csv` 1.267 B, `Carta_Gantt_2026-11.xlsx` 4.961 B, `Carta_Gantt_2026-11.pdf` 63.102 B, `Asistencia_2026-12-17.csv` 393 B, `Reporte_2026-12-17_CambiasoControlPro.pdf` 9.934 B, `Informe_2026-12-17.xlsx` 13.178 B e `Informe_Gerencial_2026-12-17.pdf` 292.309 B) reflejadas en **Administración → Auditoría**.
+- **Empaquetado Windows limpio (`scripts/verify-packages.ps1 -Version "1.2.0"`):** SHA-256 verificados, ejecución autónoma Portable sin Node/PG en PATH, persistencia tras reinicio, actualización Setup `/S` conservando BD y desinstalación limpia con `0` procesos residuales.
+
+---
+
+# Historial: Release Notes v1.1.0
 
 **Fecha:** 2026-12-17  
 **Rama:** `audit/integral`  

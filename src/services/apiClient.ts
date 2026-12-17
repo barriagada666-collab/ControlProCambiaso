@@ -79,9 +79,14 @@ const requestJson = async <T>(
   path: string,
   options: RequestInit & { token?: string; timeoutMs?: number } = {}
 ): Promise<T> => {
-  const { token, timeoutMs = 10_000, headers, ...init } = options;
+  const { token, timeoutMs = 10_000, headers, signal: externalSignal, ...init } = options;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), timeoutMs);
+  const onExternalAbort = () => controller.abort(externalSignal?.reason ?? new DOMException('Aborted', 'AbortError'));
+  if (externalSignal) {
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const requestId = createCorrelationId();
 
@@ -113,12 +118,17 @@ const requestJson = async <T>(
     }
 
     if (!response.ok) {
-      const msg =
-        parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
-          ? (parsed as { error: string }).error
+      const parsedObj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      const baseMsg =
+        parsedObj && typeof parsedObj.error === 'string'
+          ? parsedObj.error
           : `Error HTTP ${response.status}`;
-      logEvent('warn', 'apiClient', path, msg, { status: response.status, requestId: serverReqId });
-      throw new ApiClientError(response.status, msg);
+      const details = parsedObj?.details && typeof parsedObj.details === 'object'
+        ? (parsedObj.details as Record<string, unknown>)
+        : null;
+      const codeSuffix = details?.code && typeof details.code === 'string' ? ` [${details.code}]` : '';
+      logEvent('warn', 'apiClient', path, baseMsg, { status: response.status, code: details?.code, requestId: serverReqId });
+      throw new ApiClientError(response.status, `${baseMsg}${codeSuffix}`);
     }
 
     const durationMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt) * 100) / 100;
@@ -128,13 +138,19 @@ const requestJson = async <T>(
     return parsed as T;
   } catch (error) {
     if (error instanceof ApiClientError) throw error;
-    const message = error instanceof Error && error.name === 'AbortError'
+    if (externalSignal?.aborted) {
+      throw new ApiClientError(499, 'Análisis cancelado por el usuario.');
+    }
+    const isTimeout =
+      (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
+    const message = isTimeout
       ? 'La solicitud al servidor superó el tiempo límite.'
       : 'No fue posible conectar con el servidor.';
     logEvent('error', 'apiClient', path, message, { err: error, requestId });
     throw new ApiClientError(0, message);
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 };
 
@@ -758,6 +774,22 @@ export const toggleUserActiveApi = async (token: string, id: string): Promise<Ap
 export const fetchAdminAuditApi = async (token: string): Promise<AdminAuditSummary> =>
   requestJson('/api/admin/audit', { token });
 
+export const recordExportAuditApi = async (
+  token: string,
+  input: { format: 'CSV' | 'XLSX' | 'PDF' | 'JSON'; module: string; scope?: string; fileName?: string; rowCount?: number }
+): Promise<void> => {
+  try {
+    await requestJson('/api/admin/audit/export', {
+      method: 'POST',
+      token,
+      timeoutMs: 4_000,
+      body: JSON.stringify(input),
+    });
+  } catch {
+    // Trazabilidad no bloqueante en caso de exportación sin red o perfil VIEWER
+  }
+};
+
 export const fetchAiStatusApi = async (token: string): Promise<AiConfigSummary> =>
   requestJson('/api/ai/status', { token });
 
@@ -793,11 +825,13 @@ export const testAiConnectionApi = async (
 
 export const parseWithSubqApi = async (
   token: string,
-  input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number; timeoutMs?: number }
+  input: { text: string; sourceType?: string; sourceName?: string; referenceYear?: number; timeoutMs?: number },
+  signal?: AbortSignal
 ): Promise<SubqParseResponse> =>
   requestJson('/api/ai/parse', {
     method: 'POST',
     token,
+    signal,
     timeoutMs: Math.max((input.timeoutMs ?? 120_000) + 15_000, 135_000),
     body: JSON.stringify(input),
   });

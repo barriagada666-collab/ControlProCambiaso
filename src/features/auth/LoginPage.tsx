@@ -31,6 +31,10 @@ export const LoginPage = () => {
   const handleTokenSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isLoading) return;
+    if (!tokenInput.trim()) {
+      setAuthError('Pega un token JWT válido antes de intentar iniciar sesión.');
+      return;
+    }
     setIsLoading('TOKEN');
     setAuthError(null);
     try {
@@ -82,15 +86,16 @@ export const LoginPage = () => {
           </div>
 
           <div className="lg:col-span-7 flex flex-col justify-between bg-white dark:bg-gray-800">
-          <div className="p-8 pb-4 text-left bg-white dark:bg-gray-800 relative border-b border-slate-100 dark:border-gray-700">
+          <div className="p-8 pb-4 text-left bg-white dark:bg-gray-800 relative">
              <span className="inline-block text-[10px] font-black uppercase tracking-[0.2em] px-2.5 py-1 rounded-full mb-2" style={{ backgroundColor: '#f0f8f9', color: '#025e87' }}>
                Portal Corporativo
              </span>
              <h2 className="text-2xl font-black text-slate-800 dark:text-white tracking-tight">
                Iniciar Sesión
              </h2>
-             <p className="text-slate-500 dark:text-gray-400 mt-1 text-sm font-medium">Selecciona tu perfil operativo o ingresa con token institucional</p>
+             <p className="text-slate-600 dark:text-slate-300 mt-1 text-sm font-medium">Selecciona tu perfil operativo o ingresa con token institucional</p>
           </div>
+          <div className="divider-fade" />
           
           <div className="p-8 pt-5 space-y-4 bg-slate-50/70 dark:bg-gray-900/50 flex-1">
              {authError && (
@@ -111,69 +116,74 @@ export const LoginPage = () => {
                    value={tokenInput}
                    onChange={e => setTokenInput(e.target.value)}
                  />
-                 <div className="flex gap-2">
+                 <div className="flex flex-wrap gap-2">
                    <Button type="submit" isLoading={isLoading === 'TOKEN'} className="flex-1">Ingresar con token</Button>
                    <Button type="button" variant="secondary" onClick={() => void handleLogin(UserRole.ADMIN, true)}>Modo local</Button>
+                   <Button type="button" variant="ghost" onClick={() => { setShowTokenForm(false); setAuthError(null); }}>Volver</Button>
                  </div>
                </form>
              ) : (
              <>
-             <button 
-                onClick={() => void handleLogin(UserRole.ADMIN)} 
+             <button
+                type="button"
+                onClick={() => void handleLogin(UserRole.ADMIN)}
                 disabled={isLoading !== null}
-                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
+                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border border-slate-200/80 dark:border-gray-700 hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
-                      {isLoading === UserRole.ADMIN ? <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="upload" className="w-6 h-6" />}
+                   <div className="w-12 h-12 bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
+                      {isLoading === UserRole.ADMIN ? <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="shield" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">
                        <span className="block font-black text-slate-800 dark:text-white text-base group-hover:text-indigo-600 transition-colors">Administrador</span>
-                       <span className="block text-xs text-slate-400 font-semibold uppercase tracking-wide">Acceso total</span>
+                       <span className="block text-xs text-slate-600 dark:text-slate-300 font-semibold uppercase tracking-wide">Acceso total</span>
                    </div>
                 </div>
-                <Icon name="chevronRight" className="w-5 h-5 text-slate-300 group-hover:text-indigo-500 transform group-hover:translate-x-1 transition-all" />
+                <Icon name="chevronRight" className="w-5 h-5 text-slate-500 group-hover:text-indigo-600 transform group-hover:translate-x-1 transition-all" />
              </button>
 
-             <button 
-                onClick={() => void handleLogin(UserRole.SUPERVISOR)} 
+             <button
+                type="button"
+                onClick={() => void handleLogin(UserRole.SUPERVISOR)}
                 disabled={isLoading !== null}
-                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
+                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border border-slate-200/80 dark:border-gray-700 hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
+                   <div className="w-12 h-12 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                        {isLoading === UserRole.SUPERVISOR ? <div className="w-5 h-5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="users" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">
                        <span className="block font-black text-slate-800 dark:text-white text-base group-hover:text-emerald-600 transition-colors">Supervisor</span>
-                       <span className="block text-xs text-slate-400 font-semibold uppercase tracking-wide">Gestión de Equipos</span>
+                       <span className="block text-xs text-slate-600 dark:text-slate-300 font-semibold uppercase tracking-wide">Gestión de Equipos</span>
                    </div>
                 </div>
-                <Icon name="chevronRight" className="w-5 h-5 text-slate-300 group-hover:text-emerald-500 transform group-hover:translate-x-1 transition-all" />
+                <Icon name="chevronRight" className="w-5 h-5 text-slate-500 group-hover:text-emerald-600 transform group-hover:translate-x-1 transition-all" />
              </button>
 
-             <button 
-                onClick={() => void handleLogin(UserRole.VIEWER)} 
+             <button
+                type="button"
+                onClick={() => void handleLogin(UserRole.VIEWER)}
                 disabled={isLoading !== null}
-                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border-2 border-transparent hover:border-sky-500 hover:shadow-xl hover:shadow-sky-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
+                className="w-full p-4 flex items-center justify-between bg-white dark:bg-gray-800 border border-slate-200/80 dark:border-gray-700 hover:border-sky-500 hover:shadow-xl hover:shadow-sky-500/10 rounded-2xl transition-all duration-300 group active:scale-95"
              >
                 <div className="flex items-center gap-4">
-                   <div className="w-12 h-12 bg-sky-50 text-sky-600 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
-                       {isLoading === UserRole.VIEWER ? <div className="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="search" className="w-6 h-6" />}
+                   <div className="w-12 h-12 bg-sky-50 text-sky-700 dark:bg-sky-900/40 dark:text-sky-200 rounded-xl flex items-center justify-center group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
+                       {isLoading === UserRole.VIEWER ? <div className="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin"/> : <Icon name="eye" className="w-6 h-6" />}
                    </div>
                    <div className="text-left">
                        <span className="block font-black text-slate-800 dark:text-white text-base group-hover:text-sky-600 transition-colors">Visualizador</span>
-                       <span className="block text-xs text-slate-400 font-semibold uppercase tracking-wide">Solo Lectura</span>
+                       <span className="block text-xs text-slate-600 dark:text-slate-300 font-semibold uppercase tracking-wide">Solo Lectura</span>
                    </div>
                 </div>
-                <Icon name="chevronRight" className="w-5 h-5 text-slate-300 group-hover:text-sky-500 transform group-hover:translate-x-1 transition-all" />
+                <Icon name="chevronRight" className="w-5 h-5 text-slate-500 group-hover:text-sky-600 transform group-hover:translate-x-1 transition-all" />
              </button>
              </>
              )}
           </div>
           
-          <div className="p-4 text-center border-t border-slate-100 dark:border-gray-800 bg-white dark:bg-gray-800">
-              <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest opacity-80">{APP_CONFIG.brandName} · Desde 1875</p>
+          <div className="divider-fade" />
+          <div className="p-4 text-center bg-white dark:bg-gray-800">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 uppercase font-bold tracking-widest">{APP_CONFIG.brandName} · v{APP_CONFIG.version} · Desde 1875</p>
           </div>
           </div>
        </Card>

@@ -1473,6 +1473,7 @@ const extractLegendLines = (matrix: unknown[][], headerRowIndex: number, dataRow
 };
 
 export interface TabularDeterministicEvent {
+  refKey?: string;
   sheetName: string;
   workerName: string;
   rut: string;
@@ -1527,7 +1528,8 @@ export const prepareTabularHybridForSubq = (
   const ambiguousEvents: TabularDeterministicEvent[] = [];
   const sheetMetaCsv: string[] = ['hoja,seccion,periodo,leyenda'];
   const uniqueCodeStats = new Map<string, { count: number; sheets: Set<string> }>();
-  const ambiguousCsvLines: string[] = ['hoja,seccion,trabajador,rut,fecha_inicio,fecha_fin,valor'];
+  // No enviar nombres ni RUT en el bloque CSV ambiguo a IA externa: usar refKey opaco mapeado localmente.
+  const ambiguousCsvLines: string[] = ['hoja,seccion,ref_id,fecha_inicio,fecha_fin,valor'];
   const detectedSections = new Set<string>();
   let firstPeriodYear: number | undefined;
   let totalSummaryLines: string[] = [];
@@ -1634,7 +1636,9 @@ export const prepareTabularHybridForSubq = (
               shiftCode: rawShift || undefined,
             });
           } else {
+            const refKey = `AMB_${ambiguousEvents.length + 1}`;
             ambiguousEvents.push({
+              refKey,
               sheetName: sheet.name,
               workerName: rawName,
               rut: rawRut,
@@ -1645,7 +1649,7 @@ export const prepareTabularHybridForSubq = (
               shiftCode: rawShift || undefined,
             });
             ambiguousCsvLines.push(
-              [sheet.name, rawSec, rawName, rawRut, seg.start, seg.end, seg.code].map(escapeCsvField).join(',')
+              [sheet.name, rawSec, refKey, seg.start, seg.end, seg.code].map(escapeCsvField).join(',')
             );
           }
         }
@@ -1673,8 +1677,20 @@ export const prepareTabularHybridForSubq = (
             observations: rawComment || undefined,
           });
         } else {
+          const refKey = `AMB_${ambiguousEvents.length + 1}`;
+          ambiguousEvents.push({
+            refKey,
+            sheetName: sheet.name,
+            workerName: rawName,
+            rut: rawRut,
+            section: rawSec,
+            dateStart: parsedDate || rawDateVal,
+            dateEnd: parsedDate || rawDateVal,
+            rawCode: `${rawStatusVal} ${rawComment}`.trim(),
+            observations: rawComment || undefined,
+          });
           ambiguousCsvLines.push(
-            [sheet.name, rawSec, rawName, rawRut, parsedDate || rawDateVal, parsedDate || rawDateVal, `${rawStatusVal} ${rawComment}`.trim()]
+            [sheet.name, rawSec, refKey, parsedDate || rawDateVal, parsedDate || rawDateVal, `${rawStatusVal} ${rawComment}`.trim()]
               .map(escapeCsvField)
               .join(',')
           );
@@ -1724,6 +1740,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
   events: TabularDeterministicEvent[];
   codeMap: Record<string, string>;
   ambiguousRecords: SubqExtractedRecord[];
+  ambiguousEvents?: TabularDeterministicEvent[];
   workers: Worker[];
   attendance: AttendanceData;
   catalog: AttendanceCatalogItem[];
@@ -1735,6 +1752,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
     events,
     codeMap,
     ambiguousRecords,
+    ambiguousEvents = [],
     workers,
     attendance,
     catalog,
@@ -1780,31 +1798,71 @@ export const buildSmartRowsFromHybridSubq = (params: {
     });
   }
 
+  const ambiguousByRef = new Map<string, TabularDeterministicEvent>();
+  for (const ev of ambiguousEvents) {
+    if (ev.refKey) ambiguousByRef.set(ev.refKey.toUpperCase(), ev);
+  }
+  const matchedAmbRefs = new Set<string>();
+
   for (const item of ambiguousRecords) {
+    const candidateRef = [item.workerName, item.rut]
+      .map(v => String(v ?? '').trim().toUpperCase())
+      .find(v => ambiguousByRef.has(v));
+    const localEv = candidateRef ? ambiguousByRef.get(candidateRef) : undefined;
+    if (candidateRef) matchedAmbRefs.add(candidateRef);
+
     lineCounter = pushNormalizedEventRows({
       draftRows,
       lineCounterStart: lineCounter,
-      rawLine: `${item.workerName} | ${item.rut} | ${item.dateStart || item.date} | ${item.typeName || item.typeCode || item.status}`,
-      workerName: item.workerName,
-      rut: item.rut,
-      section: item.section,
-      dateStart: isValidDateKey(item.dateStart) ? item.dateStart : item.date,
-      dateEnd: isValidDateKey(item.dateEnd) ? item.dateEnd : (isValidDateKey(item.dateStart) ? item.dateStart : item.date),
-      rawDate: item.date || item.dateStart || '',
+      rawLine: `${localEv?.workerName ?? item.workerName} | ${localEv?.rut ?? item.rut} | ${item.dateStart || item.date} | ${item.typeName || item.typeCode || item.status}`,
+      workerName: localEv?.workerName || item.workerName,
+      rut: localEv?.rut || item.rut,
+      section: localEv?.section || item.section,
+      dateStart: isValidDateKey(item.dateStart) ? item.dateStart : (isValidDateKey(item.date) ? item.date : (localEv?.dateStart ?? '')),
+      dateEnd: isValidDateKey(item.dateEnd) ? item.dateEnd : (isValidDateKey(item.dateStart) ? item.dateStart : (isValidDateKey(item.date) ? item.date : (localEv?.dateEnd ?? ''))),
+      rawDate: item.date || item.dateStart || localEv?.dateStart || '',
       rawTypeCode: item.typeCode,
       rawTypeName: item.typeName,
       rawStatus: item.status,
-      reason: item.reason,
-      observations: item.observations,
+      reason: item.reason || localEv?.reason || '',
+      observations: item.observations || localEv?.observations || '',
       documentRef: item.documentRef,
-      scheduleCodeRaw: item.scheduleCode,
-      shiftCodeRaw: item.shiftCode,
+      scheduleCodeRaw: item.scheduleCode || localEv?.scheduleCode,
+      shiftCodeRaw: item.shiftCode || localEv?.shiftCode,
       missingInfo: item.missingInfo,
       matcher,
       catalog,
       defaultSection,
       knownSections,
       idPrefix: 'xlsx-amb',
+    });
+  }
+
+  // Garantizar que eventos ambiguos no devueltos por IA no se pierdan silenciosamente.
+  for (const ev of ambiguousEvents) {
+    if (ev.refKey && matchedAmbRefs.has(ev.refKey.toUpperCase())) continue;
+    lineCounter = pushNormalizedEventRows({
+      draftRows,
+      lineCounterStart: lineCounter,
+      rawLine: `${ev.sheetName} | ${ev.workerName} | ${ev.rut} | ${ev.dateStart}..${ev.dateEnd} | ${ev.rawCode}`,
+      workerName: ev.workerName,
+      rut: ev.rut,
+      section: ev.section,
+      dateStart: ev.dateStart,
+      dateEnd: ev.dateEnd,
+      rawDate: ev.dateStart,
+      rawTypeCode: ev.rawCode,
+      originalCodeOverride: ev.rawCode,
+      rawTypeName: ev.rawCode,
+      reason: ev.reason ?? '',
+      observations: ev.observations ?? '',
+      scheduleCodeRaw: ev.scheduleCode,
+      shiftCodeRaw: ev.shiftCode,
+      matcher,
+      catalog,
+      defaultSection,
+      knownSections,
+      idPrefix: 'xlsx-amb-fb',
     });
   }
 
