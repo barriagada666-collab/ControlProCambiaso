@@ -121,8 +121,24 @@ export const workerIdParamsSchema = z.object({
   id: z.string().uuid('Id inválido.'),
 });
 
+export const workerDeletionPreviewSchema = z.object({
+  workerIds: z.array(z.string().uuid('Id inválido.')).min(1, 'Selecciona al menos un trabajador.').max(500),
+}).strict();
+
+export const workerDeletionExecuteSchema = z.object({
+  workerIds: z.array(z.string().uuid('Id inválido.')).min(1, 'Selecciona al menos un trabajador.').max(500),
+  mode: z.enum(['LOGICAL', 'PHYSICAL']),
+  reason: z.string().trim().min(5, 'Indica el motivo (mínimo 5 caracteres).').max(500),
+  confirmation: z.string().trim().min(1).max(80),
+  historyPolicy: z.enum(['ANONYMIZE', 'PRESERVE']).default('ANONYMIZE'),
+  acknowledgeDependencies: z.literal(true, {
+    message: 'Debes reconocer las dependencias que serán afectadas.',
+  }),
+}).strict();
+
 export const listWorkersQuerySchema = z.object({
   active: z.enum(['true', 'false']).optional(),
+  deleted: z.enum(['exclude', 'include', 'only']).default('exclude'),
   section: z.string().trim().max(80).optional(),
   department: z.string().trim().max(80).optional(),
   search: z.string().trim().max(120).optional(),

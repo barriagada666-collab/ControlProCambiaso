@@ -1,19 +1,76 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { AppDb } from '../../db/client.js';
-import { configurationAuditLogs } from '../../db/schema.js';
 import { formatRut } from '../../domain/rut.js';
 import { requireRole } from '../../plugins/auth.js';
-import { conflict, notFound } from '../../plugins/errors.js';
+import { badRequest, conflict, notFound } from '../../plugins/errors.js';
 import { ensureSection } from '../sections/repository.js';
 import { appendConfigAudit } from '../schedules/repository.js';
 import {
-  bulkUpdateWorkers, createWorker, createWorkersBulk, deleteWorker, findByRut, findExistingRutsIn,
-  findWorkerById, listWorkers, setWorkerActive, updateWorker,
+  anonymizeAttendanceHistory, bulkUpdateWorkers, collectWorkerRelatedRecords, createWorker, createWorkersBulk,
+  deleteWorker, emptyDependencyCounts, findByRut, findExistingRutsIn, findWorkerById, findWorkersByIds,
+  getWorkerDependencies, hardDeleteWorkers, insertDeletionBackup, listWorkers, setWorkerActive,
+  softDeleteWorkers, updateWorker,
 } from './repository.js';
 import {
   bulkCreateWorkersSchema, bulkUpdateWorkersSchema, createWorkerSchema, listWorkersQuerySchema,
-  syncWorkerScheduleFields, updateWorkerSchema, workerIdParamsSchema,
+  syncWorkerScheduleFields, updateWorkerSchema, workerDeletionExecuteSchema, workerDeletionPreviewSchema,
+  workerIdParamsSchema,
 } from './schemas.js';
+
+type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
+
+const buildDeletionPreview = async (db: DbExecutor, ids: string[]) => {
+  const found = await findWorkersByIds(db, ids);
+  const foundIds = new Set(found.map(worker => worker.id));
+  const dependencies = await getWorkerDependencies(db, found.map(worker => worker.id));
+
+  const items = found.map(worker => {
+    const deps = dependencies.get(worker.id) ?? emptyDependencyCounts();
+    const totalRelations =
+      deps.attendanceRecords + deps.attendanceHistory + deps.workerAssignments + deps.scheduleExceptions;
+    const warnings: string[] = [];
+    if (deps.attendanceHistory > 0) warnings.push('Existe bitácora histórica de asistencia: se anonimiza por defecto.');
+    if (deps.importBatchReferences > 0) warnings.push('Referenciado en lotes de importación: los lotes no se modifican.');
+    if (worker.deletedAt) warnings.push('Ya tiene eliminación lógica registrada.');
+    return {
+      id: worker.id,
+      rut: worker.rut,
+      name: worker.name,
+      section: worker.section,
+      active: worker.active,
+      deletedAt: worker.deletedAt,
+      dependencies: deps,
+      totalRelations,
+      recommendedMode: totalRelations > 0 ? 'LOGICAL' : 'PHYSICAL',
+      warnings,
+    };
+  });
+
+  const totals = items.reduce(
+    (acc, item) => ({
+      attendanceRecords: acc.attendanceRecords + item.dependencies.attendanceRecords,
+      attendanceHistory: acc.attendanceHistory + item.dependencies.attendanceHistory,
+      workerAssignments: acc.workerAssignments + item.dependencies.workerAssignments,
+      scheduleExceptions: acc.scheduleExceptions + item.dependencies.scheduleExceptions,
+      importBatchReferences: acc.importBatchReferences + item.dependencies.importBatchReferences,
+    }),
+    emptyDependencyCounts()
+  );
+
+  return {
+    generatedAt: new Date().toISOString(),
+    requestedCount: ids.length,
+    foundCount: items.length,
+    missingIds: ids.filter(id => !foundIds.has(id)),
+    workers: items,
+    totals,
+    confirmation: {
+      logical: `DESACTIVAR ${items.length}`,
+      physical: `ELIMINAR ${items.length}`,
+    },
+  };
+};
 
 export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.get('/api/workers', async request => {

@@ -59,10 +59,13 @@ export const workers = pgTable('workers', {
   shift: varchar('shift', { length: 10 }).notNull().default('Mañana'),
   scheduleCode: varchar('schedule_code', { length: 16 }).notNull().default('MANANA'),
   rotatingShiftCode: varchar('rotating_shift_code', { length: 4 }),
+  /** Eliminación lógica: el registro se conserva pero deja de ser operativo. */
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   uniqueIndex('workers_rut_uq').on(table.rut),
+  index('workers_deleted_at_idx').on(table.deletedAt),
   index('workers_section_idx').on(table.section),
   index('workers_active_idx').on(table.active),
   index('workers_active_name_idx').on(table.active, table.name),
@@ -345,6 +348,28 @@ export const configurationAuditLogs = pgTable('configuration_audit_logs', {
   index('config_audit_changed_at_idx').on(table.changedAt),
 ]);
 
+/** Respaldo previo a eliminaciones de trabajadores: permite auditar y restaurar operaciones destructivas. */
+export const workerDeletionBackups = pgTable('worker_deletion_backups', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  batchId: varchar('batch_id', { length: 40 }).notNull(),
+  workerId: uuid('worker_id').notNull(),
+  workerRut: varchar('worker_rut', { length: 20 }).notNull(),
+  workerName: varchar('worker_name', { length: 120 }).notNull(),
+  sectionName: varchar('section_name', { length: 80 }),
+  mode: varchar('mode', { length: 16 }).notNull(),
+  payloadJson: text('payload_json').notNull(),
+  reason: text('reason'),
+  requestedBy: varchar('requested_by', { length: 80 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  restoredAt: timestamp('restored_at', { withTimezone: true }),
+  restoredBy: varchar('restored_by', { length: 80 }),
+}, table => [
+  index('worker_deletion_backups_batch_idx').on(table.batchId),
+  index('worker_deletion_backups_worker_idx').on(table.workerId),
+  index('worker_deletion_backups_created_idx').on(table.createdAt),
+  check('worker_deletion_backups_mode_check', sql`${table.mode} in ('LOGICAL', 'PHYSICAL')`),
+]);
+
 /** Archivo histórico de referencias heredadas al turno TOD migradas en 0004 sin permitir nuevas asignaciones. */
 export const legacyTodArchive = pgTable('legacy_tod_archive', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -373,3 +398,4 @@ export type WorkerAssignmentRow = typeof workerAssignments.$inferSelect;
 export type ChileanHolidayRow = typeof chileanHolidays.$inferSelect;
 export type ScheduleExceptionRow = typeof scheduleExceptions.$inferSelect;
 export type ConfigurationAuditRow = typeof configurationAuditLogs.$inferSelect;
+export type WorkerDeletionBackupRow = typeof workerDeletionBackups.$inferSelect;
