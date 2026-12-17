@@ -611,7 +611,9 @@ export const AttendanceCalendar = () => {
             </div>
 
             {canEdit && (
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-gray-700">
+              <>
+                <div className="divider-fade my-2" />
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
                   size="sm"
                   variant="secondary"
@@ -658,16 +660,17 @@ export const AttendanceCalendar = () => {
                     </Button>
                   </>
                 )}
-              </div>
+                </div>
+              </>
             )}
           </Card>
 
           <Card className="flex-1 min-h-0 overflow-auto">
             {rollCallWorkers.length === 0 ? (
-              <div className="p-10 text-center text-slate-400 text-sm">No hay trabajadores activos para los filtros seleccionados.</div>
+              <div className="p-10 text-center text-slate-600 dark:text-slate-300 text-sm">No hay trabajadores activos para los filtros seleccionados.</div>
             ) : (
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 dark:bg-gray-900 text-xs uppercase font-bold text-slate-500 sticky top-0 z-10">
+                <thead className="bg-slate-100/90 dark:bg-gray-900 text-xs uppercase font-bold text-slate-700 dark:text-slate-200 sticky top-0 z-10 border-b border-slate-200 dark:border-gray-700">
                   <tr>
                     {canEdit && <th className="p-3 w-10"></th>}
                     <th className="p-3">Trabajador</th>
@@ -681,7 +684,7 @@ export const AttendanceCalendar = () => {
                     const rec = attendance[worker.id]?.[rollCallDate];
                     const conf = rec ? STATUS_CONFIG[rec.status] : null;
                     return (
-                      <tr key={worker.id} className="hover:bg-slate-50/60 dark:hover:bg-gray-900/30">
+                      <tr key={worker.id} className="border-b border-slate-200/60 dark:border-gray-700/60 hover:bg-slate-50/70 dark:hover:bg-gray-900/30">
                         {canEdit && (
                           <td className="p-3 text-center">
                             <input
@@ -694,7 +697,7 @@ export const AttendanceCalendar = () => {
                         )}
                         <td className="p-3">
                           <div className="font-bold text-slate-800 dark:text-white">{worker.name}</div>
-                          <div className="text-xs font-mono text-slate-400">{worker.rut}</div>
+                          <div className="text-xs font-mono text-slate-600 dark:text-slate-300">{worker.rut}</div>
                         </td>
                         <td className="p-3">
                           <span
@@ -719,7 +722,7 @@ export const AttendanceCalendar = () => {
                               </div>
                             );
                           })() : (
-                            <span className="text-xs text-slate-400 italic">Sin registro</span>
+                            <span className="text-xs text-slate-600 dark:text-slate-300 italic">Sin registro</span>
                           )}
                         </td>
                         {canEdit && (

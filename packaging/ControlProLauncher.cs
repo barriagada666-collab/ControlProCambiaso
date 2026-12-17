@@ -484,7 +484,7 @@ namespace ControlProCambiaso.Launcher
         public LauncherForm(ServerController controller, bool openBrowserOnReady)
         {
             _controller = controller;
-            Text = "ControlPro Cambiaso — Servidor Autónomo v1.0.0";
+            Text = "ControlPro Cambiaso — Servidor Autónomo v" + ControlProBuildInfo.Version;
             ClientSize = new Size(640, 420);
             MinimumSize = new Size(560, 380);
             StartPosition = FormStartPosition.CenterScreen;

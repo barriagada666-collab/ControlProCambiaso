@@ -493,6 +493,18 @@ export const classifyNoveltyText = (
     };
   }
 
+  // Presente con permiso o retiro anticipado ("P/P", "PP") -> PP
+  if (norm === 'p/p' || norm === 'pp' || norm.includes('retiro anticipado') || norm.includes('presente con permiso')) {
+    const fb = findCode('PP', AttendanceStatus.PRESENT, ['PRESENT_PERMIT']);
+    return { ...fb, reason: 'Presente con retiro / permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
+  }
+
+  // Cambio de turno ("C/T", "CT") -> Presente (P) con observación
+  if (norm === 'c/t' || norm === 'ct' || norm === 'c / t' || norm.includes('cambio de turno')) {
+    const fb = findCode('P', AttendanceStatus.PRESENT, ['PRESENT']);
+    return { ...fb, reason: 'Cambio de turno', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
+  }
+
   // Ausente con aviso ("avisó que no asistirá", "Ausente c/aviso", "C / Permiso") -> AC o PE
   if (
     !norm.includes('sin aviso') &&
@@ -503,10 +515,12 @@ export const classifyNoveltyText = (
       ((norm.includes('ausente') || norm.includes('no asist') || norm.startsWith('c /') || norm.startsWith('c/')) &&
         (norm.includes('c/aviso') || norm.includes('c / aviso') || norm.includes('con aviso') || norm.includes('c/a') || norm.includes('aviso') || norm.includes('enferm'))) ||
       norm.includes('c / permiso') ||
-      norm.includes('c/permiso')
+      norm.includes('c/permiso') ||
+      norm === 'c/p' ||
+      norm === 'cp'
     )
   ) {
-    if (norm.includes('c / permiso') || norm.includes('c/permiso')) {
+    if (norm.includes('c / permiso') || norm.includes('c/permiso') || norm === 'c/p' || norm === 'cp') {
       const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
       return { ...fb, reason: 'Permiso Especial / Con permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
     }
@@ -650,6 +664,54 @@ export interface ParseOutlookOptions {
   planning?: Partial<PlanningBootstrapPayload>;
 }
 
+const resolveKnownSectionName = (
+  candidate: string | undefined,
+  knownSections?: string[]
+): string | undefined => {
+  const c = candidate?.trim();
+  if (!c) return undefined;
+  if (!knownSections || knownSections.length === 0) return c;
+  const nc = normalize(c);
+  const exact = knownSections.find(s => normalize(s) === nc);
+  if (exact) return exact;
+  return knownSections.find(s => nc.includes(normalize(s)) || normalize(s).includes(nc)) ?? c;
+};
+
+/**
+ * Detecta si texto pegado (desde Excel/Outlook) es una matriz tabular separada por tabuladores
+ * (por ejemplo "ASISTENCIA SECCION EXTRUSION NOVIEMBRE 2026") y la convierte a hoja estructurada.
+ */
+export const parsePastedTsvMatrixToSheets = (
+  rawText: string,
+  knownSections?: string[]
+): LoadedSheetMatrix[] | null => {
+  const rawLines = rawText.replace(/\r\n?/g, '\n').split('\n');
+  const tabbedLines = rawLines.filter(l => l.split('\t').length >= 5);
+  if (tabbedLines.length < 2) return null;
+
+  const matrix = rawLines
+    .map(l => l.split('\t').map(cell => cell.trim()))
+    .filter(row => row.some(cell => cell !== ''));
+  if (matrix.length < 3) return null;
+
+  try {
+    const prepared = prepareSheet(matrix, '');
+    const mapping = guessMapping(prepared.headers, prepared.rows);
+    const dateCols = dateColumnsOf(prepared.headers, prepared.periodHint);
+    const hasWideDays = dateCols.length >= 2 && mapping.name !== NO_COLUMN;
+    const hasRowAttendance =
+      mapping.name !== NO_COLUMN &&
+      mapping.date !== NO_COLUMN &&
+      (mapping.status !== NO_COLUMN || (mapping.comment !== undefined && mapping.comment !== NO_COLUMN));
+
+    if (!hasWideDays && !hasRowAttendance) return null;
+    const sheetTitle = resolveKnownSectionName(prepared.sectionHint, knownSections) || 'Pegado Outlook';
+    return [{ name: sheetTitle, matrix }];
+  } catch {
+    return null;
+  }
+};
+
 export const parseOutlookTextWithAI = (
   rawText: string,
   workers: Worker[],
@@ -657,6 +719,54 @@ export const parseOutlookTextWithAI = (
   catalog: AttendanceCatalogItem[],
   options: ParseOutlookOptions = {}
 ): OutlookParseResult => {
+  // Prioridad rápida: si el usuario pegó directamente una matriz tabular de Excel/Outlook (\t)
+  const tsvSheets = parsePastedTsvMatrixToSheets(rawText, options.knownSections);
+  if (tsvSheets) {
+    const plan = prepareTabularHybridForSubq('Pegado Outlook', tsvSheets, '');
+    const resolvedSection = resolveKnownSectionName(
+      plan.detectedSection ?? options.defaultSection,
+      options.knownSections
+    );
+    const ambiguousRecords: SubqExtractedRecord[] = plan.ambiguousEvents.map(ev => {
+      const cls = classifyNoveltyText(ev.rawCode, catalog);
+      return {
+        workerName: ev.workerName,
+        rut: ev.rut,
+        section: ev.section,
+        date: ev.dateStart,
+        dateStart: ev.dateStart,
+        dateEnd: ev.dateEnd,
+        typeCode: cls.typeCode,
+        typeName: cls.reason,
+        status: cls.status,
+        reason: cls.reason,
+        observations: cls.comment,
+        documentRef: cls.documentRef || '',
+        scheduleCode: ev.scheduleCode,
+        shiftCode: ev.shiftCode,
+        confidence: cls.needsReview ? 0.65 : 0.92,
+        missingInfo: cls.needsReview && cls.reviewNote ? [cls.reviewNote] : [],
+      };
+    });
+    const tsvResult = buildSmartRowsFromHybridSubq({
+      events: plan.deterministicEvents,
+      codeMap: {},
+      ambiguousRecords,
+      workers,
+      attendance: existingAttendance,
+      catalog,
+      defaultSection: resolvedSection,
+      knownSections: options.knownSections,
+      planning: options.planning,
+    });
+    if (tsvResult.rows.length > 0) {
+      return {
+        ...tsvResult,
+        detectedSection: resolvedSection ?? tsvResult.detectedSection,
+      };
+    }
+  }
+
   const lines = rawText.replace(/\r\n?/g, '\n').split('\n');
   const matcher = buildWorkerMatcher(workers);
   const detectedSection = detectHeaderSection(lines, options.knownSections ?? []) ?? options.defaultSection;
@@ -1090,8 +1200,32 @@ const summarizeOutlookResult = (
     INCOMPLETE: 0,
     REQUIRES_REVIEW: 0,
   };
-  for (const r of rows) summary[r.classification]++;
-  return { rows, detectedSection, dominantPeriod, summary };
+  const periodCounts = new Map<string, number>();
+  const sectionCounts = new Map<string, number>();
+  for (const r of rows) {
+    summary[r.classification]++;
+    if (r.dateKey && r.dateKey.length >= 7) {
+      const ym = r.dateKey.slice(0, 7);
+      periodCounts.set(ym, (periodCounts.get(ym) ?? 0) + 1);
+    }
+    if (r.section?.trim()) {
+      const sec = r.section.trim();
+      sectionCounts.set(sec, (sectionCounts.get(sec) ?? 0) + 1);
+    }
+  }
+  let resolvedPeriod = dominantPeriod;
+  if (!resolvedPeriod && periodCounts.size > 0) {
+    const [topYm] = [...periodCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+    const [yy, mm] = topYm.split('-').map(Number);
+    if (Number.isFinite(yy) && Number.isFinite(mm)) {
+      resolvedPeriod = { year: yy, month: mm };
+    }
+  }
+  let resolvedSection = detectedSection;
+  if (!resolvedSection && sectionCounts.size === 1) {
+    resolvedSection = [...sectionCounts.keys()][0];
+  }
+  return { rows, detectedSection: resolvedSection, dominantPeriod: resolvedPeriod, summary };
 };
 
 const VALID_STATUS_SET = new Set<string>(['PRESENT', 'ABSENT', 'LATE', 'LICENSE', 'VACATION', 'PERMIT', 'LIB', 'PC']);
@@ -1120,6 +1254,7 @@ const pushNormalizedEventRows = (params: {
   matcher: WorkerMatcher;
   catalog: AttendanceCatalogItem[];
   defaultSection?: string;
+  knownSections?: string[];
   idPrefix: string;
 }): number => {
   const {
@@ -1165,7 +1300,8 @@ const pushNormalizedEventRows = (params: {
       : (normFromCode?.normalizedFromVariant ? normFromCode.originalCode : undefined);
 
   const formattedRut = matchedWorker?.rut ?? (rutChecked.valid ? rutChecked.formatted : params.rut);
-  const resolvedSection = params.section.trim() || matchedWorker?.section || defaultSection || '';
+  const rawSectionResolved = resolveKnownSectionName(params.section.trim(), params.knownSections);
+  const resolvedSection = rawSectionResolved || matchedWorker?.section || resolveKnownSectionName(defaultSection, params.knownSections) || defaultSection || '';
 
   const rawSched = String(params.scheduleCodeRaw ?? '').trim().toUpperCase();
   const scheduleCode: WorkScheduleCode | undefined =
@@ -1356,6 +1492,7 @@ export interface TabularHybridPlan {
   useHybridCsvMode: boolean;
   hybridPromptText?: string;
   deterministicEvents: TabularDeterministicEvent[];
+  ambiguousEvents: TabularDeterministicEvent[];
   fallbackChunks: SubqSheetChunk[];
   detectedSection?: string;
   referenceYear?: number;
@@ -1387,6 +1524,7 @@ export const prepareTabularHybridForSubq = (
 ): TabularHybridPlan => {
   const fallbackSer = serializeExtractedSheetsForSubq(fileName, sheets, extraText);
   const deterministicEvents: TabularDeterministicEvent[] = [];
+  const ambiguousEvents: TabularDeterministicEvent[] = [];
   const sheetMetaCsv: string[] = ['hoja,seccion,periodo,leyenda'];
   const uniqueCodeStats = new Map<string, { count: number; sheets: Set<string> }>();
   const ambiguousCsvLines: string[] = ['hoja,seccion,trabajador,rut,fecha_inicio,fecha_fin,valor'];
@@ -1496,6 +1634,16 @@ export const prepareTabularHybridForSubq = (
               shiftCode: rawShift || undefined,
             });
           } else {
+            ambiguousEvents.push({
+              sheetName: sheet.name,
+              workerName: rawName,
+              rut: rawRut,
+              section: rawSec,
+              dateStart: seg.start,
+              dateEnd: seg.end,
+              rawCode: seg.code,
+              shiftCode: rawShift || undefined,
+            });
             ambiguousCsvLines.push(
               [sheet.name, rawSec, rawName, rawRut, seg.start, seg.end, seg.code].map(escapeCsvField).join(',')
             );
@@ -1564,6 +1712,7 @@ export const prepareTabularHybridForSubq = (
     hybridPromptText,
     deterministicEvents,
     fallbackChunks: fallbackSer.chunks,
+    ambiguousEvents,
     detectedSection: detectedSections.size === 1 ? [...detectedSections][0] : undefined,
     referenceYear: firstPeriodYear,
     summaryText: totalSummaryLines[0] ?? `${fileName} (${fallbackSer.chunks.length} bloques)`,
@@ -1579,6 +1728,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
   attendance: AttendanceData;
   catalog: AttendanceCatalogItem[];
   defaultSection?: string;
+  knownSections?: string[];
   planning?: Partial<PlanningBootstrapPayload>;
 }): OutlookParseResult => {
   const {
@@ -1589,6 +1739,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
     attendance,
     catalog,
     defaultSection,
+    knownSections,
     planning,
   } = params;
   const normalizedCodeMap = new Map<string, string>();
@@ -1624,6 +1775,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
       matcher,
       catalog,
       defaultSection,
+      knownSections,
       idPrefix: 'xlsx-ai',
     });
   }
@@ -1651,6 +1803,7 @@ export const buildSmartRowsFromHybridSubq = (params: {
       matcher,
       catalog,
       defaultSection,
+      knownSections,
       idPrefix: 'xlsx-amb',
     });
   }

@@ -28,8 +28,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       aria-label="Navegación principal"
-      className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 border-r border-slate-200 dark:border-gray-800 flex-col transition-all duration-300 ease-in-out z-20 shadow-xs`}
+      className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 flex-col transition-all duration-300 ease-in-out z-20 relative shadow-[4px_0_24px_-12px_rgba(8,40,64,0.12)]`}
     >
+      {!isMobile && <div className="divider-fade-v absolute right-0 top-0 bottom-0 pointer-events-none" />}
       <div
         className="min-h-[84px] px-4 py-3 flex items-center justify-center relative border-b-2 transition-colors shrink-0"
         style={{ backgroundColor: '#082840', borderBottomColor: '#c8a878' }}
@@ -55,7 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label={route.label}
             onClick={() => setView(route.path)}
             aria-current={currentView === route.path ? 'page' : undefined}
-            className={`w-full flex items-center gap-4 px-3 py-3 rounded-xl font-bold transition-all ${currentView === route.path ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/30' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-gray-800 hover:text-indigo-600 dark:hover:text-indigo-300'}`}
+            className={`w-full flex items-center gap-4 px-3 py-3 rounded-xl font-bold transition-all ${currentView === route.path ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/25' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-gray-800 hover:text-indigo-700 dark:hover:text-indigo-300'}`}
           >
             <span className="w-6 h-6 flex justify-center"><Icon name={route.icon} /></span>
             <span className={`${isOpen ? 'opacity-100 w-auto' : 'opacity-0 w-0 hidden'} transition-all whitespace-nowrap`}>{route.label}</span>
@@ -63,12 +64,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      <div className="p-4 border-t border-slate-100 dark:border-gray-800">
+      <div className="divider-fade" />
+      <div className="p-4">
         {!isMobile && (
           <button
             onClick={() => setIsOpen(!isOpen)}
             aria-label={isOpen ? 'Contraer menú' : 'Expandir menú'}
-            className="w-full p-2 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg flex justify-center mb-2 text-slate-400"
+            className="w-full p-2 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg flex justify-center mb-2 text-slate-600 dark:text-slate-300"
           >
             <Icon name={isOpen ? 'chevronLeft' : 'chevronRight'} />
           </button>
@@ -78,7 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title={!isOpen ? 'Salir' : undefined}
           aria-label="Cerrar sesión"
           onClick={onLogout}
-          className="w-full flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 transition-colors font-bold text-sm text-slate-600 dark:text-gray-400 justify-center"
+          className="w-full flex items-center gap-3 p-3 rounded-xl border border-slate-300/80 dark:border-gray-600/80 hover:bg-red-50 dark:hover:bg-red-900/25 hover:text-red-700 dark:hover:text-red-300 transition-colors font-bold text-sm text-slate-700 dark:text-gray-200 justify-center"
         >
           <Icon name="logout" />
           {isOpen && <span>Salir</span>}

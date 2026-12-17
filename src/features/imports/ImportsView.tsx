@@ -7,6 +7,7 @@ import { logEvent } from '../../utils/logger';
 import { AttendanceStatus, type SubqExtractedRecord, UserRole } from '../../types/domain';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
+import { triggerBlobDownload } from '../../services/excelExportService';
 import {
   extractFileContent,
   type ExtractedAttachment,
@@ -37,6 +38,7 @@ import {
   buildSmartRowsFromHybridSubq,
   buildSmartRowsFromSubq,
   parseOutlookTextWithAI,
+  parsePastedTsvMatrixToSheets,
   prepareTabularHybridForSubq,
   serializeExtractedSheetsForSubq,
   type SmartImportRow,
@@ -441,6 +443,64 @@ export const ImportsView = () => {
       showToast('Pega el contenido del correo o tabla de Outlook antes de procesar con SubQ.', 'error');
       return;
     }
+    const tsvSheets = parsePastedTsvMatrixToSheets(outlookText, sections);
+    if (tsvSheets) {
+      const hybridPlan = prepareTabularHybridForSubq('Pegado_Outlook.tsv', tsvSheets, '');
+      if (hybridPlan.useHybridCsvMode && hybridPlan.hybridPromptText) {
+        setSubqError(null);
+        setSubqRunning(true);
+        setIsProcessing(true);
+        setProcessingLabel('Normalizando matriz pegada con SubQ Savant 1.4…');
+        try {
+          const subqRes = await analyzeWithSubq({
+            text: hybridPlan.hybridPromptText,
+            sourceType: 'OUTLOOK_TEXT',
+            sourceName: 'Pegado Matriz Outlook (SubQ Savant 1.4)',
+            referenceYear: hybridPlan.referenceYear,
+          });
+          if (subqRes.ok) {
+            const parsed = buildSmartRowsFromHybridSubq({
+              events: hybridPlan.deterministicEvents,
+              codeMap: subqRes.data.codeMap ?? {},
+              ambiguousRecords: subqRes.data.records,
+              workers,
+              attendance,
+              catalog,
+              defaultSection: hybridPlan.detectedSection || outlookDefaultSection || undefined,
+              knownSections: sections,
+              planning,
+            });
+            if (parsed.rows.length > 0) {
+              setAiSession({
+                sourceType: 'OUTLOOK_TEXT',
+                sourceName: 'Pegado Matriz Outlook (SubQ Savant 1.4)',
+                rawText: `${hybridPlan.summaryText}\n\n${hybridPlan.hybridPromptText}`,
+                rows: parsed.rows,
+                detectedSection: parsed.detectedSection ?? hybridPlan.detectedSection,
+                dominantPeriod: parsed.dominantPeriod,
+                aiEngineMeta: {
+                  engine: 'subq',
+                  model: subqRes.data.model,
+                  latencyMs: subqRes.data.latencyMs,
+                  rawJson: subqRes.data.rawJson,
+                },
+              });
+              setStep('ai_preview');
+              return;
+            }
+          } else {
+            setSubqError(subqRes.error);
+            showToast(`SubQ no respondió (${subqRes.error}); usando motor matricial predeterminado.`, 'error');
+          }
+        } finally {
+          setSubqRunning(false);
+          setIsProcessing(false);
+        }
+      }
+      if (runAiOnText(outlookText, 'OUTLOOK_TEXT', 'Pegado Matriz Outlook (Motor local)')) {
+        return;
+      }
+    }
     await runSubqOnText(outlookText, 'OUTLOOK_TEXT', 'Pegado Outlook (SubQ Savant 1.4)');
   };
 
@@ -524,6 +584,7 @@ export const ImportsView = () => {
                   attendance,
                   catalog,
                   defaultSection: hybridPlan.detectedSection || outlookDefaultSection || undefined,
+                  knownSections: sections,
                   planning,
                 });
                 if (parsed.rows.length > 0) {
@@ -915,12 +976,7 @@ export const ImportsView = () => {
         ].join(','));
     }
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'errores_import.csv';
-    anchor.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, 'errores_import.csv');
   };
 
   const mappingSelect = (field: ImportField, required: boolean) => (

@@ -158,12 +158,17 @@ try {
   $binDir = Join-Path $outRoot "bin"
   New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
+  $safeVer = ($Version -replace '[^0-9A-Za-z._-]', '')
+  $buildInfoCs = Join-Path $outRoot "ControlProBuildInfo.cs"
+  [System.IO.File]::WriteAllText($buildInfoCs, "internal static class ControlProBuildInfo { public const string Version = `"$safeVer`"; }`r`n", (New-Object System.Text.UTF8Encoding $false))
+
   $launcherExe = Join-Path $binDir "ControlProCambiaso.exe"
   & $cscExe /nologo /warnaserror /target:winexe /platform:x64 /optimize+ `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /win32icon:"$icoPath" `
     /out:"$launcherExe" `
-    (Join-Path $repoRoot "packaging\ControlProLauncher.cs")
+    (Join-Path $repoRoot "packaging\ControlProLauncher.cs") `
+    "$buildInfoCs"
   if ($LASTEXITCODE -ne 0) { throw "Error compilando ControlProLauncher.cs" }
 
   $uninstallExe = Join-Path $binDir "Uninstall.exe"
@@ -171,7 +176,8 @@ try {
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /win32icon:"$icoPath" `
     /out:"$uninstallExe" `
-    (Join-Path $repoRoot "packaging\ControlProUninstall.cs")
+    (Join-Path $repoRoot "packaging\ControlProUninstall.cs") `
+    "$buildInfoCs"
   if ($LASTEXITCODE -ne 0) { throw "Error compilando ControlProUninstall.cs" }
 
   Write-Host "=== 5. Empaquetando distribución DEBUG ===" -ForegroundColor Cyan
@@ -288,7 +294,8 @@ Opciones CLI avanzadas:
     /resource:"$bannerBmp,WizardBanner.bmp" `
     /resource:"$payloadZip,ControlProPayload.zip" `
     /out:"$setupExe" `
-    (Join-Path $repoRoot "packaging\ControlProSetup.cs")
+    (Join-Path $repoRoot "packaging\ControlProSetup.cs") `
+    "$buildInfoCs"
   if ($LASTEXITCODE -ne 0) { throw "Error compilando ControlProSetup.cs" }
 
   Write-Host "=== 8. Calculando SHA-256 checksums_sha256.txt ===" -ForegroundColor Cyan

@@ -205,3 +205,177 @@ export const generateGerencialPdfReport = async (input: GerencialPdfInput): Prom
 
     doc.save(input.fileName ?? `Informe_Gerencial_${formatDateKey(new Date())}.pdf`);
 };
+
+export interface GanttPdfInput {
+    monthLabel: string;
+    monthPrefix: string;
+    user: string;
+    filterSummary: string;
+    dayHeaders: string[];
+    rows: {
+        workerName: string;
+        rut: string;
+        section: string;
+        dayCodes: string[];
+        presentCount: number;
+        lateCount: number;
+        absentCount: number;
+        libCount: number;
+        justifiedCount: number;
+    }[];
+    dailyTotals: {
+        present: number;
+        incidents: number;
+    }[];
+}
+
+const GANTT_PDF_COLORS: Record<string, { bg: [number, number, number]; fg: [number, number, number] }> = {
+    P: { bg: [209, 250, 229], fg: [6, 95, 70] },
+    '✓': { bg: [209, 250, 229], fg: [6, 95, 70] },
+    PP: { bg: [207, 250, 254], fg: [14, 116, 144] },
+    AT: { bg: [255, 237, 213], fg: [154, 52, 18] },
+    AS: { bg: [254, 226, 226], fg: [185, 28, 28] },
+    AC: { bg: [254, 243, 199], fg: [180, 83, 9] },
+    LIB: { bg: [204, 251, 241], fg: [15, 118, 110] },
+    LIC: { bg: [252, 231, 243], fg: [157, 23, 77] },
+    VAC: { bg: [219, 234, 254], fg: [29, 78, 216] },
+    PE: { bg: [243, 232, 255], fg: [109, 40, 217] },
+    PC: { bg: [224, 231, 255], fg: [67, 56, 202] },
+};
+
+/** Genera el PDF horizontal completo de la Carta Gantt mensual (trabajadores, días, códigos y totales). */
+export const generateGanttPdfReport = async (input: GanttPdfInput): Promise<void> => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+    ]);
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const companyName = APP_CONFIG.brandName;
+    const generatedDate = new Date().toLocaleString('es-CL');
+
+    // Cabecera corporativa Cambiaso
+    doc.setFillColor(8, 40, 64);
+    doc.rect(0, 0, 297, 22, 'F');
+    doc.setFillColor(200, 168, 120);
+    doc.rect(0, 21, 297, 1.3, 'F');
+    doc.setFontSize(15);
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${companyName} — Carta Gantt Mensual (${input.monthLabel})`, 10, 14);
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Generado: ${generatedDate} | Usuario: ${input.user}`, 287, 14, { align: 'right' });
+
+    doc.setTextColor(51, 65, 85);
+    doc.setFontSize(8);
+    doc.text(`Filtros: ${input.filterSummary || 'Todos los trabajadores'} | Total listado: ${input.rows.length}`, 10, 28);
+    doc.setTextColor(71, 85, 105);
+    doc.setFontSize(7.2);
+    doc.text('Códigos: P=Presente · PP=Retiro/Permiso · AS=Aus. s/aviso · AC=Aus. c/aviso · LIB=Libre · LIC=Licencia · VAC=Vacaciones · PE=Perm. Esp. · AT=Atraso · PC=Pacto', 10, 32.5);
+
+    const head = [[
+        'Trabajador',
+        'RUT',
+        'Sección',
+        ...input.dayHeaders,
+        'P',
+        'AT',
+        'AUS',
+        'LIB',
+        'JUS',
+    ]];
+
+    const totalRow = [
+        'Totales diarios (Pres. / Aus.)',
+        '',
+        '',
+        ...input.dailyTotals.map(d => `${d.present}/${d.incidents}`),
+        input.rows.reduce((s, r) => s + r.presentCount, 0),
+        input.rows.reduce((s, r) => s + r.lateCount, 0),
+        input.rows.reduce((s, r) => s + r.absentCount, 0),
+        input.rows.reduce((s, r) => s + r.libCount, 0),
+        input.rows.reduce((s, r) => s + r.justifiedCount, 0),
+    ];
+
+    const body = [
+        ...input.rows.map(r => [
+            r.workerName,
+            r.rut,
+            r.section,
+            ...r.dayCodes,
+            r.presentCount,
+            r.lateCount,
+            r.absentCount,
+            r.libCount,
+            r.justifiedCount,
+        ]),
+        totalRow,
+    ];
+
+    const firstDayColIdx = 3;
+    const lastDayColIdx = 3 + input.dayHeaders.length - 1;
+    const columnStyles: Record<number, { cellWidth?: number; halign?: 'left' | 'center' | 'right'; fontStyle?: 'bold' | 'normal' }> = {
+        0: { cellWidth: 32, fontStyle: 'bold', halign: 'left' },
+        1: { cellWidth: 19, halign: 'left' },
+        2: { cellWidth: 18, halign: 'left' },
+    };
+    for (let c = firstDayColIdx; c <= lastDayColIdx; c++) {
+        columnStyles[c] = { cellWidth: 5.9, halign: 'center' };
+    }
+    for (let c = lastDayColIdx + 1; c <= lastDayColIdx + 5; c++) {
+        columnStyles[c] = { cellWidth: 7.4, halign: 'center', fontStyle: 'bold' };
+    }
+
+    autoTable(doc, {
+        startY: 36,
+        margin: { left: 8, right: 8, bottom: 12 },
+        head,
+        body,
+        theme: 'grid',
+        headStyles: {
+            fillColor: [2, 94, 135],
+            textColor: 255,
+            fontStyle: 'bold',
+            halign: 'center',
+            fontSize: 6.2,
+            cellPadding: 0.9,
+        },
+        styles: {
+            fontSize: 6.1,
+            cellPadding: 0.8,
+            lineColor: [203, 213, 225],
+            lineWidth: 0.15,
+            overflow: 'ellipsize',
+        },
+        columnStyles,
+        didParseCell: (data) => {
+            if (data.section !== 'body') return;
+            const isTotalRow = data.row.index === body.length - 1;
+            if (isTotalRow) {
+                data.cell.styles.fillColor = [226, 232, 240];
+                data.cell.styles.textColor = [15, 23, 42];
+                data.cell.styles.fontStyle = 'bold';
+                return;
+            }
+            if (data.column.index >= firstDayColIdx && data.column.index <= lastDayColIdx) {
+                const raw = String(data.cell.raw ?? '').trim().toUpperCase();
+                const palette = GANTT_PDF_COLORS[raw];
+                if (palette) {
+                    data.cell.styles.fillColor = palette.bg;
+                    data.cell.styles.textColor = palette.fg;
+                    data.cell.styles.fontStyle = 'bold';
+                }
+            }
+        },
+    });
+
+    const pageCount = doc.getNumberOfPages();
+    for (let i = 1; i <= pageCount; i++) {
+        doc.setPage(i);
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Página ${i} de ${pageCount} · ${companyName} · Carta Gantt ${input.monthPrefix}`, 148.5, 204, { align: 'center' });
+    }
+
+    doc.save(`Carta_Gantt_${input.monthPrefix}.pdf`);
+};

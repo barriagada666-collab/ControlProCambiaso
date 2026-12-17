@@ -73,10 +73,10 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/30',
-  secondary: 'bg-white text-slate-700 border-2 border-slate-200 hover:border-indigo-500 dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700',
-  soft: 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300',
-  danger: 'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300',
-  ghost: 'text-slate-500 hover:bg-slate-100 dark:text-gray-300 dark:hover:bg-gray-800',
+  secondary: 'bg-white text-slate-800 border border-slate-300/90 hover:border-indigo-500 hover:bg-slate-50/70 dark:bg-gray-800 dark:text-slate-100 dark:border-gray-600 dark:hover:border-indigo-400',
+  soft: 'bg-indigo-50 text-indigo-800 border border-indigo-200/70 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:text-indigo-200 dark:border-indigo-700/60',
+  danger: 'bg-red-50 text-red-700 border border-red-200/70 hover:bg-red-100 dark:bg-red-900/35 dark:text-red-200 dark:border-red-800/60',
+  ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-gray-200 dark:hover:bg-gray-800',
   glass: 'bg-white/80 backdrop-blur-sm hover:bg-white dark:bg-gray-800/80 dark:hover:bg-gray-800',
 };
 
@@ -115,17 +115,17 @@ export const Input = ({ label, error, icon, className = '', id, ...props }: Inpu
   return (
     <div className="w-full">
       {label && (
-        <label htmlFor={inputId} className="block text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1.5">
+        <label htmlFor={inputId} className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase mb-1.5">
           {label}
         </label>
       )}
       <div className="relative">
-        {icon && <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">{icon}</div>}
+        {icon && <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 pointer-events-none">{icon}</div>}
         <input
           id={inputId}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
-          className={`w-full px-4 py-3 rounded-xl border outline-none transition-all bg-white dark:bg-gray-900 dark:text-white ${icon ? 'pl-10' : ''} ${error ? 'border-red-500' : 'border-slate-200 dark:border-gray-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40'} ${className}`}
+          className={`w-full px-4 py-3 rounded-xl border outline-none transition-all bg-white dark:bg-gray-900 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 ${icon ? 'pl-10' : ''} ${error ? 'border-red-500' : 'border-slate-300/90 dark:border-gray-600/80 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40'} ${className}`}
           {...props}
         />
       </div>
@@ -142,11 +142,14 @@ export interface CardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 't
 }
 
 export const Card = ({ children, title, subtitle, className = '', ...props }: CardProps) => (
-  <div {...props} className={`bg-white dark:bg-gray-800 rounded-3xl shadow-xs border border-slate-100 dark:border-gray-700 ${className}`}>
+  <div {...props} className={`bg-white/95 dark:bg-gray-800/95 rounded-2xl surface-card transition-colors ${className}`}>
     {(title || subtitle) && (
-      <div className="px-6 py-4 border-b border-slate-50 dark:border-gray-700">
-        {title && <h3 className="font-bold text-lg text-slate-800 dark:text-white">{title}</h3>}
-        {subtitle && <p className="text-xs text-slate-400">{subtitle}</p>}
+      <div>
+        <div className="px-5 py-4">
+          {title && <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white tracking-tight">{title}</h3>}
+          {subtitle && <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{subtitle}</p>}
+        </div>
+        <div className="divider-fade" />
       </div>
     )}
     {children}
@@ -159,8 +162,8 @@ export interface BadgeProps {
   className?: string;
 }
 
-export const Badge = ({ children, color = 'bg-slate-100 text-slate-600', className = '' }: BadgeProps) => (
-  <span className={`inline-flex px-2 py-1 rounded-md text-[10px] font-bold uppercase ${color} ${className}`}>{children}</span>
+export const Badge = ({ children, color = 'bg-slate-100 text-slate-700 dark:bg-slate-700/70 dark:text-slate-100', className = '' }: BadgeProps) => (
+  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide border border-black/5 dark:border-white/10 ${color} ${className}`}>{children}</span>
 );
 
 export interface ToastProps {
@@ -256,16 +259,22 @@ export const BaseModal = ({ isOpen, onClose, title, children, footer, maxWidthCl
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : 'Diálogo'}
         tabIndex={-1}
-        className={`bg-white dark:bg-gray-800 rounded-3xl shadow-2xl w-full ${maxWidthClass} overflow-hidden outline-none`}
+        className={`bg-white dark:bg-gray-800 rounded-3xl shadow-2xl border border-slate-200/80 dark:border-gray-700/80 w-full ${maxWidthClass} overflow-hidden outline-none`}
       >
-        <div className="p-5 border-b border-slate-100 dark:border-gray-700 flex justify-between items-center">
-          <h3 className="font-bold text-lg dark:text-white">{title}</h3>
-          <button onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600 dark:hover:text-gray-200 transition-colors">
+        <div className="px-6 py-4 flex justify-between items-center">
+          <h3 className="font-bold text-lg text-slate-900 dark:text-white">{title}</h3>
+          <button onClick={onClose} aria-label="Cerrar" className="text-slate-500 hover:text-slate-900 dark:text-gray-300 dark:hover:text-white transition-colors">
             <Icon name="plus" className="rotate-45" />
           </button>
         </div>
+        <div className="divider-fade" />
         <div className="p-6 max-h-[70vh] overflow-y-auto">{children}</div>
-        {footer && <div className="p-4 bg-slate-50 dark:bg-gray-900/40 border-t border-slate-100 dark:border-gray-700 flex justify-end gap-3">{footer}</div>}
+        {footer && (
+          <div>
+            <div className="divider-fade" />
+            <div className="p-4 bg-slate-50/80 dark:bg-gray-900/50 flex justify-end gap-3">{footer}</div>
+          </div>
+        )}
       </div>
     </div>
   );

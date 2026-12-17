@@ -1,12 +1,43 @@
-# Release Notes — ControlPro Cambiaso v1.0.0
+# Release Notes — ControlPro Cambiaso v1.1.0
 
 **Fecha:** 2026-12-17  
 **Rama:** `audit/integral`  
-**Etiqueta base previa:** `pre-audit-v1.0.0` (`95cfb2a`)
+**Etiqueta previa:** `v1.0.0`
 
 ---
 
 ## Resumen de la versión
+
+La versión **v1.1.0** incorpora mejoras de contraste y separadores difuminados en toda la interfaz, KPIs gerenciales por sección en el Dashboard (incluyendo mes crítico, desglose por tipo y rankings de ausencias y licencias), soporte nativo para matrices pegadas desde Excel/Outlook en el importador, exportación reparada de Carta Gantt en CSV, Excel (.xlsx) estilizado multi-hoja y PDF apaisado A4, además de edición por lotes mediante checkboxes en Carta Gantt, Importación IA y Trabajadores.
+
+---
+
+## Artefactos oficiales (`release/v1.1.0/`)
+
+| Artefacto | Tamaño | SHA-256 |
+|---|---|---|
+| `ControlProCambiaso_v1.1.0_PORTABLE_ZERO_DEPENDENCIES.zip` | 53.59 MB | `94a1208c2df64dfe7d1d4bec454d7c20b2244f1a0467d1f2461dc5297a456dc9` |
+| `ControlProCambiaso_v1.1.0_SETUP_ZERO_DEPENDENCIES.exe` | 53.79 MB | `be625713015d7c2462a9cdc026af5fa7055ad98e678f768dcd86435b626ca147` |
+| `ControlProCambiaso_v1.1.0_DEBUG.zip` | 15.71 MB | `ccc2876b60034328800f1ebeb639b2dac9bce24b2c25606038fb1b77f537b316` |
+
+### Verificación de integridad (PowerShell)
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\ControlProCambiaso_v1.1.0_*
+```
+
+Comparar los resultados contra [checksums_sha256.txt](release/v1.1.0/checksums_sha256.txt).
+
+## Evidencia de validación v1.1.0
+
+- **Backend (`server/`):** `tsc --noEmit` (0 errores), **39/39 pruebas** Vitest + PGlite aprobadas, `tsc -p tsconfig.build.json` limpio, `0` vulnerabilidades de producción (`npm audit --omit=dev`).
+- **Frontend:** `tsc --noEmit` (0 errores), **99/99 pruebas** Vitest aprobadas en 16 archivos (incluye matriz TSV pegada Extrusión Noviembre 2026, KPIs ejecutivos por sección y libro XLSX multi-hoja), `vite build` sin advertencias ni chunks propios > 500 kB, `0` vulnerabilidades de producción.
+- **Pruebas E2E en navegador real (`http://localhost:3000`):** login Administrador con backend `API DB`, pegado completo de matriz TSV `ASISTENCIA SECCION EXTRUSION NOVIEMBRE 2026`, edición batch con checkboxes en Importación IA/Trabajadores/Gantt, verificación visual de KPIs en Dashboard en modo claro/oscuro, y descargas reales desde Carta Gantt de `Carta_Gantt_2026-11.csv` (1.859 B), `Carta_Gantt_2026-11.xlsx` (5.379 B) y `Carta_Gantt_2026-11.pdf` (105.034 B) con `0` errores de consola.
+- **Empaquetado Windows limpio (`scripts/verify-packages.ps1 -Version "1.1.0"`):** SHA-256 verificados, ejecución autónoma Portable sin Node/PG en PATH, persistencia tras reinicio, Setup silencioso `/S`, `DisplayVersion = 1.1.0` en Registro de Windows, actualización conservando BD y desinstalación limpia con `0` procesos residuales.
+
+---
+
+# Historial: Release Notes v1.0.0
 
 La versión **v1.0.0** consolida la auditoría técnica integral de seguridad, integridad relacional, lógica de asistencia chilena, optimización de rendimiento frontend/backend, accesibilidad UI y empaquetado autónomo para Windows x64 (**Zero Dependencies**).
 

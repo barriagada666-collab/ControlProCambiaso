@@ -118,7 +118,7 @@ namespace ControlProCambiaso.Uninstall
         public UninstallForm(string installDir)
         {
             _installDir = installDir;
-            Text = "Desinstalar ControlPro Cambiaso v1.0.0";
+            Text = "Desinstalar ControlPro Cambiaso v" + ControlProBuildInfo.Version;
             ClientSize = new Size(470, 260);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

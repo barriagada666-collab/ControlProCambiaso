@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Button, Icon } from '../../components/common/UiComponents';
+import { Button, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { classifyAttendanceRecord, getSelectableCatalogItems } from '../../domain/attendanceCatalog';
-import { downloadXlsxWorkbook } from '../../services/excelExportService';
-import { RotatingShiftCode, UserRole, WorkScheduleCode } from '../../types/domain';
+import { useToast } from '../../hooks/useToast';
+import { downloadXlsxWorkbook, triggerBlobDownload } from '../../services/excelExportService';
+import { generateGanttPdfReport } from '../../services/pdfExportService';
+import { AttendanceStatus, RotatingShiftCode, UserRole, WorkScheduleCode } from '../../types/domain';
 import { formatDateKey, isWeekend } from '../../utils/dateUtils';
 import { getOfficialHolidayInfo } from '../../utils/holidaysUtils';
 import { resolveWorkerDaySchedule, ROTATING_SHIFT_CODES, SCHEDULE_LABELS } from '../../utils/scheduleEngine';
@@ -34,7 +36,8 @@ interface AttendanceGanttProps {
 }
 
 export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = false, onCellClick }) => {
-  const { user, workers, attendance, catalog, sectionItems, planning } = useApp();
+  const { user, workers, attendance, catalog, sectionItems, planning, bulkMarkAttendance, bulkDeleteAttendance } = useApp();
+  const { toast, showToast, hideToast } = useToast();
   const isViewer = user?.role === UserRole.VIEWER;
   const [month, setMonth] = useState(() => new Date());
   const [sectionFilter, setSectionFilter] = useState('');
@@ -44,11 +47,28 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
   const [statusFilter, setStatusFilter] = useState('');
   const [groupBy, setGroupBy] = useState<'section' | 'department'>('section');
   const [search, setSearch] = useState('');
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  // Edición por lotes con checkboxes en Carta Gantt
+  const [selectedWorkerIds, setSelectedWorkerIds] = useState<Set<string>>(() => new Set());
+  const [batchStartDate, setBatchStartDate] = useState(() => `${formatDateKey(new Date()).slice(0, 7)}-01`);
+  const [batchEndDate, setBatchEndDate] = useState(() => formatDateKey(new Date()));
+  const [batchTypeCode, setBatchTypeCode] = useState('P');
+  const [batchComment, setBatchComment] = useState('');
+  const [batchSkipNonWorking, setBatchSkipNonWorking] = useState(true);
+  const [isBatchBusy, setIsBatchBusy] = useState(false);
+  const [confirmBatchMode, setConfirmBatchMode] = useState<'apply' | 'delete' | null>(null);
 
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const todayKey = formatDateKey(new Date());
   const monthPrefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+  useEffect(() => {
+    const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+    setBatchStartDate(`${monthPrefix}-01`);
+    setBatchEndDate(`${monthPrefix}-${String(lastDay).padStart(2, '0')}`);
+  }, [monthPrefix, year, monthIndex]);
 
   const selectableCatalog = useMemo(() => getSelectableCatalogItems(catalog), [catalog]);
   const catalogByCode = useMemo(
@@ -68,12 +88,12 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
       const holiday = Boolean(holidayInfo);
       const isToday = dateKey === todayKey;
       const headerBg = isToday
-        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200'
+        ? 'bg-sky-100 text-[#082840] dark:bg-sky-900/50 dark:text-sky-200'
         : holiday
-          ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-300'
+          ? 'bg-red-50 text-red-700 dark:bg-red-900/25 dark:text-red-300'
           : weekend
-            ? 'bg-slate-100 text-slate-400 dark:bg-gray-700/60 dark:text-gray-400'
-            : 'bg-white text-slate-500 dark:bg-gray-800 dark:text-gray-300';
+            ? 'bg-slate-100/90 text-slate-600 dark:bg-gray-700/70 dark:text-slate-300'
+            : 'bg-white text-slate-700 dark:bg-gray-800 dark:text-slate-200';
       const emptyBg = holiday
         ? 'bg-red-50/60 dark:bg-red-900/10'
         : weekend
@@ -167,6 +187,7 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
   const handleExportGanttCsv = () => {
     const header = ['Sección', 'Departamento', 'Jornada', 'Turno', 'RUT', 'Trabajador', ...dayMeta.map(m => m.dateKey), 'Presentes', 'Atrasos', 'Ausencias', 'Libres', 'Justificados'].join(',');
     const lines: string[] = [];
+    let grandP = 0; let grandAt = 0; let grandAus = 0; let grandLib = 0; let grandJust = 0;
     for (const group of groups) {
       for (const worker of group.workers) {
         const records = attendance[worker.id] ?? {};
@@ -181,21 +202,26 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
           else if (mark === 'LIC' || mark === 'VAC' || mark === 'PE' || mark === 'PC') just++;
           return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
         });
+        grandP += p; grandAt += at; grandAus += aus; grandLib += lib; grandJust += just;
         lines.push([escapeCsv(worker.section), escapeCsv(worker.department ?? ''), escapeCsv(worker.shift), escapeCsv(worker.rotatingShiftCode ? `Turno ${worker.rotatingShiftCode}` : ''), escapeCsv(worker.rut), escapeCsv(worker.name), ...cells, p, at, aus, lib, just].join(','));
       }
     }
+    lines.push([
+      escapeCsv('Totales diarios (Pres. / Aus.)'), '', '', '', '', '',
+      ...dailyTotals.map(d => escapeCsv(`${d.present}/${d.incidents}`)),
+      grandP, grandAt, grandAus, grandLib, grandJust,
+    ].join(','));
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Carta_Gantt_${monthPrefix}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `Carta_Gantt_${monthPrefix}.csv`);
+    showToast('Calendario Gantt exportado a CSV correctamente.', 'success');
   };
 
   const handleExportGanttXlsx = () => {
     const headers = ['Sección', 'Departamento', 'Jornada', 'Turno', 'RUT', 'Trabajador', ...dayMeta.map(m => `${m.day} ${m.weekdayShort}`), 'Presentes', 'Atrasos', 'Ausencias', 'Libres', 'Justificados'];
     const rows: (string | number)[][] = [];
+    const sectionSummary = new Map<string, { workers: number; p: number; at: number; aus: number; lib: number; just: number }>();
+    let grandP = 0; let grandAt = 0; let grandAus = 0; let grandLib = 0; let grandJust = 0;
+
     for (const group of groups) {
       for (const worker of group.workers) {
         const records = attendance[worker.id] ?? {};
@@ -210,12 +236,181 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
           else if (mark === 'LIC' || mark === 'VAC' || mark === 'PE' || mark === 'PC') just++;
           return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
         });
+        grandP += p; grandAt += at; grandAus += aus; grandLib += lib; grandJust += just;
+        const secStat = sectionSummary.get(worker.section) ?? { workers: 0, p: 0, at: 0, aus: 0, lib: 0, just: 0 };
+        secStat.workers++; secStat.p += p; secStat.at += at; secStat.aus += aus; secStat.lib += lib; secStat.just += just;
+        sectionSummary.set(worker.section, secStat);
         rows.push([worker.section, worker.department ?? '', worker.shift, worker.rotatingShiftCode ? `Turno ${worker.rotatingShiftCode}` : '', worker.rut, worker.name, ...cells, p, at, aus, lib, just]);
       }
     }
-    downloadXlsxWorkbook(`Carta_Gantt_${monthPrefix}.xlsx`, [
-      { name: `Gantt ${monthPrefix}`, headers, rows },
+    rows.push([
+      'Totales diarios (Pres. / Aus.)', '', '', '', '', '',
+      ...dailyTotals.map(d => `${d.present}/${d.incidents}`),
+      grandP, grandAt, grandAus, grandLib, grandJust,
     ]);
+
+    const summaryRows = [...sectionSummary.entries()]
+      .sort((a, b) => b[1].aus - a[1].aus || a[0].localeCompare(b[0], 'es'))
+      .map(([sec, s]) => {
+        const evalTotal = s.p + s.at + s.aus;
+        const rate = evalTotal > 0 ? Math.round(((s.p + s.at) / evalTotal) * 1000) / 10 : 100;
+        return [sec, s.workers, s.p, s.at, s.aus, s.lib, s.just, `${rate}%`];
+      });
+
+    downloadXlsxWorkbook(`Carta_Gantt_${monthPrefix}.xlsx`, [
+      { name: `Gantt ${monthPrefix}`, headers, rows, freezeTopRow: true, freezeCols: 6, colorAttendanceCells: true },
+      { name: 'Resumen por Sección', headers: ['Sección', 'Trabajadores', 'Presentes (P+PP)', 'Atrasos (AT)', 'Ausencias (AS+AC)', 'Libres (LIB)', 'Justificados', '% Asistencia'], rows: summaryRows, freezeTopRow: true },
+    ]);
+    showToast('Calendario Gantt Excel (.xlsx) exportado correctamente.', 'success');
+  };
+
+  const handleExportGanttPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const pdfRows = groups.flatMap(g =>
+        g.workers.map(worker => {
+          const records = attendance[worker.id] ?? {};
+          let p = 0; let at = 0; let aus = 0; let lib = 0; let just = 0;
+          const dayCodes = dayMeta.map(m => {
+            const mark = resolveGanttMark(records[m.dateKey]);
+            const vis = resolveGanttCellVisual(records[m.dateKey], catalogByCode);
+            if (mark === 'P' || mark === 'PP') p++;
+            else if (mark === 'AT') at++;
+            else if (mark === 'AS' || mark === 'AC') aus++;
+            else if (mark === 'LIB') lib++;
+            else if (mark === 'LIC' || mark === 'VAC' || mark === 'PE' || mark === 'PC') just++;
+            return vis ? (vis.shortCode === '✓' ? 'P' : vis.shortCode) : '';
+          });
+          return {
+            workerName: worker.name,
+            rut: worker.rut,
+            section: worker.section,
+            dayCodes,
+            presentCount: p,
+            lateCount: at,
+            absentCount: aus,
+            libCount: lib,
+            justifiedCount: just,
+          };
+        })
+      );
+      const activeFilters = [
+        sectionFilter ? `Sección: ${sectionFilter}` : '',
+        departmentFilter ? `Depto: ${departmentFilter}` : '',
+        scheduleFilter ? `Jornada: ${SCHEDULE_LABELS[scheduleFilter]}` : '',
+        rotShiftFilter ? `Turno: ${rotShiftFilter === 'NONE' ? 'Sin turno' : rotShiftFilter}` : '',
+        statusFilter ? `Novedad: ${statusFilter}` : '',
+        search.trim() ? `Búsqueda: "${search.trim()}"` : '',
+      ].filter(Boolean).join(' · ');
+
+      await generateGanttPdfReport({
+        monthLabel: `${MONTHS_ES[monthIndex]} ${year}`,
+        monthPrefix,
+        user: user?.name ?? 'Administrador',
+        filterSummary: activeFilters || 'Todas las secciones y turnos',
+        dayHeaders: dayMeta.map(m => `${m.day}\n${m.holidayInfo ? 'FER' : m.weekdayShort}`),
+        rows: pdfRows,
+        dailyTotals: dailyTotals.map(d => ({ present: d.present, incidents: d.incidents })),
+      });
+      showToast('Calendario Gantt PDF generado correctamente.', 'success');
+    } catch {
+      showToast('No se pudo generar el PDF de Carta Gantt.', 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const toggleWorkerSelected = (workerId: string) => {
+    setSelectedWorkerIds(prev => {
+      const next = new Set(prev);
+      if (next.has(workerId)) next.delete(workerId);
+      else next.add(workerId);
+      return next;
+    });
+  };
+
+  const allVisibleSelected = visibleWorkers.length > 0 && visibleWorkers.every(w => selectedWorkerIds.has(w.id));
+  const selectedWorkersList = useMemo(
+    () => workers.filter(w => selectedWorkerIds.has(w.id)),
+    [workers, selectedWorkerIds]
+  );
+
+  const enumerateRangeDates = (start: string, end: string): string[] => {
+    if (!start || !end || start > end) return [];
+    const dates: string[] = [];
+    const cur = new Date(`${start}T12:00:00`);
+    const limit = new Date(`${end}T12:00:00`);
+    let guard = 0;
+    while (cur <= limit && guard < 62) {
+      dates.push(formatDateKey(cur));
+      cur.setDate(cur.getDate() + 1);
+      guard++;
+    }
+    return dates;
+  };
+
+  const executeBatchGantt = async () => {
+    if (!confirmBatchMode || selectedWorkersList.length === 0) return;
+    const rangeDates = enumerateRangeDates(batchStartDate, batchEndDate);
+    if (rangeDates.length === 0) {
+      showToast('Selecciona un rango de fechas válido (máximo 62 días).', 'error');
+      setConfirmBatchMode(null);
+      return;
+    }
+
+    setIsBatchBusy(true);
+    try {
+      if (confirmBatchMode === 'delete') {
+        const toDelete: { workerId: string; dateKey: string }[] = [];
+        for (const w of selectedWorkersList) {
+          for (const dk of rangeDates) {
+            if (attendance[w.id]?.[dk]) {
+              toDelete.push({ workerId: w.id, dateKey: dk });
+            }
+          }
+        }
+        if (toDelete.length === 0) {
+          showToast('No había marcas registradas en el rango seleccionado.', 'error');
+          return;
+        }
+        const removed = await bulkDeleteAttendance(toDelete);
+        showToast(removed > 0 ? `${removed} registro(s) eliminado(s) en lote.` : 'No se pudieron eliminar registros.', removed > 0 ? 'success' : 'error');
+        if (removed > 0) setSelectedWorkerIds(new Set());
+      } else {
+        const cat = catalogByCode.get(batchTypeCode) ?? selectableCatalog[0];
+        const status: AttendanceStatus = cat?.baseStatus ?? AttendanceStatus.PRESENT;
+        const items = [];
+        for (const w of selectedWorkersList) {
+          for (const dk of rangeDates) {
+            const dObj = new Date(`${dk}T12:00:00`);
+            const isHol = Boolean(getOfficialHolidayInfo(dk, planning.holidays));
+            if (batchSkipNonWorking && (isWeekend(dObj) || isHol)) continue;
+            items.push({
+              workerId: w.id,
+              dateKey: dk,
+              status,
+              typeCode: cat?.code ?? batchTypeCode,
+              section: w.section,
+              reason: cat?.name,
+              comment: batchComment.trim() || undefined,
+            });
+          }
+        }
+        if (items.length === 0) {
+          showToast('Sin días aplicables en el rango (revisa fines de semana/feriados).', 'error');
+          return;
+        }
+        const saved = await bulkMarkAttendance(items, 'GANTT_BATCH');
+        showToast(saved > 0 ? `${saved} marca(s) aplicada(s) en Carta Gantt.` : 'No se pudieron guardar los cambios.', saved > 0 ? 'success' : 'error');
+        if (saved > 0) {
+          setSelectedWorkerIds(new Set());
+          setBatchComment('');
+        }
+      }
+    } finally {
+      setIsBatchBusy(false);
+      setConfirmBatchMode(null);
+    }
   };
 
   const extraActiveCatalog = useMemo(
@@ -225,8 +420,29 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
 
   return (
     <div className="flex flex-col gap-3 min-h-0 flex-1">
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 pointer-events-none">
+          <div className="pointer-events-auto">
+            <Toast message={toast.message} type={toast.type} onClose={hideToast} />
+          </div>
+        </div>
+      )}
+      <ConfirmationModal
+        isOpen={confirmBatchMode !== null}
+        title={confirmBatchMode === 'delete' ? 'Eliminar marcas seleccionadas' : 'Aplicar edición por lotes'}
+        message={
+          confirmBatchMode === 'delete'
+            ? `¿Eliminar las marcas existentes de ${selectedWorkersList.length} trabajador(es) entre ${batchStartDate} y ${batchEndDate}? Esta acción quedará en historial.`
+            : `¿Aplicar novedad "${batchTypeCode}" a ${selectedWorkersList.length} trabajador(es) entre ${batchStartDate} y ${batchEndDate}?`
+        }
+        confirmText={confirmBatchMode === 'delete' ? 'Eliminar marcas' : 'Aplicar a seleccionados'}
+        type={confirmBatchMode === 'delete' ? 'danger' : 'info'}
+        onCancel={() => setConfirmBatchMode(null)}
+        onConfirm={() => { void executeBatchGantt(); }}
+      />
+
       {/* Barra de controles */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-gray-800 p-3 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs shrink-0">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => changeMonth(-1)} aria-label="Mes anterior" className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-gray-700 text-slate-500">
             <Icon name="chevronLeft" className="w-5 h-5" />
@@ -322,18 +538,110 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
             <option value="section">Agrupar: Sección</option>
             <option value="department">Agrupar: Departamento</option>
           </select>
-          <span className="text-xs text-slate-500">{totalWorkers} trab.</span>
+          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{totalWorkers} trab.</span>
+          {canEdit && totalWorkers > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                setSelectedWorkerIds(
+                  allVisibleSelected ? new Set() : new Set(visibleWorkers.map(w => w.id))
+                )
+              }
+            >
+              {allVisibleSelected ? 'Deseleccionar todos' : 'Sel. visibles'}
+            </Button>
+          )}
           {totalWorkers > 0 && (
             <>
               <Button size="sm" variant="secondary" onClick={handleExportGanttCsv} icon="download">CSV</Button>
               <Button size="sm" variant="soft" onClick={handleExportGanttXlsx} icon="download">XLSX</Button>
+              <Button size="sm" onClick={() => { void handleExportGanttPdf(); }} isLoading={exportingPdf} icon="download">PDF</Button>
             </>
           )}
         </div>
       </div>
 
+      {/* Barra CRUD por lotes mediante checkboxes */}
+      {canEdit && selectedWorkerIds.size > 0 && (
+        <div className="surface-card px-3.5 py-2.5 rounded-2xl border-sky-300/80 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-900/20 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#082840] dark:text-sky-200">
+            <span>{selectedWorkerIds.size} trabajador(es) seleccionado(s)</span>
+            <button
+              type="button"
+              onClick={() => setSelectedWorkerIds(new Set())}
+              className="text-[11px] underline text-slate-600 dark:text-slate-300 hover:text-red-600"
+            >
+              Limpiar
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Desde
+              <input
+                type="date"
+                value={batchStartDate}
+                onChange={e => setBatchStartDate(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-slate-800 dark:text-white text-xs"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Hasta
+              <input
+                type="date"
+                value={batchEndDate}
+                onChange={e => setBatchEndDate(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-slate-800 dark:text-white text-xs"
+              />
+            </label>
+            <select
+              aria-label="Código novedad en lote"
+              value={batchTypeCode}
+              onChange={e => setBatchTypeCode(e.target.value)}
+              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-slate-800 dark:text-white text-xs font-bold"
+            >
+              {selectableCatalog.map(c => (
+                <option key={c.code} value={c.code}>{c.shortCode} — {c.name}</option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={batchComment}
+              onChange={e => setBatchComment(e.target.value)}
+              placeholder="Obs. / motivo opcional..."
+              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-slate-800 dark:text-white text-xs w-40"
+            />
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={batchSkipNonWorking}
+                onChange={e => setBatchSkipNonWorking(e.target.checked)}
+                className="accent-[#0c4a6e]"
+              />
+              Omitir sáb/dom/feriados
+            </label>
+            <Button
+              size="sm"
+              onClick={() => setConfirmBatchMode('apply')}
+              disabled={isBatchBusy}
+              icon="check"
+            >
+              Aplicar lote
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => setConfirmBatchMode('delete')}
+              disabled={isBatchBusy}
+            >
+              Borrar marcas
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Leyenda dinámica */}
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 items-center bg-white dark:bg-gray-800 px-3 py-2 rounded-2xl border border-slate-100 dark:border-gray-700 shadow-xs shrink-0">
+      <div className="surface-card flex flex-wrap gap-x-4 gap-y-1.5 items-center px-3 py-2 rounded-2xl shrink-0">
         {GANTT_MARK_ORDER.map(mark => (
           <span key={mark} className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-gray-300">
             <span className={`w-5 h-5 rounded flex items-center justify-center text-[9px] font-black ${GANTT_TYPES[mark].cell}`}>
@@ -353,32 +661,47 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
       </div>
 
       {/* Tabla Carta Gantt */}
-      <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xs">
+      <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-slate-200/90 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xs">
         {groups.length === 0 ? (
-          <div className="p-10 text-center text-slate-400 text-sm">No hay trabajadores activos para mostrar con los filtros aplicados.</div>
+          <div className="p-10 text-center text-slate-500 dark:text-slate-300 text-sm">No hay trabajadores activos para mostrar con los filtros aplicados.</div>
         ) : (
           <table className="border-separate border-spacing-0 text-xs">
             <thead>
               <tr>
-                <th className="sticky left-0 top-0 z-30 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-200 dark:border-gray-700 min-w-[205px] max-w-[205px]">
-                  <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Trabajador</span>
+                <th className="sticky left-0 top-0 z-30 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-200/80 dark:border-gray-700 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)] min-w-[225px] max-w-[225px]">
+                  <div className="flex items-center gap-2">
+                    {canEdit && (
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={e =>
+                          setSelectedWorkerIds(
+                            e.target.checked ? new Set(visibleWorkers.map(w => w.id)) : new Set()
+                          )
+                        }
+                        aria-label="Seleccionar todos los trabajadores visibles en Gantt"
+                        className="w-3.5 h-3.5 accent-[#0c4a6e] rounded"
+                      />
+                    )}
+                    <span className="text-[10px] font-black uppercase tracking-wide text-slate-700 dark:text-slate-200">Trabajador</span>
+                  </div>
                 </th>
                 {dayMeta.map(meta => (
                   <th
                     key={meta.day}
                     scope="col"
                     title={meta.holidayInfo ? `${meta.dateKey} · ${meta.holidayInfo.name}${meta.holidayInfo.irrenunciable ? ' (Irrenunciable Ley 19.973)' : ''}` : meta.dateKey}
-                    className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200 dark:border-gray-700 text-center ${meta.headerBg}`}
+                    className={`sticky top-0 z-20 w-9 min-w-9 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 text-center ${meta.headerBg}`}
                   >
                     <div className="text-[11px] font-black leading-none">{meta.day}</div>
                     <div className="text-[9px] uppercase mt-0.5">{meta.holidayInfo ? 'FER' : meta.weekdayShort}</div>
                   </th>
                 ))}
-                <th scope="col" title="Presentes (P + PP)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-center text-[10px] font-black">P</th>
-                <th scope="col" title="Atrasos (AT)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-orange-50 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300 text-center text-[10px] font-black">AT</th>
-                <th scope="col" title="Inasistencias (AS + AC)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 text-center text-[10px] font-black">AUS</th>
-                <th scope="col" title="Días Libres (LIB — no es inasistencia)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300 text-center text-[10px] font-black">LIB</th>
-                <th scope="col" title="Justificados / Permisos / Acuerdos (LIC + VAC + PE + PC)" className="sticky top-0 z-20 px-2 h-12 border-b border-r border-slate-200 dark:border-gray-700 bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 text-center text-[10px] font-black">JUS</th>
+                <th scope="col" title="Presentes (P + PP)" className="sticky top-0 z-20 min-w-[44px] px-2 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 bg-emerald-50 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 text-center text-[10px] font-black">P</th>
+                <th scope="col" title="Atrasos (AT)" className="sticky top-0 z-20 min-w-[44px] px-2 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 bg-orange-50 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200 text-center text-[10px] font-black">AT</th>
+                <th scope="col" title="Inasistencias (AS + AC)" className="sticky top-0 z-20 min-w-[44px] px-2 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 bg-red-50 text-red-800 dark:bg-red-900/40 dark:text-red-200 text-center text-[10px] font-black">AUS</th>
+                <th scope="col" title="Días Libres (LIB — no es inasistencia)" className="sticky top-0 z-20 min-w-[44px] px-2 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 bg-teal-50 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200 text-center text-[10px] font-black">LIB</th>
+                <th scope="col" title="Justificados / Permisos / Acuerdos (LIC + VAC + PE + PC)" className="sticky top-0 z-20 min-w-[44px] px-2 h-12 border-b border-r border-slate-200/70 dark:border-gray-700/70 bg-purple-50 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200 text-center text-[10px] font-black">JUS</th>
               </tr>
             </thead>
             <tbody>
@@ -407,16 +730,25 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                     let countP = 0; let countAT = 0; let countAus = 0; let countLib = 0; let countJust = 0;
                     return (
                       <tr key={worker.id} className="group">
-                        <th scope="row" className="sticky left-0 z-10 bg-white dark:bg-gray-800 text-left px-3 py-2 border-b border-r border-slate-100 dark:border-gray-700 min-w-[205px] max-w-[205px]">
+                        <th scope="row" className={`sticky left-0 z-10 text-left px-3 py-2 border-b border-r border-slate-200/70 dark:border-gray-700/70 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)] min-w-[225px] max-w-[225px] ${selectedWorkerIds.has(worker.id) ? 'bg-sky-50 dark:bg-sky-900/30' : 'bg-white dark:bg-gray-800'}`}>
                           <div className="flex items-center gap-2">
-                            <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-gray-700 overflow-hidden flex items-center justify-center text-xs font-bold text-slate-500 shrink-0">
+                            {canEdit && (
+                              <input
+                                type="checkbox"
+                                checked={selectedWorkerIds.has(worker.id)}
+                                onChange={() => toggleWorkerSelected(worker.id)}
+                                aria-label={`Seleccionar a ${worker.name}`}
+                                className="w-3.5 h-3.5 accent-[#0c4a6e] rounded shrink-0"
+                              />
+                            )}
+                            <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-gray-700 overflow-hidden flex items-center justify-center text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0">
                               {worker.photo
                                 ? <img src={worker.photo} alt="" className="w-full h-full object-cover" />
                                 : (worker.name[0] ?? '?')}
                             </div>
                             <div className="min-w-0">
-                              <p className="font-bold text-slate-700 dark:text-gray-200 truncate">{worker.name}</p>
-                              <p className="text-[10px] text-slate-400 font-mono truncate">
+                              <p className="font-bold text-slate-800 dark:text-gray-100 truncate">{worker.name}</p>
+                              <p className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
                                 {worker.rut} · {SCHEDULE_LABELS[worker.scheduleCode ?? (worker.shift === 'Noche' ? 'NOCHE' : worker.shift === 'Tarde' ? 'TARDE' : 'MANANA')]}
                                 {worker.rotatingShiftCode ? ` · T-${worker.rotatingShiftCode}` : ''}
                               </p>
@@ -462,17 +794,17 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                                 !redactMedical && record?.documentRef ? `Doc: ${record.documentRef}` : undefined,
                               ].filter(Boolean).join(' · ')}
                               aria-label={label}
-                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${visual?.className ?? (!visual ? meta.emptyBg : '')} ${!matchesStatusFilter ? 'opacity-20' : ''} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500' : ''}`}
+                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-200/50 dark:border-gray-700/50 ${visual?.className ?? (!visual ? meta.emptyBg : '')} ${!matchesStatusFilter ? 'opacity-20' : ''} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-[#0c4a6e] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#0c4a6e]' : ''}`}
                             >
                               {visual?.shortCode ?? (daySched?.isRestDay ? <span className="text-[8px] font-semibold text-teal-600/70 dark:text-teal-300/60">lib</span> : '')}
                             </td>
                           );
                         })}
-                        <td className="px-2 h-9 text-center font-bold text-emerald-700 dark:text-emerald-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countP}</td>
-                        <td className="px-2 h-9 text-center font-bold text-orange-600 dark:text-orange-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAT}</td>
-                        <td className="px-2 h-9 text-center font-bold text-red-600 dark:text-red-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countAus}</td>
-                        <td className="px-2 h-9 text-center font-bold text-teal-600 dark:text-teal-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countLib}</td>
-                        <td className="px-2 h-9 text-center font-bold text-purple-600 dark:text-purple-300 border-b border-r border-slate-100 dark:border-gray-700/60">{countJust}</td>
+                        <td className="min-w-[44px] px-2 h-9 text-center font-bold text-emerald-700 dark:text-emerald-300 border-b border-r border-slate-200/50 dark:border-gray-700/50">{countP}</td>
+                        <td className="min-w-[44px] px-2 h-9 text-center font-bold text-orange-600 dark:text-orange-300 border-b border-r border-slate-200/50 dark:border-gray-700/50">{countAT}</td>
+                        <td className="min-w-[44px] px-2 h-9 text-center font-bold text-red-600 dark:text-red-300 border-b border-r border-slate-200/50 dark:border-gray-700/50">{countAus}</td>
+                        <td className="min-w-[44px] px-2 h-9 text-center font-bold text-teal-600 dark:text-teal-300 border-b border-r border-slate-200/50 dark:border-gray-700/50">{countLib}</td>
+                        <td className="min-w-[44px] px-2 h-9 text-center font-bold text-purple-600 dark:text-purple-300 border-b border-r border-slate-200/50 dark:border-gray-700/50">{countJust}</td>
                       </tr>
                     );
                   })}
@@ -482,7 +814,7 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
             </tbody>
             <tfoot>
               <tr className="bg-slate-50 dark:bg-gray-900 font-bold text-[10px]">
-                <th className="sticky left-0 bottom-0 z-20 bg-slate-100 dark:bg-gray-900 text-left px-3 py-2 border-t border-r border-slate-200 dark:border-gray-700 text-slate-600 dark:text-gray-300">
+                <th className="sticky left-0 bottom-0 z-20 bg-slate-100 dark:bg-gray-900 text-left px-3 py-2 border-t border-r border-slate-200 dark:border-gray-700 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)] text-slate-700 dark:text-slate-200">
                   Totales diarios (Pres. / Nov.)
                 </th>
                 {dailyTotals.map(dt => (

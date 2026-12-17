@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { AttendanceData, AttendanceStatus, Worker } from '../types/domain';
 import {
   calculateDailyOverview,
+  calculateExecutiveSectionInsights,
   calculateTopLateWorkers,
   calculateWeeklyStats,
   countConsecutiveAbsences,
+  formatMonthKeyLabel,
 } from './statsUtils';
 import { formatDateKey } from './dateUtils';
 
@@ -138,5 +140,59 @@ describe('statsUtils', () => {
       '2026-09-17': record('2026-09-17', AttendanceStatus.ABSENT),
     };
     expect(countConsecutiveAbsences(records, '2026-09-21', { assumeTargetAbsent: true })).toBe(3);
+  });
+
+  it('calcula insights gerenciales por sección: mes crítico, desglose por tipo y rankings de ausencias/licencias', () => {
+    const extWorkers: Worker[] = [
+      worker({ id: 'e1', name: 'Jeremi Díaz', rut: '20476827-7', section: 'Extrusión' }),
+      worker({ id: 'e2', name: 'Matías Garrido', rut: '20776676-7', section: 'Extrusión' }),
+      worker({ id: 'e3', name: 'Gonzalo Durán', rut: '18268434-1', section: 'Extrusión' }),
+      worker({ id: 's1', name: 'Carlos Zamora', rut: '19251958-6', section: 'Sellado' }),
+    ];
+    const data: AttendanceData = {
+      e1: {
+        '2026-10-10': { dateKey: '2026-10-10', status: AttendanceStatus.PRESENT, typeCode: 'P', updatedAt: 1 },
+        '2026-11-21': { dateKey: '2026-11-21', status: AttendanceStatus.ABSENT, typeCode: 'AS', updatedAt: 1 },
+        '2026-11-01': { dateKey: '2026-11-01', status: AttendanceStatus.LIB, typeCode: 'LIB', updatedAt: 1 },
+      },
+      e2: {
+        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.ABSENT, typeCode: 'AS', updatedAt: 1 },
+        '2026-11-16': { dateKey: '2026-11-16', status: AttendanceStatus.ABSENT, typeCode: 'AC', updatedAt: 1 },
+        '2026-11-05': { dateKey: '2026-11-05', status: AttendanceStatus.LATE, typeCode: 'AT', updatedAt: 1 },
+      },
+      e3: {
+        '2026-11-11': { dateKey: '2026-11-11', status: AttendanceStatus.LICENSE, typeCode: 'LIC', updatedAt: 1 },
+        '2026-11-12': { dateKey: '2026-11-12', status: AttendanceStatus.LICENSE, typeCode: 'LIC', updatedAt: 1 },
+        '2026-11-13': { dateKey: '2026-11-13', status: AttendanceStatus.PERMIT, typeCode: 'PE', updatedAt: 1 },
+      },
+      s1: {
+        '2026-10-14': { dateKey: '2026-10-14', status: AttendanceStatus.ABSENT, typeCode: 'AS', updatedAt: 1 },
+      },
+    };
+
+    expect(formatMonthKeyLabel('2026-11')).toBe('Noviembre 2026');
+
+    const insights = calculateExecutiveSectionInsights(extWorkers, data, 'ALL', '2026-11');
+    expect(insights.worstAbsenceMonth?.monthKey).toBe('2026-11');
+    expect(insights.worstAbsenceMonth?.totalAbsences).toBe(3);
+
+    // LIB y PE nunca suman como inasistencia
+    expect(insights.totals.totalAbsences).toBe(3);
+    expect(insights.totals.asCount).toBe(2);
+    expect(insights.totals.acCount).toBe(1);
+    expect(insights.totals.licCount).toBe(2);
+    expect(insights.totals.libCount).toBe(1);
+    expect(insights.totals.peCount).toBe(1);
+    expect(insights.totals.atCount).toBe(1);
+
+    // Ranking de ausencias: Matías (2) > Jeremi (1)
+    expect(insights.topAbsentWorkers[0].worker.name).toBe('Matías Garrido');
+    expect(insights.topAbsentWorkers[0].totalAbsences).toBe(2);
+    expect(insights.topAbsentWorkers[1].worker.name).toBe('Jeremi Díaz');
+
+    // Ranking de licencias: Gonzalo (2)
+    expect(insights.topLicenseWorkers).toHaveLength(1);
+    expect(insights.topLicenseWorkers[0].worker.name).toBe('Gonzalo Durán');
+    expect(insights.topLicenseWorkers[0].licCount).toBe(2);
   });
 });

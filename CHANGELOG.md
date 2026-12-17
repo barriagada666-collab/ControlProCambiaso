@@ -2,6 +2,29 @@
 
 Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
 
+## [1.1.0] — 2026-12-17
+
+### Interfaz, Contraste y Líneas Difuminadas
+- Renovación transversal de contraste visual en modo claro y oscuro (`src/index.css`, `UiComponents.tsx`, `Sidebar.tsx`, `TopBar.tsx`, `Dashboard.tsx`, `AttendanceGantt.tsx`, `AttendanceCalendar.tsx`, `OutlookAiPreview.tsx`, `WorkersHubView.tsx`).
+- Incorporación de utilidades CSS `.divider-fade`, `.divider-fade-v` y `.surface-card` para separadores horizontales/verticales difuminados y bordes modernos sin cortes ni saturación visual.
+- Ajuste de columna `Acciones` fija a la derecha y espaciado compacto en la tabla de Trabajadores (`WorkersHubView.tsx`) para evitar recorte horizontal a 1280px.
+
+### Dashboard Ejecutivo y KPIs por Sección
+- Nueva función `calculateExecutiveSectionInsights` (`src/utils/statsUtils.ts`) y rediseño gerencial en `Dashboard.tsx`: selector histórico por mes (`YYYY-MM` o todos), tarjeta **Mes con Más Ausencias**, desglose por tipo de ausencia/novedad (`AS`, `AC`, `LIC`, `VAC`, `PE`, `AT`, `PP`, `LIB`, `PC`), ranking de trabajadores con más inasistencias, ranking de trabajadores con más días de licencia médica (`LIC`) y matriz comparativa completa por sección.
+
+### Importador Inteligente (Matrices Pegadas desde Excel/Outlook + SubQ Savant 1.4)
+- Soporte nativo para matrices TSV pegadas directamente desde Excel/Outlook (`parsePastedTsvMatrixToSheets` en `src/features/imports/outlookAiParser.ts`, conectado tanto al motor local como al modo híbrido CSV de SubQ Savant 1.4 en `ImportsView.tsx`).
+- Herencia de cabeceras apiladas para columnas resumen (`DIAS DE AUSENCIA`, `DIAS LIBRES`, `PORCENTAJE AUSENCIA`) en `importParser.ts`, normalización de variantes `C/P -> PE`, `C/T -> P`, `L/M -> LIC`, `V -> VAC`, `A -> AS`, ignorado automático de tokens `*` y filas totales (`0,6 %`), y coincidencia de sección insensible a acentos (`Extrusion` -> `Extrusión`).
+
+### Exportaciones de Calendario y Edición por Lotes con Checkboxes
+- Reparación integral de descarga de blobs en navegador (`triggerBlobDownload` diferido 1500ms con anclaje al DOM en `excelExportService.ts`), aplicada en Carta Gantt, Dashboard, Informes e Importaciones.
+- Mejora de libros `.xlsx` (`buildXlsxBytes`: anchos automáticos, congelamiento de cabeceras y columnas de identificación, paleta cromática por código de asistencia, bordes finos y hoja `Resumen por Sección` en Carta Gantt).
+- Nuevo exportador **PDF Horizontal A4** para **Calendario → Carta Gantt** (`generateGanttPdfReport` en `src/services/pdfExportService.ts`), con colores por estado, totales diarios y pie paginado.
+- Edición CRUD masiva mediante **checkboxes** implementada en Carta Gantt (aplicar/borrar rango de fechas por lotes), en la vista previa de Importación IA (`OutlookAiPreview.tsx`) y en la vista de tarjetas y tabla del directorio de Trabajadores (`WorkersHubView.tsx`).
+
+### Empaquetado Dinámico
+- Versión centralizada en `ControlProBuildInfo` generada por `scripts/package-release.ps1` para sincronizar `DisplayVersion` en Registro Windows, Setup, Launcher y Uninstaller en todas las versiones.
+
 ## [1.0.0] — 2026-12-17
 
 ### Seguridad y Control de Acceso

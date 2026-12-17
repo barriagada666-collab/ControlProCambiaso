@@ -169,7 +169,7 @@ export const guessMapping = (headers: string[], sampleRows: unknown[][] = []): C
       colIdx !== NO_COLUMN &&
       sampleRows.slice(0, 15).some(row => {
         const val = String(row?.[colIdx] ?? '').trim();
-        return /^\d{1,2}(?:\.\d{3}){2}-[\dkK]$|^\d{7,8}-[\dkK]$/.test(val);
+        return /^\d{1,2}(?:\.\d{2,3}){2}-[\dkK]$|^\d{6,8}-[\dkK]$/.test(val);
       });
     if (looksLikeRut(codeIdx)) {
       mapping.rut = codeIdx;
@@ -373,14 +373,19 @@ export const detectSectionHint = (titleRows: unknown[][], sheetName?: string): s
       .trim();
     return stripped.length >= 3 && stripped.length <= 40 ? toTitleCase(stripped) : undefined;
   };
-  if (sheetName) {
+  const isGenericSheetName = (name?: string): boolean => {
+    const n = normalize(name ?? '');
+    return !n || /^(hoja\s*\d*|sheet\s*\d*|pegado\s*outlook|outlook|datos|import\w*)$/.test(n);
+  };
+  if (sheetName && !isGenericSheetName(sheetName)) {
     const candidate = cleanLabel(sheetName);
     if (candidate) return candidate;
   }
-  for (const row of titleRows.slice(0, 3)) {
+  for (const row of titleRows.slice(0, 4)) {
     for (const cellValue of row ?? []) {
-      const s = String(cellValue ?? '');
-      if (/secci[oó]n/i.test(s) && !/jefe de/i.test(s)) {
+      const s = String(cellValue ?? '').trim();
+      if (!s) continue;
+      if ((/secci[oó]n/i.test(s) || /^asistencia\s+/i.test(s)) && !/jefe de/i.test(s)) {
         const candidate = cleanLabel(s);
         if (candidate) return candidate;
       }
@@ -398,7 +403,12 @@ export const prepareSheet = (matrix: unknown[][], sheetName?: string): SheetData
   const width = clean.reduce((max, row) => Math.max(max, row.length), 0);
   const headers = Array.from({ length: width }, (_, i) => {
     const header = String(clean[headerRowIndex]?.[i] ?? '').trim();
-    return header || `Columna ${i + 1}`;
+    if (header) return header;
+    if (headerRowIndex > 0) {
+      const above = String(clean[headerRowIndex - 1]?.[i] ?? '').trim();
+      if (above && (isAggregateSummaryHeader(above) || above.length > 3)) return above;
+    }
+    return `Columna ${i + 1}`;
   });
   const rows = clean.slice(headerRowIndex + 1);
   if (!rows.length) throw new Error('El archivo solo contiene encabezados.');

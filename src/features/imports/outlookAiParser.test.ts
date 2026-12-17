@@ -5,6 +5,7 @@ import {
   buildSmartRowsFromHybridSubq,
   buildSmartRowsFromSubq,
   parseOutlookTextWithAI,
+  parsePastedTsvMatrixToSheets,
   prepareTabularHybridForSubq,
   revalidateSmartRows,
   serializeExtractedSheetsForSubq,
@@ -309,5 +310,66 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(rosterSerialized.hasAttendanceData).toBe(false);
     expect(rosterSerialized.isPureWorkerRoster).toBe(true);
     expect(rosterSerialized.chunks).toHaveLength(0);
+  });
+
+  it('procesa matrices tabulares TSV pegadas desde Outlook/Excel (Extrusión Noviembre 2026) con C/P, L/M, V, A, *, cabeceras apiladas y RUT inválido', () => {
+    const extWorkers: Worker[] = [
+      makeWorker('e1', 'Jeremi Díaz', '20.476.827-7', 'Extrusión'),
+      makeWorker('e2', 'Gonzalo Durán', '18.268.434-1', 'Extrusión'),
+      makeWorker('e3', 'Aldo Recabarren', '12.447.981-9', 'Extrusión'),
+      makeWorker('e4', 'Camilo Caceres V', '19.542.430-6', 'Extrusión'),
+      makeWorker('e5', 'Manuel Aguilera S', '20.359.514-K', 'Extrusión'),
+    ];
+    const pastedTsv = [
+      '\t\t\tASISTENCIA SECCION EXTRUSION NOVIEMBRE 2026',
+      '',
+      '\t\tDOM\tLUN\tMAR\tMIÉ\tJUE\tVIE\tSÁB\tDOM\tLUN\tMAR\tMIÉ\tJUE\tVIE\tSÁB\tDOM\tLUN\tMAR\tMIÉ\tJUE\tVIE\tSÁB\tDOM\tLUN\tMAR\tMIÉ\tJUE\tVIE\tSÁB\tDOM\tLUN\tDIAS DE AUSENCIA\tDIAS LIBRES\tPORCENTAJE AUSENCIA',
+      'NOMBRES\tCODIGO\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\t13\t14\t15\t16\t17\t18\t19\t20\t21\t22\t23\t24\t25\t26\t27\t28\t29\t30\t\t\t',
+      'ALDO RECABARREN\t12447981-9\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tP\tP\tP\tV\tP\tLIB\tLIB\tP\t0\t7\t0,0 %',
+      'JEREMI DIAZ\t20476827-7\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tP\tP\tP\tP\tP\tA\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tP\t1\t7\t4,3 %',
+      'MANUEL AGUILERA S\t20.359.514-K\tLIB\t*\t*\t*\t*\t*\tLIB\tLIB\t*\t*\t*\t*\t*\t*\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tL/M\t0\t8\t0,0 %',
+      'GONZALO DURAN\t18268434-1\tLIB\tP\tAT\tP\tP\tP\tLIB\tLIB\tP\tP\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\tL/M\t0\t3\t0,0 %',
+      'CAMILO CACERES V\t19.542.430-6\tLIB\t*\t*\t*\t*\t*\t*\tLIB\t*\t*\t*\t*\t*\t*\tLIB\tP\tP\tP\tP\tP\tLIB\tLIB\tP\tP\tP\tP\tP\tC/P\tLIB\tP\t0\t6\t0,0 %',
+      'HECTOR MONTIEL\t18.32.343-0\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tP\tP\tP\tP\tP\tP\tLIB\tA\tP\tP\tP\tP\tP\tLIB\tP\t1\t5\t4,3 %',
+      '\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t0,6 %',
+    ].join('\n');
+
+    const sheets = parsePastedTsvMatrixToSheets(pastedTsv, ['Sellado', 'Extrusión', 'Alusa', 'Bodega']);
+    expect(sheets).not.toBeNull();
+    expect(sheets?.[0].name).toBe('Extrusión');
+
+    const res = parseOutlookTextWithAI(pastedTsv, extWorkers, {}, DEFAULT_ATTENDANCE_CATALOG, {
+      knownSections: ['Sellado', 'Extrusión', 'Alusa', 'Bodega'],
+    });
+    expect(res.detectedSection).toBe('Extrusión');
+    expect(res.dominantPeriod).toEqual({ year: 2026, month: 11 });
+
+    // No debe crear filas desde la fila resumen "0,6 %" ni para '*' de Manuel Aguilera
+    expect(res.rows.some(r => r.workerName === '0,6 %' || r.rawLine.includes('0,6 %'))).toBe(false);
+    expect(res.rows.some(r => r.workerId === 'e5' && r.dateKey === '2026-11-02')).toBe(false);
+
+    // Códigos específicos mapeados correctamente
+    const vacRec = res.rows.find(r => r.workerId === 'e3' && r.dateKey === '2026-11-26');
+    expect(vacRec?.typeCode).toBe('VAC');
+    expect(vacRec?.originalCode).toBe('V');
+
+    const absRec = res.rows.find(r => r.workerId === 'e1' && r.dateKey === '2026-11-21');
+    expect(absRec?.typeCode).toBe('AS');
+
+    const licRec = res.rows.find(r => r.workerId === 'e2' && r.dateKey === '2026-11-11');
+    expect(licRec?.typeCode).toBe('LIC');
+    expect(licRec?.originalCode).toBe('L/M');
+
+    const atRec = res.rows.find(r => r.workerId === 'e2' && r.dateKey === '2026-11-03');
+    expect(atRec?.typeCode).toBe('AT');
+
+    const cpRec = res.rows.find(r => r.workerId === 'e4' && r.dateKey === '2026-11-28');
+    expect(cpRec?.typeCode).toBe('PE');
+    expect(cpRec?.originalCode).toBe('C/P');
+
+    // Hector Montiel con RUT inválido 18.32.343-0 queda marcado para revisión sin bloquear al resto
+    const hectorRows = res.rows.filter(r => r.workerName.includes('HECTOR MONTIEL'));
+    expect(hectorRows).toHaveLength(30);
+    expect(hectorRows.every(r => r.classification === 'INCOMPLETE')).toBe(true);
   });
 });

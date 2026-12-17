@@ -3,7 +3,7 @@ import { Badge, Button, Card, Toast } from '../../components/common/UiComponents
 import { useApp } from '../../context/AppContext';
 import { getSelectableCatalogItems } from '../../domain/attendanceCatalog';
 import { useToast } from '../../hooks/useToast';
-import { downloadXlsxWorkbook } from '../../services/excelExportService';
+import { downloadXlsxWorkbook, triggerBlobDownload } from '../../services/excelExportService';
 import { generateGerencialPdfReport } from '../../services/pdfExportService';
 import { AttendanceStatus, RotatingShiftCode, UserRole, WorkScheduleCode } from '../../types/domain';
 import { formatDateKey } from '../../utils/dateUtils';
@@ -145,12 +145,7 @@ export const ReportsView = () => {
       escapeCsv(r.comment), escapeCsv(r.documentRef), escapeCsv(r.isJustified ? 'Sí' : 'No'), escapeCsv(r.updatedBy),
     ].join(','));
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Informe_Asistencia_${formatDateKey(new Date())}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `Informe_Asistencia_${formatDateKey(new Date())}.csv`);
     showToast('CSV exportado correctamente.', 'success');
   };
 

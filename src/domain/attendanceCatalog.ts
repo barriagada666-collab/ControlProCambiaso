@@ -294,11 +294,17 @@ const VARIANT_TO_OFFICIAL: Record<string, OfficialAttendanceCode> = {
   PE: 'PE',
   PERMIT: 'PE',
   PA: 'PE',
+  'C/P': 'PE',
+  CP: 'PE',
+  'C / P': 'PE',
   AT: 'AT',
   'A/T': 'AT',
   LATE: 'AT',
   PC: 'PC',
   PACTO: 'PC',
+  'C/T': 'P',
+  CT: 'P',
+  'C / T': 'P',
 };
 
 export const normalizeOfficialCode = (

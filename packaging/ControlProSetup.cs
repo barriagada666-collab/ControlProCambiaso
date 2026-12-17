@@ -30,7 +30,7 @@ namespace ControlProCambiaso.Setup
     internal static class SetupEngine
     {
         private const string PayloadResourceName = "ControlProPayload.zip";
-        private const string AppVersion = "1.0.0";
+        private const string AppVersion = ControlProBuildInfo.Version;
         private const string RegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ControlProCambiaso";
 
         public static string DefaultInstallDir()
@@ -220,7 +220,7 @@ namespace ControlProCambiaso.Setup
 
         public SetupForm()
         {
-            Text = "Instalador — ControlPro Cambiaso v1.0.0 Zero Dependencies";
+            Text = "Instalador — ControlPro Cambiaso v" + ControlProBuildInfo.Version + " Zero Dependencies";
             ClientSize = new Size(580, 360);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -278,7 +278,7 @@ namespace ControlProCambiaso.Setup
 
             Label lblTitle = new Label
             {
-                Text = "ControlPro Cambiaso v1.0.0",
+                Text = "ControlPro Cambiaso v" + ControlProBuildInfo.Version,
                 Font = new Font("Segoe UI", 14f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(15, 34, 58),
                 Location = new Point(182, 18),
@@ -419,7 +419,7 @@ namespace ControlProCambiaso.Setup
                 }));
 
                 MessageBox.Show(
-                    "ControlPro Cambiaso v1.0.0 se instaló correctamente en:\n" + opts.InstallDir,
+                    "ControlPro Cambiaso v" + ControlProBuildInfo.Version + " se instaló correctamente en:\n" + opts.InstallDir,
                     "Instalación Exitosa",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information

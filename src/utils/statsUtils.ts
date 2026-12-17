@@ -249,3 +249,348 @@ export const countConsecutiveAbsences = (
 
   return consecutive;
 };
+
+const MONTH_NAMES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+export const formatMonthKeyLabel = (monthKey: string): string => {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) return monthKey;
+  const idx = Number(m[2]) - 1;
+  return `${MONTH_NAMES_ES[idx] ?? m[2]} ${m[1]}`;
+};
+
+export interface SectionAbsenceBreakdown {
+  sectionName: string;
+  activeWorkers: number;
+  presentCount: number;
+  ppCount: number;
+  asCount: number;
+  acCount: number;
+  totalAbsences: number;
+  licCount: number;
+  vacCount: number;
+  peCount: number;
+  atCount: number;
+  libCount: number;
+  pcCount: number;
+  evaluableCount: number;
+  absenceRate: number;
+  attendanceRate: number;
+}
+
+export interface MonthlyAbsenceStat {
+  monthKey: string;
+  label: string;
+  asCount: number;
+  acCount: number;
+  totalAbsences: number;
+  licCount: number;
+  vacCount: number;
+  peCount: number;
+  atCount: number;
+  presentCount: number;
+  evaluableCount: number;
+  absenceRate: number;
+}
+
+export interface WorkerAbsenceRank {
+  worker: Worker;
+  asCount: number;
+  acCount: number;
+  totalAbsences: number;
+  evaluableCount: number;
+  absenceRate: number;
+}
+
+export interface WorkerLicenseRank {
+  worker: Worker;
+  licCount: number;
+  vacCount: number;
+  peCount: number;
+}
+
+export interface ExecutiveSectionInsights {
+  availableMonths: string[];
+  activeMonthFilter: string;
+  worstAbsenceMonth: MonthlyAbsenceStat | null;
+  monthlyBreakdown: MonthlyAbsenceStat[];
+  sectionBreakdowns: SectionAbsenceBreakdown[];
+  topAbsentWorkers: WorkerAbsenceRank[];
+  topLicenseWorkers: WorkerLicenseRank[];
+  totals: {
+    asCount: number;
+    acCount: number;
+    totalAbsences: number;
+    licCount: number;
+    vacCount: number;
+    peCount: number;
+    atCount: number;
+    ppCount: number;
+    libCount: number;
+    pcCount: number;
+    presentCount: number;
+    evaluableCount: number;
+    absenceRate: number;
+  };
+}
+
+/**
+ * Analiza todas las novedades históricas (o de un mes seleccionado) por sección, tipo de ausencia,
+ * mes con mayor ausentismo y rankings individuales de ausencias y licencias médicas.
+ */
+export const calculateExecutiveSectionInsights = (
+  workers: Worker[],
+  attendance: AttendanceData,
+  sectionFilter: string | null = null,
+  monthFilter = ''
+): ExecutiveSectionInsights => {
+  const normalizedSection = sectionFilter && sectionFilter !== 'ALL' ? sectionFilter.toLowerCase() : '';
+  const filteredWorkers = workers.filter(
+    w => w.active && (!normalizedSection || w.section.toLowerCase() === normalizedSection)
+  );
+
+  const monthSet = new Set<string>();
+  const monthlyAcc = new Map<string, MonthlyAbsenceStat>();
+
+  // Primera pasada histórica sobre todos los meses (para calcular siempre availableMonths y el Mes con más ausencias)
+  for (const w of filteredWorkers) {
+    const recs = attendance[w.id];
+    if (!recs) continue;
+    for (const dateKey in recs) {
+      if (dateKey.length < 7) continue;
+      const monthKey = dateKey.slice(0, 7);
+      monthSet.add(monthKey);
+
+      const cur = monthlyAcc.get(monthKey) ?? {
+        monthKey,
+        label: formatMonthKeyLabel(monthKey),
+        asCount: 0,
+        acCount: 0,
+        totalAbsences: 0,
+        licCount: 0,
+        vacCount: 0,
+        peCount: 0,
+        atCount: 0,
+        presentCount: 0,
+        evaluableCount: 0,
+        absenceRate: 0,
+      };
+      const cls = classifyAttendanceRecord(recs[dateKey]);
+      if (cls.code === 'AS') {
+        cur.asCount++;
+        cur.totalAbsences++;
+        cur.evaluableCount++;
+      } else if (cls.code === 'AC' || (cls.countsAsAbsence && cls.code !== 'AS')) {
+        cur.acCount++;
+        cur.totalAbsences++;
+        cur.evaluableCount++;
+      } else if (cls.code === 'LIC') {
+        cur.licCount++;
+      } else if (cls.code === 'VAC') {
+        cur.vacCount++;
+      } else if (cls.code === 'PE') {
+        cur.peCount++;
+      } else if (cls.code === 'AT') {
+        cur.atCount++;
+        cur.presentCount++;
+        cur.evaluableCount++;
+      } else if (cls.isAttendance) {
+        cur.presentCount++;
+        cur.evaluableCount++;
+      }
+      monthlyAcc.set(monthKey, cur);
+    }
+  }
+
+  const availableMonths = [...monthSet].sort((a, b) => b.localeCompare(a));
+  const monthlyBreakdown = [...monthlyAcc.values()]
+    .map(m => ({
+      ...m,
+      absenceRate: m.evaluableCount > 0 ? Math.round((m.totalAbsences / m.evaluableCount) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+
+  const worstAbsenceMonth =
+    monthlyBreakdown.length === 0
+      ? null
+      : [...monthlyBreakdown].sort(
+          (a, b) =>
+            b.totalAbsences - a.totalAbsences ||
+            b.absenceRate - a.absenceRate ||
+            b.monthKey.localeCompare(a.monthKey)
+        )[0];
+
+  const activeMonthFilter = monthFilter && monthSet.has(monthFilter) ? monthFilter : '';
+
+  const sectionAcc = new Map<string, SectionAbsenceBreakdown>();
+  const workerAbsAcc: WorkerAbsenceRank[] = [];
+  const workerLicAcc: WorkerLicenseRank[] = [];
+  const totals = {
+    asCount: 0,
+    acCount: 0,
+    totalAbsences: 0,
+    licCount: 0,
+    vacCount: 0,
+    peCount: 0,
+    atCount: 0,
+    ppCount: 0,
+    libCount: 0,
+    pcCount: 0,
+    presentCount: 0,
+    evaluableCount: 0,
+    absenceRate: 0,
+  };
+
+  for (const w of filteredWorkers) {
+    const secName = w.section || 'Sin Sección';
+    const secEntry = sectionAcc.get(secName) ?? {
+      sectionName: secName,
+      activeWorkers: 0,
+      presentCount: 0,
+      ppCount: 0,
+      asCount: 0,
+      acCount: 0,
+      totalAbsences: 0,
+      licCount: 0,
+      vacCount: 0,
+      peCount: 0,
+      atCount: 0,
+      libCount: 0,
+      pcCount: 0,
+      evaluableCount: 0,
+      absenceRate: 0,
+      attendanceRate: 100,
+    };
+    secEntry.activeWorkers++;
+
+    let wAs = 0;
+    let wAc = 0;
+    let wLic = 0;
+    let wVac = 0;
+    let wPe = 0;
+    let wEval = 0;
+
+    const recs = attendance[w.id];
+    if (recs) {
+      for (const dateKey in recs) {
+        if (activeMonthFilter && !dateKey.startsWith(activeMonthFilter)) continue;
+        const cls = classifyAttendanceRecord(recs[dateKey]);
+
+        if (cls.code === 'AS') {
+          wAs++;
+          wEval++;
+          secEntry.asCount++;
+          secEntry.totalAbsences++;
+          secEntry.evaluableCount++;
+          totals.asCount++;
+          totals.totalAbsences++;
+          totals.evaluableCount++;
+        } else if (cls.code === 'AC' || (cls.countsAsAbsence && cls.code !== 'AS')) {
+          wAc++;
+          wEval++;
+          secEntry.acCount++;
+          secEntry.totalAbsences++;
+          secEntry.evaluableCount++;
+          totals.acCount++;
+          totals.totalAbsences++;
+          totals.evaluableCount++;
+        } else if (cls.code === 'LIC') {
+          wLic++;
+          secEntry.licCount++;
+          totals.licCount++;
+        } else if (cls.code === 'VAC') {
+          wVac++;
+          secEntry.vacCount++;
+          totals.vacCount++;
+        } else if (cls.code === 'PE') {
+          wPe++;
+          secEntry.peCount++;
+          totals.peCount++;
+        } else if (cls.code === 'LIB') {
+          secEntry.libCount++;
+          totals.libCount++;
+        } else if (cls.code === 'PC') {
+          secEntry.pcCount++;
+          totals.pcCount++;
+        } else if (cls.code === 'AT') {
+          wEval++;
+          secEntry.atCount++;
+          secEntry.presentCount++;
+          secEntry.evaluableCount++;
+          totals.atCount++;
+          totals.presentCount++;
+          totals.evaluableCount++;
+        } else if (cls.code === 'PP') {
+          wEval++;
+          secEntry.ppCount++;
+          secEntry.presentCount++;
+          secEntry.evaluableCount++;
+          totals.ppCount++;
+          totals.presentCount++;
+          totals.evaluableCount++;
+        } else if (cls.isAttendance) {
+          wEval++;
+          secEntry.presentCount++;
+          secEntry.evaluableCount++;
+          totals.presentCount++;
+          totals.evaluableCount++;
+        }
+      }
+    }
+
+    sectionAcc.set(secName, secEntry);
+    const totalWorkerAbs = wAs + wAc;
+    if (totalWorkerAbs > 0) {
+      workerAbsAcc.push({
+        worker: w,
+        asCount: wAs,
+        acCount: wAc,
+        totalAbsences: totalWorkerAbs,
+        evaluableCount: wEval,
+        absenceRate: wEval > 0 ? Math.round((totalWorkerAbs / wEval) * 1000) / 10 : 0,
+      });
+    }
+    if (wLic > 0) {
+      workerLicAcc.push({
+        worker: w,
+        licCount: wLic,
+        vacCount: wVac,
+        peCount: wPe,
+      });
+    }
+  }
+
+  totals.absenceRate = totals.evaluableCount > 0
+    ? Math.round((totals.totalAbsences / totals.evaluableCount) * 1000) / 10
+    : 0;
+
+  const sectionBreakdowns = [...sectionAcc.values()]
+    .map(s => ({
+      ...s,
+      absenceRate: s.evaluableCount > 0 ? Math.round((s.totalAbsences / s.evaluableCount) * 1000) / 10 : 0,
+      attendanceRate: s.evaluableCount > 0 ? Math.round((s.presentCount / s.evaluableCount) * 1000) / 10 : 100,
+    }))
+    .sort((a, b) => b.totalAbsences - a.totalAbsences || b.licCount - a.licCount || a.sectionName.localeCompare(b.sectionName, 'es'));
+
+  const topAbsentWorkers = workerAbsAcc
+    .sort((a, b) => b.totalAbsences - a.totalAbsences || b.absenceRate - a.absenceRate || a.worker.name.localeCompare(b.worker.name, 'es'))
+    .slice(0, 8);
+
+  const topLicenseWorkers = workerLicAcc
+    .sort((a, b) => b.licCount - a.licCount || a.worker.name.localeCompare(b.worker.name, 'es'))
+    .slice(0, 8);
+
+  return {
+    availableMonths,
+    activeMonthFilter,
+    worstAbsenceMonth,
+    monthlyBreakdown,
+    sectionBreakdowns,
+    topAbsentWorkers,
+    topLicenseWorkers,
+    totals,
+  };
+};

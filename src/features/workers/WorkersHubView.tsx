@@ -455,33 +455,51 @@ export const WorkersHubView: React.FC = () => {
                 </select>
               </div>
               {tab === 'directory' && (
-                <div className="md:col-span-12 flex justify-end gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    title="Vista tarjetas"
-                    aria-label="Vista tarjetas"
-                    aria-pressed={viewMode === 'grid'}
-                    className={`p-2 rounded-lg border ${viewMode === 'grid' ? 'bg-indigo-50 border-indigo-300 text-indigo-600' : 'border-slate-200 text-slate-400'}`}
-                  >
-                    <Icon name="grid" className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    title="Vista tabla"
-                    aria-label="Vista tabla"
-                    aria-pressed={viewMode === 'list'}
-                    className={`p-2 rounded-lg border ${viewMode === 'list' ? 'bg-indigo-50 border-indigo-300 text-indigo-600' : 'border-slate-200 text-slate-400'}`}
-                  >
-                    <Icon name="list" className="w-4 h-4" />
-                  </button>
+                <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-2">
+                  {canEdit ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setSelectedIds(new Set(pagedWorkers.map(w => w.id)))}
+                      >
+                        Sel. página ({pagedWorkers.length})
+                      </Button>
+                      {selectedIds.size > 0 && (
+                        <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                          Limpiar ({selectedIds.size})
+                        </Button>
+                      )}
+                    </div>
+                  ) : <span />}
+                  <div className="flex justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('grid')}
+                      title="Vista tarjetas"
+                      aria-label="Vista tarjetas"
+                      aria-pressed={viewMode === 'grid'}
+                      className={`p-2 rounded-lg border ${viewMode === 'grid' ? 'bg-sky-50 border-sky-400 text-[#0c4a6e] dark:bg-sky-900/40 dark:border-sky-700 dark:text-sky-200' : 'border-slate-300 dark:border-gray-600 text-slate-600 dark:text-slate-300'}`}
+                    >
+                      <Icon name="grid" className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('list')}
+                      title="Vista tabla"
+                      aria-label="Vista tabla"
+                      aria-pressed={viewMode === 'list'}
+                      className={`p-2 rounded-lg border ${viewMode === 'list' ? 'bg-sky-50 border-sky-400 text-[#0c4a6e] dark:bg-sky-900/40 dark:border-sky-700 dark:text-sky-200' : 'border-slate-300 dark:border-gray-600 text-slate-600 dark:text-slate-300'}`}
+                    >
+                      <Icon name="list" className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           </Card>
 
-          {tab === 'bulk' && canEdit && (
+          {(tab === 'bulk' || selectedIds.size > 0) && canEdit && (
             <Card className="p-4 border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-900/10">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm font-bold text-slate-700 dark:text-gray-200">
@@ -588,14 +606,24 @@ export const WorkersHubView: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {pagedWorkers.map(w => {
                 const secColor = getSectionColor(w.section, sectionItems);
+                const isSelected = selectedIds.has(w.id);
                 return (
                   <Card
                     key={w.id}
-                    className={`p-4 hover:shadow-md transition-shadow border-l-4 ${!w.active ? 'opacity-70' : ''}`}
+                    className={`p-4 hover:shadow-md transition-all border-l-4 ${isSelected ? 'ring-2 ring-[#0c4a6e]/40 dark:ring-sky-500/40 bg-sky-50/40 dark:bg-sky-900/15' : ''} ${!w.active ? 'opacity-70' : ''}`}
                     style={{ borderLeftColor: secColor }}
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {canEdit && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelect(w.id)}
+                            aria-label={`Seleccionar ${w.name}`}
+                            className="w-4 h-4 accent-[#0c4a6e] rounded shrink-0"
+                          />
+                        )}
                         {w.photo ? (
                           <img src={w.photo} alt={w.name} className="w-12 h-12 rounded-2xl object-cover shrink-0 border border-slate-200" />
                         ) : (
@@ -608,10 +636,10 @@ export const WorkersHubView: React.FC = () => {
                         )}
                         <div className="min-w-0">
                           <h3 className="font-bold text-slate-800 dark:text-white truncate">{w.name}</h3>
-                          <p className="text-xs font-mono text-slate-500">{w.rut}</p>
+                          <p className="text-xs font-mono text-slate-600 dark:text-slate-300">{w.rut}</p>
                         </div>
                       </div>
-                      <Badge color={w.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                      <Badge color={w.active ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-slate-200 text-slate-700 border-slate-300'}>
                         {w.active ? 'Activo' : 'Archivado'}
                       </Badge>
                     </div>
@@ -634,7 +662,8 @@ export const WorkersHubView: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-slate-100 dark:border-gray-700 flex items-center justify-between gap-2">
+                    <div className="divider-fade my-3" />
+                    <div className="flex items-center justify-between gap-2">
                       <Button size="sm" variant="soft" onClick={() => void openProfile(w)}>
                         Ver ficha e historial
                       </Button>
@@ -673,45 +702,58 @@ export const WorkersHubView: React.FC = () => {
             <Card className="overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 dark:bg-gray-700/50 text-xs uppercase text-slate-500">
+                  <thead className="bg-slate-100/90 dark:bg-gray-700/70 text-xs uppercase text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-gray-700">
                     <tr>
-                      {tab === 'bulk' && <th className="p-3 w-10">Sel.</th>}
-                      <th className="p-3">Trabajador</th>
-                      <th className="p-3">RUT</th>
-                      <th className="p-3">Sección</th>
-                      <th className="p-3">Cargo</th>
-                      <th className="p-3">Jornada / Turno</th>
-                      <th className="p-3">Estado</th>
-                      <th className="p-3 text-right">Acciones</th>
+                      {canEdit && (
+                        <th className="p-3 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            checked={pagedWorkers.length > 0 && pagedWorkers.every(w => selectedIds.has(w.id))}
+                            onChange={e =>
+                              setSelectedIds(e.target.checked ? new Set(pagedWorkers.map(w => w.id)) : new Set())
+                            }
+                            aria-label="Seleccionar página actual"
+                            className="w-4 h-4 accent-[#0c4a6e] rounded"
+                          />
+                        </th>
+                      )}
+                      <th className="px-2.5 py-2.5">Trabajador</th>
+                      <th className="px-2.5 py-2.5">RUT</th>
+                      <th className="px-2.5 py-2.5">Sección</th>
+                      <th className="px-2.5 py-2.5">Cargo</th>
+                      <th className="px-2.5 py-2.5">Jornada / Turno</th>
+                      <th className="px-2.5 py-2.5">Estado</th>
+                      <th className="sticky right-0 z-10 bg-slate-100/95 dark:bg-gray-800/95 px-2.5 py-2.5 text-right shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">Acciones</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
+                  <tbody>
                     {pagedWorkers.map(w => {
                       const secColor = getSectionColor(w.section, sectionItems);
                       return (
-                        <tr key={w.id} className="hover:bg-slate-50 dark:hover:bg-gray-700/30">
-                          {tab === 'bulk' && (
-                            <td className="p-3">
+                        <tr key={w.id} className={`border-b border-slate-200/60 dark:border-gray-700/60 hover:bg-slate-50/80 dark:hover:bg-gray-700/30 ${selectedIds.has(w.id) ? 'bg-sky-50/60 dark:bg-sky-900/20' : ''}`}>
+                          {canEdit && (
+                            <td className="px-2.5 py-2.5 text-center">
                               <input
                                 type="checkbox"
                                 checked={selectedIds.has(w.id)}
                                 onChange={() => toggleSelect(w.id)}
                                 aria-label={`Seleccionar ${w.name}`}
+                                className="w-4 h-4 accent-[#0c4a6e] rounded"
                               />
                             </td>
                           )}
-                          <td className="p-3 font-bold text-slate-800 dark:text-white">{w.name}</td>
-                          <td className="p-3 font-mono text-xs text-slate-500">{w.rut}</td>
-                          <td className="p-3">
+                          <td className="px-2.5 py-2.5 font-bold text-slate-800 dark:text-white whitespace-nowrap">{w.name}</td>
+                          <td className="px-2.5 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{w.rut}</td>
+                          <td className="px-2.5 py-2.5 whitespace-nowrap">
                             <span
-                              className="px-2.5 py-0.5 rounded-full text-xs font-bold border"
+                              className="px-2 py-0.5 rounded-full text-xs font-bold border"
                               style={getSectionBadgeStyle(secColor)}
                             >
                               {w.section}
                             </span>
                           </td>
-                          <td className="p-3 text-slate-600 dark:text-gray-300">{w.jobTitle || '—'}</td>
-                          <td className="p-3 text-xs font-semibold">
+                          <td className="px-2.5 py-2.5 text-slate-600 dark:text-gray-300 max-w-[140px] truncate">{w.jobTitle || '—'}</td>
+                          <td className="px-2.5 py-2.5 text-xs font-semibold whitespace-nowrap">
                             <span>{w.shift}</span>
                             {w.rotatingShiftCode && (
                               <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-black">
@@ -719,12 +761,12 @@ export const WorkersHubView: React.FC = () => {
                               </span>
                             )}
                           </td>
-                          <td className="p-3">
+                          <td className="px-2.5 py-2.5 whitespace-nowrap">
                             <Badge color={w.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
                               {w.active ? 'Activo' : 'Archivado'}
                             </Badge>
                           </td>
-                          <td className="p-3 text-right">
+                          <td className="sticky right-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xs px-2.5 py-2.5 text-right whitespace-nowrap shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                             <div className="inline-flex items-center gap-1">
                               <Button size="sm" variant="ghost" onClick={() => void openProfile(w)}>
                                 Ficha

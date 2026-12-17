@@ -65,6 +65,13 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
   const [jsonModalOpen, setJsonModalOpen] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
+  const [bulkWorkerId, setBulkWorkerId] = useState('');
+  const [bulkRut, setBulkRut] = useState('');
+  const [bulkSection, setBulkSection] = useState('');
+  const [bulkDateKey, setBulkDateKey] = useState('');
+  const [bulkTypeCode, setBulkTypeCode] = useState('');
+  const [bulkComment, setBulkComment] = useState('');
 
   const revalidated = useMemo(
     () => revalidateSmartRows(rows, workers, attendance, catalog, planning),
@@ -236,6 +243,85 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
     [visibleRows, safePage]
   );
 
+  const selectedVisibleCount = useMemo(
+    () => visibleRows.filter(r => selectedRowIds.has(r.id)).length,
+    [visibleRows, selectedRowIds]
+  );
+  const allPageSelected = pagedVisibleRows.length > 0 && pagedVisibleRows.every(r => selectedRowIds.has(r.id));
+
+  const toggleRowSelect = (id: string) => {
+    setSelectedRowIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const togglePageSelect = (checked: boolean) => {
+    setSelectedRowIds(prev => {
+      const next = new Set(prev);
+      for (const r of pagedVisibleRows) {
+        if (checked) next.add(r.id);
+        else next.delete(r.id);
+      }
+      return next;
+    });
+  };
+
+  const applyBatchEditToSelected = () => {
+    if (selectedRowIds.size === 0) return;
+    const chosenWorker = bulkWorkerId ? workers.find(w => w.id === bulkWorkerId) : undefined;
+    setRows(prev =>
+      prev.map(r => {
+        if (!selectedRowIds.has(r.id)) return r;
+        const patch: Partial<SmartImportRow> = { modified: true };
+        if (chosenWorker) {
+          patch.workerId = chosenWorker.id;
+          patch.workerName = chosenWorker.name;
+          patch.rut = chosenWorker.rut;
+          patch.section = bulkSection || chosenWorker.section;
+          patch.createNewWorker = false;
+        } else {
+          if (bulkRut.trim()) patch.rut = bulkRut.trim();
+          if (bulkSection) patch.section = bulkSection;
+        }
+        if (bulkDateKey) patch.dateKey = bulkDateKey;
+        if (bulkTypeCode) patch.typeCode = bulkTypeCode;
+        if (bulkComment.trim()) patch.comment = bulkComment.trim();
+        return { ...r, ...patch };
+      })
+    );
+    setBulkWorkerId('');
+    setBulkRut('');
+    setBulkSection('');
+    setBulkDateKey('');
+    setBulkTypeCode('');
+    setBulkComment('');
+  };
+
+  const batchSetAccepted = (accepted: boolean) => {
+    if (selectedRowIds.size === 0) return;
+    setRows(prev => prev.map(r => (selectedRowIds.has(r.id) ? { ...r, accepted, modified: true } : r)));
+  };
+
+  const batchEnableNewWorkersSelected = () => {
+    if (selectedRowIds.size === 0) return;
+    setRows(prev =>
+      prev.map(r => {
+        if (!selectedRowIds.has(r.id)) return r;
+        if (r.workerId || getRutError(r.rut)) return r;
+        return { ...r, createNewWorker: true, accepted: true, modified: true };
+      })
+    );
+  };
+
+  const batchDeleteSelected = () => {
+    if (selectedRowIds.size === 0) return;
+    setRows(prev => prev.filter(r => !selectedRowIds.has(r.id)));
+    setSelectedRowIds(new Set());
+  };
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       <ConfirmationModal
@@ -366,8 +452,98 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             value={search}
             onChange={e => { setSearch(e.target.value); setPage(1); }}
             placeholder="Filtrar trabajador, RUT o fecha..."
-            className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900 dark:text-white text-xs w-60"
+            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-slate-900 dark:text-white placeholder-slate-400 text-xs w-60"
           />
+        </div>
+
+        {/* Barra de edición por lotes con checkboxes */}
+        <div className="divider-fade" />
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50/90 dark:bg-gray-900/60 border border-slate-200/80 dark:border-gray-700/80 px-3 py-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+            <span>Lote ({selectedRowIds.size} sel.{selectedVisibleCount !== selectedRowIds.size ? `, ${selectedVisibleCount} en filtro` : ''}):</span>
+            <button
+              type="button"
+              onClick={() => setSelectedRowIds(new Set(visibleRows.map(r => r.id)))}
+              className="px-2 py-0.5 rounded-md bg-white dark:bg-gray-800 border border-slate-300 dark:border-gray-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+            >
+              Sel. filtro ({visibleRows.length})
+            </button>
+            {selectedRowIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedRowIds(new Set())}
+                className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600"
+              >
+                Limpiar sel.
+              </button>
+            )}
+          </div>
+
+          {selectedRowIds.size > 0 && (
+            <>
+              <select
+                aria-label="Asignar trabajador al lote"
+                value={bulkWorkerId}
+                onChange={e => setBulkWorkerId(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px]"
+              >
+                <option value="">Trabajador (mantener)</option>
+                {workers.map(w => (
+                  <option key={w.id} value={w.id}>{w.name} ({w.rut})</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                aria-label="Corregir RUT al lote"
+                value={bulkRut}
+                onChange={e => setBulkRut(e.target.value)}
+                placeholder="RUT lote..."
+                className="w-28 px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px] font-mono"
+              />
+              <select
+                aria-label="Cambiar sección al lote"
+                value={bulkSection}
+                onChange={e => setBulkSection(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px]"
+              >
+                <option value="">Sección...</option>
+                {sections.map(s => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <input
+                type="date"
+                aria-label="Cambiar fecha al lote"
+                value={bulkDateKey}
+                onChange={e => setBulkDateKey(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px]"
+              />
+              <select
+                aria-label="Cambiar código al lote"
+                value={bulkTypeCode}
+                onChange={e => setBulkTypeCode(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px] font-bold"
+              >
+                <option value="">Código...</option>
+                {activeCatalog.map(c => (
+                  <option key={c.code} value={c.code}>{c.shortCode} - {c.name}</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                aria-label="Observación al lote"
+                value={bulkComment}
+                onChange={e => setBulkComment(e.target.value)}
+                placeholder="Obs. lote..."
+                className="w-32 px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px]"
+              />
+              <Button size="sm" onClick={applyBatchEditToSelected} icon="check">Aplicar cambios</Button>
+              <Button size="sm" variant="secondary" onClick={() => batchSetAccepted(true)}>Incluir</Button>
+              <Button size="sm" variant="secondary" onClick={() => batchSetAccepted(false)}>Excluir</Button>
+              <Button size="sm" variant="soft" onClick={batchEnableNewWorkersSelected}>+ Crear trab. sel.</Button>
+              <Button size="sm" variant="danger" onClick={batchDeleteSelected}>Eliminar sel.</Button>
+            </>
+          )}
         </div>
 
         {errorMsg && (
@@ -380,8 +556,17 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
       {/* Tabla editable */}
       <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xs">
         <table className="w-full text-xs text-left border-collapse">
-          <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 sticky top-0 z-10 border-b border-slate-200 dark:border-gray-700">
+          <thead className="bg-slate-100/90 dark:bg-gray-900 uppercase font-bold text-slate-700 dark:text-slate-200 sticky top-0 z-10 border-b border-slate-200 dark:border-gray-700">
             <tr>
+              <th className="p-2.5 text-center w-10">
+                <input
+                  type="checkbox"
+                  checked={allPageSelected}
+                  onChange={e => togglePageSelect(e.target.checked)}
+                  aria-label="Seleccionar filas visibles para edición masiva"
+                  className="w-4 h-4 accent-[#0c4a6e] rounded"
+                />
+              </th>
               <th className="p-2.5 text-center">Importar</th>
               <th className="p-2.5">Trabajador</th>
               <th className="p-2.5">RUT</th>
@@ -394,11 +579,24 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
               <th className="p-2.5">Acción propuesta</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
+          <tbody>
             {pagedVisibleRows.map(row => {
               const meta = CLASSIFICATION_META[row.classification];
+              const isSelected = selectedRowIds.has(row.id);
               return (
-                <tr key={row.id} className={!row.accepted ? 'opacity-70 bg-slate-50/40 dark:bg-gray-900/20' : ''}>
+                <tr
+                  key={row.id}
+                  className={`border-b border-slate-200/60 dark:border-gray-700/60 transition-colors ${isSelected ? 'bg-sky-50/70 dark:bg-sky-900/20' : ''} ${!row.accepted ? 'opacity-70 bg-slate-50/40 dark:bg-gray-900/20' : ''}`}
+                >
+                  <td className="p-2 text-center">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleRowSelect(row.id)}
+                      aria-label={`Seleccionar fila ${row.workerName} ${row.dateKey}`}
+                      className="w-4 h-4 accent-[#0c4a6e] rounded"
+                    />
+                  </td>
                   <td className="p-2 text-center">
                     <input
                       type="checkbox"
@@ -580,8 +778,8 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             })}
             {totalPages > 1 && (
               <tr>
-                <td colSpan={10} className="p-2.5 bg-slate-50/70 dark:bg-gray-900/40">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
+                <td colSpan={11} className="p-2.5 bg-slate-50/70 dark:bg-gray-900/40">
+                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
                     <span>
                       Mostrando {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, visibleRows.length)} de {visibleRows.length} registros (Página {safePage} de {totalPages})
                     </span>
@@ -595,7 +793,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             )}
             {visibleRows.length === 0 && (
               <tr>
-                <td colSpan={10} className="p-10 text-center text-slate-400">No hay registros en este filtro.</td>
+                <td colSpan={11} className="p-10 text-center text-slate-500 dark:text-slate-400">No hay registros en este filtro.</td>
               </tr>
             )}
           </tbody>

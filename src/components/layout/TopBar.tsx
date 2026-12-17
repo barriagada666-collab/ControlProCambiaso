@@ -40,7 +40,8 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
   }, []);
 
   return (
-    <header className="h-20 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-slate-200 dark:border-gray-800 flex items-center justify-between gap-3 px-4 md:px-6 sticky top-0 z-30 shrink-0 transition-colors">
+    <header className="h-20 bg-white/90 dark:bg-gray-900/90 backdrop-blur-md flex items-center justify-between gap-3 px-4 md:px-6 sticky top-0 z-30 shrink-0 transition-colors">
+       <div className="divider-fade absolute bottom-0 left-0 right-0 pointer-events-none" />
        {/* Mobile Menu Toggle & Title */}
        <div className="md:hidden flex items-center gap-4">
           <button
@@ -56,26 +57,26 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
        
        {/* Desktop Breadcrumbs */}
        <div className="hidden md:flex flex-col justify-center min-w-0 flex-1">
-          <nav className="flex items-center text-xs font-bold text-slate-400 mb-1 space-x-1.5 whitespace-nowrap overflow-hidden">
+          <nav className="flex items-center text-xs font-bold text-slate-600 dark:text-slate-300 mb-1 space-x-1.5 whitespace-nowrap overflow-hidden">
              <button
                type="button"
                onClick={breadcrumbs[0]?.onClick}
-               className="flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer"
+               className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
              >
                 <Icon name="grid" className="w-3 h-3" />
                 <span>Sistema</span>
              </button>
              {breadcrumbs.map((item, index) => (
                <React.Fragment key={index}>
-                 <Icon name="chevronRight" className="w-3 h-3 text-slate-300" />
+                 <Icon name="chevronRight" className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                  <button 
                     onClick={item.onClick}
                     disabled={!item.onClick || item.active}
                     className={`
                       px-2 py-0.5 rounded-md transition-colors
                       ${item.active 
-                        ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 cursor-default' 
-                        : 'hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer'
+                        ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/40 cursor-default' 
+                        : 'hover:text-slate-900 dark:hover:text-white cursor-pointer'
                       }
                     `}
                  >
@@ -84,7 +85,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                </React.Fragment>
              ))}
           </nav>
-          <h1 className="text-xl font-black text-slate-800 dark:text-white tracking-tight leading-none">
+          <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight leading-none">
             {activeBreadcrumb?.label}
           </h1>
        </div>
@@ -160,7 +161,8 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
           </Button>
           
           {/* User Profile Dropdown */}
-          <div className="relative pl-2 sm:pl-4 sm:border-l border-slate-200 dark:border-gray-700 sm:ml-2">
+          <div className="divider-fade-v h-7 my-auto hidden sm:block mx-1" />
+          <div className="relative pl-1 sm:pl-2">
               <button
                 onClick={() => setShowProfileMenu(prev => !prev)}
                 className="flex items-center gap-3 outline-none group"
