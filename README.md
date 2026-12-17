@@ -25,8 +25,8 @@
 [![PostgreSQL / PGlite](https://img.shields.io/badge/PostgreSQL-Drizzle%20%2B%20PGlite-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://orm.drizzle.team/)
 [![SubQ Savant 1.4](https://img.shields.io/badge/IA-SubQ%20Savant%201.4-6366f1?style=for-the-badge&logo=openai&logoColor=white)](https://docs.subq.ai/)
 
-[![Pruebas Backend](https://img.shields.io/badge/Backend%20Tests-39%2F39%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
-[![Pruebas Frontend](https://img.shields.io/badge/Frontend%20Tests-105%2F105%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
+[![Pruebas Backend](https://img.shields.io/badge/Backend%20Tests-45%2F45%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
+[![Pruebas Frontend](https://img.shields.io/badge/Frontend%20Tests-108%2F108%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
 [![Auditoría de Seguridad](https://img.shields.io/badge/Prod%20Audit-0%20Vulnerabilidades-059669?style=for-the-badge&logo=dependabot&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
 [![Accesibilidad](https://img.shields.io/badge/Contrast-WCAG%202.2%20AA-0284c7?style=for-the-badge&logo=accessibility&logoColor=white)](#identidad-visual-y-uxui)
 [![Windows Zero Deps](https://img.shields.io/badge/Windows%20x64-Zero%20Dependencies-10b981?style=for-the-badge&logo=windows11&logoColor=white)](#-distribución-y-empaquetado-windows-debug-portable-y-setup)
@@ -41,7 +41,7 @@
 
 ## Descargas Directas Oficiales — v1.2.2 (Windows x64)
 
-Haz clic directo en cualquiera de los paquetes oficiales para descargar el ejecutable o instalador sin pasos previos:
+Haz clic directamente en cualquiera de los paquetes oficiales para descargar el ejecutable o el instalador sin pasos previos:
 
 [![Descargar Setup EXE](https://img.shields.io/badge/Descargar%20Setup%20(.exe)-Zero%20Dependencies-025e87?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe)
 [![Descargar Portable ZIP](https://img.shields.io/badge/Descargar%20Portable%20(.zip)-Zero%20Dependencies-1684a5?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip)
@@ -52,10 +52,25 @@ Haz clic directo en cualquiera de los paquetes oficiales para descargar el ejecu
 |---|---|---|---|
 | **Setup Zero Dependencies (`.exe`)** | Instalador nativo .NET 4 x64 con interfaz gráfica Cambiaso, soporte silencioso `/S --dir=<ruta>`, registro de desinstalación y actualización preservando `data/`. | Ninguno | [`ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe) |
 | **Portable Zero Dependencies (`.zip`)** | Ejecutar `ControlProCambiaso.exe` directamente desde cualquier carpeta con persistencia automática en `data\pglite` y logs en `logs\`. | Ninguno | [`ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip) |
-| **Distribución Debug (`.zip`)** | Build compilado ESM con `.js.map`, fuentes `server/src`, migraciones `0000..0005`, SPA compilada e `Iniciar_Debug.ps1`. | Node.js `>= 22` | [`ControlProCambiaso_v1.2.2_DEBUG.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_DEBUG.zip) |
+| **Distribución Debug (`.zip`)** | Build compilado ESM con `.js.map`, fuentes `server/src`, migraciones `0000..0006`, SPA compilada e `Iniciar_Debug.ps1`. | Node.js `>= 22` | [`ControlProCambiaso_v1.2.2_DEBUG.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_DEBUG.zip) |
 | **`checksums_sha256.txt`** | Hash SHA-256 de todos los artefactos oficiales generados por CI y validados en entorno limpio. | — | [`checksums_sha256.txt`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/checksums_sha256.txt) |
 
 > **Nota sobre GitHub:** Los archivos descargables están publicados en [**GitHub Releases → Assets (`v1.2.2 Latest`)**](https://github.com/barriagada666-collab/ControlProCambiaso/releases/tag/v1.2.2) y en los botones superiores. El panel lateral **Packages** corresponde únicamente a registros Docker/npm y no se utiliza para instaladores Windows.
+
+---
+
+## Control de Asistencia e Inasistencia en Planta
+
+<div align="center">
+  <img src="./src/assets/branding/control-asistencia-planta.png" alt="Control de asistencia e inasistencia en planta — División Mantención Industrial, Placilla, Valparaíso" width="320" />
+  <p><em>Control de asistencia e inasistencia en planta · División Mantención Industrial · Placilla, Valparaíso</em></p>
+</div>
+
+- **Asistencia en planta:** marcación diaria por trabajador con los códigos oficiales `P` (presente), `AT` (atraso), `PP` (retiro anticipado o permiso) y `PC` (pacto compensatorio).
+- **Inasistencia:** `AS` (ausente sin aviso) y `AC` (ausente con aviso); `LIC` (licencia médica) y `VAC` (vacaciones) se registran como ausencia justificada, mientras que `PE` (permiso especial) y `LIB` (libre programado) no suman inasistencia.
+- **Estado del trabajador:** solo los trabajadores activos aparecen en los selectores de marcación, asignaciones, importaciones y reportes operativos. Al desactivar un trabajador se conservan sus registros históricos, y al reactivarlo vuelve a estar disponible de inmediato.
+- **Trazabilidad:** cada cambio de asistencia queda en el historial con usuario, fecha, hora y origen; las importaciones quedan auditadas y pueden revertirse por lote.
+- **Salidas:** calendario mensual, carta Gantt, informes por sección y exportaciones **CSV / XLSX / PDF A4 apaisado**.
 
 ---
 
@@ -64,7 +79,7 @@ Haz clic directo en cualquiera de los paquetes oficiales para descargar el ejecu
 - Paleta corporativa oficial **Cambiaso 1875**: Azul Naval (`#082840`), Azul Petrol (`#025E87`), Cyan Industrial (`#1684A5`) y Dorado Corporativo (`#C8A878`).
 - Tema **Claro y Oscuro** con cambio atómico sin parpadeos y contraste legible **WCAG AA**.
 - Separadores difuminados (`.divider-fade`, `.divider-fade-v`) y tarjetas `.surface-card` consistentes en todos los módulos.
-- Íconos corporativos de alta resolución (`256×256 px` ICO para Windows Explorer/Setup, SVG vectorial y `180×180 px` Apple Touch Icon en `public/`).
+- Iconos corporativos de alta resolución (`256×256 px` ICO para Windows Explorer/Setup, SVG vectorial y `180×180 px` Apple Touch Icon en `public/`).
 
 ---
 
@@ -75,9 +90,9 @@ Haz clic directo en cualquiera de los paquetes oficiales para descargar el ejecu
   - **7 módulos integrados:**
     1. **Inicio (Dashboard):** KPIs ejecutivos por sección, dotación activa/total, mes con más ausencias, **Evolución Mensual y Anual**, **Distribución por Tipo de Novedad**, rankings de ausentismo, atrasos y licencias médicas.
     2. **Calendario & Carta Gantt:** Vista mensual por sección/turno/jornada, validaciones horarias de atrasos (`AT`), salidas anticipadas (`PP`), pactos compensatorios (`PC`) y turnos que cruzan medianoche, edición masiva por checkboxes con vista previa y descargas **CSV / XLSX / PDF A4 apaisado**.
-    3. **Trabajadores:** Directorio y tarjetas, fichas individuales, asignación histórica de turnos y secciones, vista tabla responsiva y edición CRUD masiva por checkboxes con confirmación previa.
-    4. **Importación IA:** Pegado directo de correos Outlook y matrices TSV pegadas desde Excel (Extrusión/Sellado), archivos `.xlsx`, `.xls`, `.csv`, `.pdf`, `.docx`, `.doc`, `.txt`, `.eml`, `.msg`, pipeline híbrido CSV + **SubQ Savant 1.4**, cancelación en vivo (`AbortSignal`), minimización de PII (`AMB_*`), previsualización editable por lotes y rollback transaccional.
-    5. **Informes:** Filtros combinables en tiempo real, gráficos donut y comparativas, navegación drill-down y exportación **XLSX multi-hoja (con fórmulas `SUM`/`IF`) / CSV / PDF**.
+    3. **Trabajadores:** Directorio y tarjetas, fichas individuales, asignación histórica de turnos y secciones, vista tabla responsiva, edición CRUD masiva por checkboxes con confirmación previa, activación/desactivación individual y masiva, y eliminación controlada (lógica o definitiva) con vista previa de dependencias, respaldo previo, transacción y auditoría.
+    4. **Importación IA:** Pegado directo de correos Outlook y matrices TSV pegadas desde Excel (Extrusión/Sellado), archivos `.xlsx`, `.xls`, `.csv`, `.pdf`, `.docx`, `.doc`, `.txt`, `.eml`, `.msg`, pipeline híbrido CSV + **SubQ Savant 1.4**, detección del origen por hoja o estructura, clasificación de coincidencias por RUT y nombre completo contra la base de datos, revisión con checkbox para asociar, reactivar, crear o excluir registros, cancelación en vivo (`AbortSignal`), minimización de PII (`AMB_*`), previsualización editable por lotes y rollback transaccional.
+    5. **Informes:** Filtros combinables en tiempo real, gráficos donut y comparativas, navegación drill-down y exportación **XLSX con múltiples hojas** (con fórmulas `SUM`/`IF`) / CSV / PDF.
     6. **Mantenedores:** Secciones con color único, matriz semanal de jornadas (`Mañana`, `Tarde`, `Noche`), turnos rotativos oficiales (`Turno A`, `Turno B`, `Turno C`, `Turno D` — `TOD` bloqueado), feriados de Chile y catálogo central de novedades.
     7. **Administración:** Configuración cifrada `AES-256-GCM` de **SubQ Savant 1.4**, usuarios/roles/permisos, parámetros globales, respaldos JSON y tabla de auditoría inmutable (`configuration_audit_logs`, incluyendo registro de exportaciones **XLSX / CSV / PDF**).
 - **Backend (`server/`):** Fastify 5 + TypeScript ESM (`NodeNext`) + Drizzle ORM + PostgreSQL / PGlite embebido.
@@ -137,13 +152,13 @@ Para producción con PostgreSQL externo, revisar [server/README.md](server/READM
 ## Verificación integral y pruebas automatizadas
 
 ```powershell
-# Backend (tsc --noEmit, Vitest 39 pruebas, tsc -p tsconfig.build.json)
+# Backend (tsc --noEmit, Vitest 45 pruebas, tsc -p tsconfig.build.json)
 Push-Location server
 npm run check
 npm audit --omit=dev --audit-level=moderate
 Pop-Location
 
-# Frontend (tsc --noEmit, Vitest 105 pruebas, Vite build)
+# Frontend (tsc --noEmit, Vitest 108 pruebas, Vite build)
 npm run check
 npm audit --omit=dev --audit-level=moderate
 ```
@@ -170,10 +185,10 @@ Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQ
 
 ```text
 .
-├── index.html & index.tsx    Entrada web, favicons multi-resolución y captura global de errores
-├── public/                   Favicon vectorial (.svg), ICO multi-tamaño (16..256px) y apple-touch-icon
+├── index.html & index.tsx    Entrada web, favicons multirresolución y captura global de errores
+├── public/                   Favicon vectorial (.svg), ICO de múltiples tamaños (16..256px) y apple-touch-icon
 ├── src/                      Frontend modular (assets/branding, context, domain, features, services, utils)
-├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0005, SubQ 1.4 y standalone.ts
+├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0006, SubQ 1.4 y standalone.ts
 ├── packaging/                Fuentes C# nativas (.NET 4 x64), wizard_banner HiDPI y cambiaso.ico 256px
 ├── scripts/                  Empaquetador reproducible y verificador en entorno limpio Windows
 ├── .github/workflows/        Pipeline CI/CD y publicación automática de Releases en main y tags v*
