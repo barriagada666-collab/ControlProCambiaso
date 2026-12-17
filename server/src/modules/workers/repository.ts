@@ -110,7 +110,7 @@ export const setWorkerActive = async (db: DbExecutor, id: string, active: boolea
 export const bulkUpdateWorkers = async (
   db: DbExecutor,
   ids: string[],
-  patch: Partial<Pick<NewWorkerRow, 'section' | 'department' | 'shift' | 'active'>>
+  patch: Partial<Pick<NewWorkerRow, 'section' | 'department' | 'shift' | 'scheduleCode' | 'rotatingShiftCode' | 'active'>>
 ): Promise<WorkerRow[]> => {
   if (ids.length === 0) return [];
   return db

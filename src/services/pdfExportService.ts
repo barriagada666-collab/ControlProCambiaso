@@ -1,5 +1,6 @@
 import { Worker, AttendanceData } from '../types/domain';
-import { STATUS_CONFIG, APP_CONFIG } from '../config/appConfig';
+import { APP_CONFIG } from '../config/appConfig';
+import { classifyAttendanceRecord } from '../domain/attendanceCatalog';
 import { formatDateKey, isHoliday } from '../utils/dateUtils';
 
 export const generatePDFReport = async (
@@ -61,8 +62,8 @@ export const generatePDFReport = async (
         let statusLabel = 'Sin Registro';
         
         if (record) {
-            const conf = STATUS_CONFIG[record.status];
-            statusLabel = conf ? conf.label : record.status;
+            const cls = classifyAttendanceRecord(record);
+            statusLabel = `${cls.shortCode} · ${cls.name}`;
         } else if (isDayHoliday) {
             statusLabel = 'Feriado';
         }
@@ -98,10 +99,11 @@ export const generatePDFReport = async (
         didParseCell: function(data: any) {
             // Colorear estados
             if (data.section === 'body' && data.column.index === 3) {
-                const text = data.cell.raw;
-                if (text === 'Ausente') data.cell.styles.textColor = [220, 38, 38];
-                else if (text === 'Presente') data.cell.styles.textColor = [5, 150, 105];
-                else if (text === 'Atraso') data.cell.styles.textColor = [217, 119, 6];
+                const text = String(data.cell.raw ?? '');
+                if (text.startsWith('AS') || text.startsWith('AC') || text === 'Ausente') data.cell.styles.textColor = [220, 38, 38];
+                else if (text.startsWith('P ')) data.cell.styles.textColor = [5, 150, 105];
+                else if (text.startsWith('AT') || text === 'Atraso') data.cell.styles.textColor = [217, 119, 6];
+                else if (text.startsWith('LIB')) data.cell.styles.textColor = [13, 148, 136];
                 else if (text === 'Feriado') data.cell.styles.textColor = [147, 51, 234];
             }
         }
@@ -130,6 +132,9 @@ export interface GerencialPdfInput {
         workerRut: string;
         workerName: string;
         section: string;
+        code?: string;
+        category?: string;
+        scheduleLabel?: string;
         typeName: string;
         reason: string;
         comment: string;
@@ -171,20 +176,23 @@ export const generateGerencialPdfReport = async (input: GerencialPdfInput): Prom
 
     autoTable(doc, {
         startY: 47,
-        head: [['Fecha', 'RUT', 'Trabajador', 'Sección', 'Novedad', 'Motivo', 'Observaciones', 'Responsable']],
+        head: [['Fecha', 'RUT', 'Trabajador', 'Sección', 'Jornada', 'Cód.', 'Novedad', 'Categoría', 'Motivo', 'Observaciones', 'Resp.']],
         body: input.rows.slice(0, 1500).map(r => [
             r.dateKey,
             r.workerRut,
             r.workerName,
             r.section,
+            r.scheduleLabel || '-',
+            r.code || '-',
             r.typeName,
+            r.category || '-',
             r.reason || '-',
             r.comment || '-',
             r.updatedBy || '-',
         ]),
         theme: 'grid',
         headStyles: { fillColor: [2, 94, 135], textColor: 255, fontStyle: 'bold' },
-        styles: { fontSize: 8, cellPadding: 2.2 },
+        styles: { fontSize: 7.5, cellPadding: 2 },
     });
 
     const pageCount = doc.getNumberOfPages();

@@ -68,6 +68,8 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
         hireDate: String(w.hireDate).slice(0, 10),
         active: w.active,
         shift: w.shift,
+        scheduleCode: w.scheduleCode,
+        rotatingShiftCode: w.rotatingShiftCode,
       })),
       attendance: attendanceRows.map(a => ({
         workerRut: rutById.get(a.workerId) ?? '',

@@ -67,7 +67,20 @@ describe('statsUtils', () => {
     const result = calculateDailyOverview(workers, attendance, '2026-12-14');
     expect(result.stats.presentCount).toBe(1);
     expect(result.stats.lateCount).toBe(1);
-    expect(result.criticalWorkers[0]?.statusLabel).toBe('Atraso');
+    expect(result.criticalWorkers[0]?.statusLabel).toBe('Atrasado');
+  });
+
+  it('excluye LIB, PE, VAC, LIC y PC del conteo de inasistencias', () => {
+    const attendance: AttendanceData = {
+      '1': { '2026-12-14': { dateKey: '2026-12-14', status: AttendanceStatus.LIB, typeCode: 'LIB', updatedAt: 1 } },
+      '2': { '2026-12-14': { dateKey: '2026-12-14', status: AttendanceStatus.PERMIT, typeCode: 'PE', updatedAt: 1 } },
+      '3': { '2026-12-14': { dateKey: '2026-12-14', status: AttendanceStatus.PC, typeCode: 'PC', updatedAt: 1 } },
+    };
+    const result = calculateDailyOverview(workers, attendance, '2026-12-14');
+    expect(result.stats.absentCount).toBe(0);
+    expect(result.unjustifiedAbsentCount).toBe(0);
+    expect(result.restCount).toBe(1);
+    expect(result.stats.workersOnLeave).toBe(1);
   });
 
   it('ordena los atrasos del mes actual', () => {

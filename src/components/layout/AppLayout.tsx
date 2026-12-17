@@ -62,7 +62,7 @@ export const AppLayout: React.FC<React.PropsWithChildren<AppLayoutProps>> = ({ c
         </div>
       )}
 
-      <div className="flex-1 flex flex-col h-screen overflow-hidden relative w-full">
+      <div className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden relative w-full">
         <TopBar
           breadcrumbs={breadcrumbs}
           user={user}

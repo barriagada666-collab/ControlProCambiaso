@@ -76,7 +76,7 @@ export const AdminView: React.FC = () => {
   const [minThreshold, setMinThreshold] = useState(Math.round(systemParams.minAttendanceThreshold * 100));
   const [maxConsec, setMaxConsec] = useState(systemParams.maxConsecutiveAbsences);
   const [workingDays, setWorkingDays] = useState<number[]>(systemParams.workingDays);
-  const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde'>(systemParams.defaultShift);
+  const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde' | 'Noche'>(systemParams.defaultShift);
   const [permsDraft, setPermsDraft] = useState(rolePermissions);
 
   // --- Estado Respaldo ---
@@ -95,6 +95,13 @@ export const AdminView: React.FC = () => {
   useEffect(() => {
     setPermsDraft(rolePermissions);
   }, [rolePermissions]);
+
+  useEffect(() => {
+    setMinThreshold(Math.round(systemParams.minAttendanceThreshold * 100));
+    setMaxConsec(systemParams.maxConsecutiveAbsences);
+    setWorkingDays(systemParams.workingDays);
+    setDefaultShift(systemParams.defaultShift);
+  }, [systemParams]);
 
   if (user?.role !== UserRole.ADMIN) {
     return (
@@ -195,7 +202,7 @@ export const AdminView: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <div>
         <h2 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -226,7 +233,7 @@ export const AdminView: React.FC = () => {
               if (t.id === 'audit') void refreshAdminAudit();
               if (t.id === 'ai') void refreshAiConfig();
             }}
-            className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${
+            className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all whitespace-nowrap ${
               tab === t.id
                 ? 'bg-indigo-600 text-white shadow-sm'
                 : 'text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700'
@@ -271,10 +278,12 @@ export const AdminView: React.FC = () => {
                     id="subq-model-select"
                     value={modelInput}
                     onChange={e => setModelInput(e.target.value)}
-                    className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+                    className="w-full h-[50px] px-3.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold outline-none focus:border-indigo-500"
                   >
-                    <option value="subq-savant-1.4">subq-savant-1.4 (Recomendado)</option>
+                    <option value="subq-savant-1.4">subq-savant-1.4 (Razonamiento estándar)</option>
                     <option value="subq-savant-latest">subq-savant-latest</option>
+                    <option value="subq-snap-1.3">subq-snap-1.3 (Alta velocidad estructurada)</option>
+                    <option value="subq-snap-latest">subq-snap-latest</option>
                   </select>
                 </div>
                 <Input
@@ -323,13 +332,15 @@ export const AdminView: React.FC = () => {
                 Habilitar análisis con SubQ Savant 1.4 en el Importador Inteligente
               </label>
 
-              <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 dark:border-gray-700">
-                <Button type="submit" isLoading={savingAi} disabled={backendMode !== 'api'}>
-                  {aiConfig?.hasApiKey ? 'Guardar / Reemplazar configuración' : 'Guardar configuración'}
+              <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-100 dark:border-gray-700">
+                <Button type="submit" size="sm" className="whitespace-nowrap" isLoading={savingAi} disabled={backendMode !== 'api'}>
+                  {aiConfig?.hasApiKey ? 'Guardar configuración' : 'Guardar clave'}
                 </Button>
                 <Button
                   type="button"
+                  size="sm"
                   variant="soft"
+                  className="whitespace-nowrap"
                   isLoading={testingAi}
                   disabled={backendMode !== 'api' || (!apiKeyInput.trim() && !aiConfig?.hasApiKey)}
                   onClick={() => void handleTestAi()}
@@ -338,7 +349,9 @@ export const AdminView: React.FC = () => {
                 </Button>
                 <Button
                   type="button"
+                  size="sm"
                   variant="secondary"
+                  className="whitespace-nowrap"
                   disabled={backendMode !== 'api'}
                   onClick={() => void refreshAiConfig().then(() => showToast('Estado SubQ actualizado', 'success'))}
                 >
@@ -347,7 +360,9 @@ export const AdminView: React.FC = () => {
                 {aiConfig?.hasApiKey && (
                   <Button
                     type="button"
+                    size="sm"
                     variant="danger"
+                    className="whitespace-nowrap sm:ml-auto"
                     disabled={backendMode !== 'api'}
                     onClick={() => setConfirmDeleteAi(true)}
                   >
@@ -573,14 +588,15 @@ export const AdminView: React.FC = () => {
               onChange={e => setMaxConsec(Number(e.target.value))}
             />
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Turno predeterminado</label>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Jornada predeterminada</label>
               <select
                 value={defaultShift}
-                onChange={e => setDefaultShift(e.target.value as 'Mañana' | 'Tarde')}
+                onChange={e => setDefaultShift(e.target.value as 'Mañana' | 'Tarde' | 'Noche')}
                 className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
               >
                 <option value="Mañana">Mañana</option>
                 <option value="Tarde">Tarde</option>
+                <option value="Noche">Noche</option>
               </select>
             </div>
           </div>

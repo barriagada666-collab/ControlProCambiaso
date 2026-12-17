@@ -2,9 +2,18 @@ import {
   AttendanceCatalogItem,
   AttendanceData,
   AttendanceStatus,
+  PlanningBootstrapPayload,
+  RotatingShiftCode,
   Worker,
+  WorkScheduleCode,
 } from '../../types/domain';
+import {
+  classifyAttendanceRecord,
+  type OfficialAttendanceCode,
+} from '../../domain/attendanceCatalog';
+import { getOfficialHolidayInfo } from '../../utils/holidaysUtils';
 import { cleanRut } from '../../utils/rutUtils';
+import { resolveWorkerDaySchedule, SCHEDULE_LABELS } from '../../utils/scheduleEngine';
 
 export interface ReportFilters {
   year: string; // 'ALL' | '2026'
@@ -16,6 +25,9 @@ export interface ReportFilters {
   rutQuery: string;
   section: string;
   department: string;
+  scheduleCode: '' | WorkScheduleCode;
+  shiftCode: '' | 'NONE' | RotatingShiftCode;
+  holidayOnly: 'ALL' | 'HOLIDAY_ONLY' | 'NON_HOLIDAY';
   typeCode: string;
   baseStatus: string;
   justified: 'ALL' | 'JUSTIFIED' | 'UNJUSTIFIED';
@@ -32,6 +44,9 @@ export const DEFAULT_REPORT_FILTERS: ReportFilters = {
   rutQuery: '',
   section: '',
   department: '',
+  scheduleCode: '',
+  shiftCode: '',
+  holidayOnly: 'ALL',
   typeCode: '',
   baseStatus: '',
   justified: 'ALL',
@@ -45,13 +60,27 @@ export interface ReportDetailRow {
   workerActive: boolean;
   section: string;
   department: string;
+  scheduleCode: WorkScheduleCode;
+  scheduleLabel: string;
+  rotatingShiftCode: RotatingShiftCode | null;
   dateKey: string;
   status: AttendanceStatus;
   typeCode: string;
+  officialCode: string;
+  category: string;
   typeName: string;
   shortCode: string;
   color: string;
   countsAsAbsence: boolean;
+  isRest: boolean;
+  isSpecialPermit: boolean;
+  isCompensatoryAgreement: boolean;
+  isAttendance: boolean;
+  isHoliday: boolean;
+  holidayName: string;
+  scheduledHours: number;
+  workedHours: number;
+  lateMinutes: number;
   isJustified: boolean;
   reason: string;
   comment: string;
@@ -107,23 +136,44 @@ export interface WorkerAbsenceRank {
   totalRecords: number;
 }
 
+export interface DistributionBucketPoint {
+  key: string;
+  label: string;
+  count: number;
+  absences: number;
+  hoursScheduled: number;
+}
+
 export interface ReportAnalytics {
   totalWorkers: number;
   activeWorkers: number;
   totalRecords: number;
+  evaluableRecords: number;
   totalAttendances: number;
+  totalPresentNormal: number;
+  totalPresentEarlyExit: number;
   totalAbsences: number;
+  totalAbsencesUnnotified: number;
+  totalAbsencesNotified: number;
+  totalRestLib: number;
   attendanceRate: number;
   absenceRate: number;
   totalLicenses: number;
   totalPermits: number;
   totalVacations: number;
   totalLates: number;
+  totalLateMinutes: number;
+  totalCompensatory: number;
+  totalHolidayWork: number;
+  totalScheduledHours: number;
+  totalWorkedHours: number;
   trendVariation: number | null;
   rows: ReportDetailRow[];
   monthlyEvolution: MonthlyPoint[];
   sectionComparison: SectionComparisonPoint[];
   distributionByType: TypeDistributionPoint[];
+  distributionBySchedule: DistributionBucketPoint[];
+  distributionByShift: DistributionBucketPoint[];
   topAbsentWorkers: WorkerAbsenceRank[];
   topAbsentSections: SectionComparisonPoint[];
 }
@@ -132,12 +182,24 @@ const norm = (val: string): string =>
   val.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
 const isRecordJustified = (
+  code: string,
   status: AttendanceStatus,
   reason?: string,
   comment?: string,
   documentRef?: string
 ): boolean => {
-  if (status === AttendanceStatus.LICENSE || status === AttendanceStatus.VACATION || status === AttendanceStatus.PERMIT) {
+  if (
+    code === 'LIC' ||
+    code === 'VAC' ||
+    code === 'PE' ||
+    code === 'LIB' ||
+    code === 'PC' ||
+    status === AttendanceStatus.LICENSE ||
+    status === AttendanceStatus.VACATION ||
+    status === AttendanceStatus.PERMIT ||
+    status === AttendanceStatus.LIB ||
+    status === AttendanceStatus.PC
+  ) {
     return true;
   }
   return Boolean(reason?.trim() || comment?.trim() || documentRef?.trim());
@@ -147,14 +209,15 @@ export const computeReportAnalytics = (
   workers: Worker[],
   attendance: AttendanceData,
   catalog: AttendanceCatalogItem[],
-  filters: ReportFilters
+  filters: ReportFilters,
+  planning?: Partial<PlanningBootstrapPayload> | null,
+  options: { viewerRedaction?: boolean } = {}
 ): ReportAnalytics => {
-  const catalogByCode = new Map(catalog.map(c => [c.code, c]));
   const cleanRutFilter = cleanRut(filters.rutQuery);
   const rutSub = filters.rutQuery.trim().toLowerCase();
   const updatedBySub = norm(filters.updatedByQuery);
 
-  // Trabajadores que cumplen filtro estructural (worker/rut/section/department)
+  // Trabajadores que cumplen filtro estructural (worker/rut/section/department/jornada/turno)
   const matchingWorkers = workers.filter(w => {
     if (filters.workerId && w.id !== filters.workerId) return false;
     if (rutSub) {
@@ -164,6 +227,12 @@ export const computeReportAnalytics = (
     }
     if (filters.section && w.section !== filters.section) return false;
     if (filters.department && (w.department || 'Sin departamento') !== filters.department) return false;
+    if (filters.scheduleCode) {
+      const wSched: WorkScheduleCode = w.scheduleCode ?? (w.shift === 'Noche' ? 'NOCHE' : w.shift === 'Tarde' ? 'TARDE' : 'MANANA');
+      if (wSched !== filters.scheduleCode) return false;
+    }
+    if (filters.shiftCode === 'NONE' && w.rotatingShiftCode) return false;
+    if (filters.shiftCode && filters.shiftCode !== 'NONE' && w.rotatingShiftCode !== filters.shiftCode) return false;
     return true;
   });
 
@@ -182,23 +251,34 @@ export const computeReportAnalytics = (
       if (filters.fromDate && dateKey < filters.fromDate) continue;
       if (filters.toDate && dateKey > filters.toDate) continue;
 
-      const resolvedCode = rec.typeCode
-        ?? (rec.status === AttendanceStatus.ABSENT && rec.comment?.trim() ? 'ABSENT_JUSTIFIED' : rec.status);
-      const cat = catalogByCode.get(resolvedCode) ?? catalogByCode.get(rec.status);
+      const cls = classifyAttendanceRecord(rec, catalog);
       const effectiveSection = rec.section?.trim() || w.section;
+      const daySched = resolveWorkerDaySchedule(w, dateKey, planning);
+      const effectiveSchedule: WorkScheduleCode = rec.scheduleCode ?? daySched.effectiveSchedule;
+      const effectiveShift: RotatingShiftCode | null = rec.rotatingShiftCode !== undefined ? rec.rotatingShiftCode : daySched.effectiveShift;
+      const holidayInfo = daySched.holiday ?? getOfficialHolidayInfo(dateKey, planning?.holidays);
+      const isHolidayDay = Boolean(holidayInfo);
 
       if (filters.section && effectiveSection !== filters.section) continue;
-      if (filters.typeCode && resolvedCode !== filters.typeCode) continue;
-      if (filters.baseStatus && rec.status !== filters.baseStatus) continue;
+      if (filters.scheduleCode && effectiveSchedule !== filters.scheduleCode) continue;
+      if (filters.shiftCode === 'NONE' && effectiveShift) continue;
+      if (filters.shiftCode && filters.shiftCode !== 'NONE' && effectiveShift !== filters.shiftCode) continue;
+      if (filters.holidayOnly === 'HOLIDAY_ONLY' && !isHolidayDay) continue;
+      if (filters.holidayOnly === 'NON_HOLIDAY' && isHolidayDay) continue;
+      if (filters.typeCode && cls.code !== filters.typeCode && rec.typeCode !== filters.typeCode) continue;
+      if (filters.baseStatus && cls.baseStatus !== filters.baseStatus && rec.status !== filters.baseStatus) continue;
 
-      const justified = isRecordJustified(rec.status, rec.reason, rec.comment, rec.documentRef);
+      const justified = isRecordJustified(cls.code, rec.status, rec.reason, rec.comment, rec.documentRef);
       if (filters.justified === 'JUSTIFIED' && !justified) continue;
       if (filters.justified === 'UNJUSTIFIED' && justified) continue;
 
       const actor = rec.updatedBy ?? '';
       if (updatedBySub && !norm(actor).includes(updatedBySub)) continue;
 
-      const countsAsAbsence = cat ? cat.countsAsAbsence : rec.status === AttendanceStatus.ABSENT;
+      const redactMedical = Boolean(options.viewerRedaction && cls.code === 'LIC');
+      const scheduledHours = rec.scheduledHours ?? (cls.isRest ? 0 : daySched.scheduledHours);
+      const workedHours = rec.workedHours ?? (cls.isAttendance ? scheduledHours : 0);
+
       rows.push({
         workerId: w.id,
         workerName: w.name,
@@ -206,17 +286,31 @@ export const computeReportAnalytics = (
         workerActive: w.active,
         section: effectiveSection,
         department: w.department || '',
+        scheduleCode: effectiveSchedule,
+        scheduleLabel: SCHEDULE_LABELS[effectiveSchedule],
+        rotatingShiftCode: effectiveShift,
         dateKey,
-        status: rec.status,
-        typeCode: resolvedCode,
-        typeName: cat?.name ?? rec.status,
-        shortCode: cat?.shortCode ?? rec.status.slice(0, 3),
-        color: cat?.color ?? '#64748b',
-        countsAsAbsence,
+        status: cls.baseStatus,
+        typeCode: cls.code,
+        officialCode: cls.code as OfficialAttendanceCode | string,
+        category: cls.category,
+        typeName: cls.name,
+        shortCode: cls.shortCode,
+        color: cls.color,
+        countsAsAbsence: cls.countsAsAbsence,
+        isRest: cls.isRest,
+        isSpecialPermit: cls.isSpecialPermit,
+        isCompensatoryAgreement: cls.isCompensatoryAgreement,
+        isAttendance: cls.isAttendance,
+        isHoliday: isHolidayDay,
+        holidayName: holidayInfo?.name ?? '',
+        scheduledHours,
+        workedHours,
+        lateMinutes: rec.lateMinutes ?? 0,
         isJustified: justified,
-        reason: rec.reason ?? '',
-        comment: rec.comment ?? '',
-        documentRef: rec.documentRef ?? '',
+        reason: redactMedical ? 'Detalle médico reservado' : (rec.reason ?? ''),
+        comment: redactMedical ? 'Información médica restringida' : (rec.comment ?? ''),
+        documentRef: redactMedical ? '' : (rec.documentRef ?? ''),
         updatedBy: actor,
       });
     }
@@ -225,59 +319,104 @@ export const computeReportAnalytics = (
   rows.sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.workerName.localeCompare(b.workerName, 'es'));
 
   let totalAttendances = 0;
+  let totalPresentNormal = 0;
+  let totalPresentEarlyExit = 0;
   let totalAbsences = 0;
+  let totalAbsencesUnnotified = 0;
+  let totalAbsencesNotified = 0;
+  let totalRestLib = 0;
   let totalLicenses = 0;
   let totalPermits = 0;
   let totalVacations = 0;
   let totalLates = 0;
+  let totalLateMinutes = 0;
+  let totalCompensatory = 0;
+  let totalHolidayWork = 0;
+  let totalScheduledHours = 0;
+  let totalWorkedHours = 0;
 
-  const monthMap = new Map<string, { present: number; absences: number; lates: number; licenses: number; permits: number; vacations: number; total: number }>();
-  const sectionMap = new Map<string, { present: number; absences: number; lates: number; licenses: number; permits: number; vacations: number; total: number; workerIds: Set<string> }>();
+  const monthMap = new Map<string, { present: number; absences: number; lates: number; licenses: number; permits: number; vacations: number; evaluable: number; total: number }>();
+  const sectionMap = new Map<string, { present: number; absences: number; lates: number; licenses: number; permits: number; vacations: number; evaluable: number; total: number; workerIds: Set<string> }>();
   const typeMap = new Map<string, { code: string; name: string; shortCode: string; color: string; count: number }>();
+  const schedMap = new Map<string, DistributionBucketPoint>();
+  const shiftMap = new Map<string, DistributionBucketPoint>();
   const workerRankMap = new Map<string, WorkerAbsenceRank>();
 
   for (const w of matchingWorkers) {
     const secKey = w.section || 'Sin sección';
     if (!sectionMap.has(secKey)) {
-      sectionMap.set(secKey, { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, total: 0, workerIds: new Set() });
+      sectionMap.set(secKey, { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, evaluable: 0, total: 0, workerIds: new Set() });
     }
     sectionMap.get(secKey)!.workerIds.add(w.id);
   }
 
   for (const r of rows) {
-    const isPresent = !r.countsAsAbsence && (r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.LATE);
-    if (isPresent) totalAttendances++;
-    if (r.countsAsAbsence || r.status === AttendanceStatus.ABSENT) totalAbsences++;
-    if (r.status === AttendanceStatus.LATE) totalLates++;
-    if (r.status === AttendanceStatus.LICENSE) totalLicenses++;
-    if (r.status === AttendanceStatus.PERMIT) totalPermits++;
-    if (r.status === AttendanceStatus.VACATION) totalVacations++;
+    const isEvaluable = !r.isRest && !r.isCompensatoryAgreement;
+    if (r.isAttendance) {
+      totalAttendances++;
+      if (r.typeCode === 'PP') totalPresentEarlyExit++;
+      else if (r.typeCode === 'P') totalPresentNormal++;
+      if (r.isHoliday) totalHolidayWork++;
+    }
+    if (r.countsAsAbsence) {
+      totalAbsences++;
+      if (r.typeCode === 'AS') totalAbsencesUnnotified++;
+      else if (r.typeCode === 'AC') totalAbsencesNotified++;
+    }
+    if (r.isRest) totalRestLib++;
+    if (r.typeCode === 'AT' || r.status === AttendanceStatus.LATE) {
+      totalLates++;
+      totalLateMinutes += r.lateMinutes;
+    }
+    if (r.typeCode === 'LIC' || r.status === AttendanceStatus.LICENSE) totalLicenses++;
+    if (r.isSpecialPermit) totalPermits++;
+    if (r.typeCode === 'VAC' || r.status === AttendanceStatus.VACATION) totalVacations++;
+    if (r.isCompensatoryAgreement) totalCompensatory++;
+
+    totalScheduledHours += r.scheduledHours;
+    totalWorkedHours += r.workedHours;
 
     const ym = r.dateKey.slice(0, 7);
-    const mp = monthMap.get(ym) ?? { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, total: 0 };
+    const mp = monthMap.get(ym) ?? { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, evaluable: 0, total: 0 };
     mp.total++;
-    if (isPresent) mp.present++;
-    if (r.countsAsAbsence || r.status === AttendanceStatus.ABSENT) mp.absences++;
-    if (r.status === AttendanceStatus.LATE) mp.lates++;
-    if (r.status === AttendanceStatus.LICENSE) mp.licenses++;
-    if (r.status === AttendanceStatus.PERMIT) mp.permits++;
-    if (r.status === AttendanceStatus.VACATION) mp.vacations++;
+    if (isEvaluable) mp.evaluable++;
+    if (r.isAttendance) mp.present++;
+    if (r.countsAsAbsence) mp.absences++;
+    if (r.typeCode === 'AT') mp.lates++;
+    if (r.typeCode === 'LIC') mp.licenses++;
+    if (r.isSpecialPermit) mp.permits++;
+    if (r.typeCode === 'VAC') mp.vacations++;
     monthMap.set(ym, mp);
 
-    const sp = sectionMap.get(r.section) ?? { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, total: 0, workerIds: new Set() };
+    const sp = sectionMap.get(r.section) ?? { present: 0, absences: 0, lates: 0, licenses: 0, permits: 0, vacations: 0, evaluable: 0, total: 0, workerIds: new Set() };
     sp.workerIds.add(r.workerId);
     sp.total++;
-    if (isPresent) sp.present++;
-    if (r.countsAsAbsence || r.status === AttendanceStatus.ABSENT) sp.absences++;
-    if (r.status === AttendanceStatus.LATE) sp.lates++;
-    if (r.status === AttendanceStatus.LICENSE) sp.licenses++;
-    if (r.status === AttendanceStatus.PERMIT) sp.permits++;
-    if (r.status === AttendanceStatus.VACATION) sp.vacations++;
+    if (isEvaluable) sp.evaluable++;
+    if (r.isAttendance) sp.present++;
+    if (r.countsAsAbsence) sp.absences++;
+    if (r.typeCode === 'AT') sp.lates++;
+    if (r.typeCode === 'LIC') sp.licenses++;
+    if (r.isSpecialPermit) sp.permits++;
+    if (r.typeCode === 'VAC') sp.vacations++;
     sectionMap.set(r.section, sp);
 
     const tp = typeMap.get(r.typeCode) ?? { code: r.typeCode, name: r.typeName, shortCode: r.shortCode, color: r.color, count: 0 };
     tp.count++;
     typeMap.set(r.typeCode, tp);
+
+    const sb = schedMap.get(r.scheduleCode) ?? { key: r.scheduleCode, label: r.scheduleLabel, count: 0, absences: 0, hoursScheduled: 0 };
+    sb.count++;
+    if (r.countsAsAbsence) sb.absences++;
+    sb.hoursScheduled = Math.round((sb.hoursScheduled + r.scheduledHours) * 100) / 100;
+    schedMap.set(r.scheduleCode, sb);
+
+    const shiftKey = r.rotatingShiftCode ?? 'NONE';
+    const shiftLabel = r.rotatingShiftCode ? `Turno ${r.rotatingShiftCode}` : 'Sin turno rotativo';
+    const shb = shiftMap.get(shiftKey) ?? { key: shiftKey, label: shiftLabel, count: 0, absences: 0, hoursScheduled: 0 };
+    shb.count++;
+    if (r.countsAsAbsence) shb.absences++;
+    shb.hoursScheduled = Math.round((shb.hoursScheduled + r.scheduledHours) * 100) / 100;
+    shiftMap.set(shiftKey, shb);
 
     const wr = workerRankMap.get(r.workerId) ?? {
       workerId: r.workerId,
@@ -290,21 +429,23 @@ export const computeReportAnalytics = (
       totalRecords: 0,
     };
     wr.totalRecords++;
-    if (r.countsAsAbsence || r.status === AttendanceStatus.ABSENT) wr.absences++;
-    if (r.status === AttendanceStatus.LATE) wr.lates++;
-    if (r.status === AttendanceStatus.LICENSE) wr.licenses++;
+    if (r.countsAsAbsence) wr.absences++;
+    if (r.typeCode === 'AT') wr.lates++;
+    if (r.typeCode === 'LIC') wr.licenses++;
     workerRankMap.set(r.workerId, wr);
   }
 
   const totalRecords = rows.length;
-  const attendanceRate = totalRecords > 0 ? Math.round((totalAttendances / totalRecords) * 100) : 0;
-  const absenceRate = totalRecords > 0 ? Math.round((totalAbsences / totalRecords) * 100) : 0;
+  const evaluableRecords = rows.filter(r => !r.isRest && !r.isCompensatoryAgreement).length;
+  // El denominador excluye días LIB y acuerdos PC para evitar tasas engañosas.
+  const attendanceRate = evaluableRecords > 0 ? Math.round((totalAttendances / evaluableRecords) * 100) : 0;
+  const absenceRate = evaluableRecords > 0 ? Math.round((totalAbsences / evaluableRecords) * 100) : 0;
 
   const sortedMonths = [...monthMap.entries()].sort(([a], [b]) => a.localeCompare(b));
   let prevRate: number | null = null;
   const monthlyEvolution: MonthlyPoint[] = sortedMonths.map(([month, m]) => {
-    const rate = m.total > 0 ? Math.round((m.present / m.total) * 100) : 0;
-    const absRate = m.total > 0 ? Math.round((m.absences / m.total) * 100) : 0;
+    const rate = m.evaluable > 0 ? Math.round((m.present / m.evaluable) * 100) : 0;
+    const absRate = m.evaluable > 0 ? Math.round((m.absences / m.evaluable) * 100) : 0;
     const deltaRate = prevRate === null ? null : rate - prevRate;
     prevRate = rate;
     return {
@@ -337,8 +478,8 @@ export const computeReportAnalytics = (
       licenses: s.licenses,
       permits: s.permits,
       vacations: s.vacations,
-      attendanceRate: s.total > 0 ? Math.round((s.present / s.total) * 100) : 0,
-      absenceRate: s.total > 0 ? Math.round((s.absences / s.total) * 100) : 0,
+      attendanceRate: s.evaluable > 0 ? Math.round((s.present / s.evaluable) * 100) : 0,
+      absenceRate: s.evaluable > 0 ? Math.round((s.absences / s.evaluable) * 100) : 0,
     }))
     .sort((a, b) => b.totalRecords - a.totalRecords || a.section.localeCompare(b.section, 'es'));
 
@@ -362,19 +503,32 @@ export const computeReportAnalytics = (
     totalWorkers: matchingWorkers.length,
     activeWorkers: matchingWorkers.filter(w => w.active).length,
     totalRecords,
+    evaluableRecords,
     totalAttendances,
+    totalPresentNormal,
+    totalPresentEarlyExit,
     totalAbsences,
+    totalAbsencesUnnotified,
+    totalAbsencesNotified,
+    totalRestLib,
     attendanceRate,
     absenceRate,
     totalLicenses,
     totalPermits,
     totalVacations,
     totalLates,
+    totalLateMinutes,
+    totalCompensatory,
+    totalHolidayWork,
+    totalScheduledHours: Math.round(totalScheduledHours * 100) / 100,
+    totalWorkedHours: Math.round(totalWorkedHours * 100) / 100,
     trendVariation,
     rows,
     monthlyEvolution,
     sectionComparison,
     distributionByType,
+    distributionBySchedule: [...schedMap.values()],
+    distributionByShift: [...shiftMap.values()].sort((a, b) => a.label.localeCompare(b.label)),
     topAbsentWorkers,
     topAbsentSections,
   };

@@ -10,7 +10,7 @@ import {
 } from './repository';
 import {
   bulkCreateWorkersSchema, bulkUpdateWorkersSchema, createWorkerSchema, listWorkersQuerySchema,
-  updateWorkerSchema, workerIdParamsSchema,
+  syncWorkerScheduleFields, updateWorkerSchema, workerIdParamsSchema,
 } from './schemas';
 
 export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
@@ -38,10 +38,17 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.post('/api/workers', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
     const input = createWorkerSchema.parse(request.body);
     const rut = formatRut(input.rut);
+    const synced = syncWorkerScheduleFields({ shift: input.shift, scheduleCode: input.scheduleCode });
     const worker = await db.transaction(async tx => {
       if (await findByRut(tx, rut)) throw conflict('Ya existe un trabajador con ese RUT.');
       const sectionName = await ensureSection(tx, input.section);
-      return createWorker(tx, { ...input, rut, section: sectionName });
+      return createWorker(tx, {
+        ...input,
+        ...synced,
+        rut,
+        section: sectionName,
+        rotatingShiftCode: (input.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? null,
+      });
     });
     return reply.code(201).send(worker);
   });
@@ -78,7 +85,12 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
           canonicalSection = await ensureSection(tx, item.section);
           sectionCache.set(sectionKey, canonicalSection);
         }
-        toInsert.push({ ...item, section: canonicalSection });
+        toInsert.push({
+          ...item,
+          ...syncWorkerScheduleFields({ shift: item.shift, scheduleCode: item.scheduleCode }),
+          rotatingShiftCode: (item.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? null,
+          section: canonicalSection,
+        });
       }
 
       const created = await createWorkersBulk(tx, toInsert);
@@ -96,14 +108,17 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
       const existing = await findWorkerById(tx, id);
       if (!existing) throw notFound('Trabajador no encontrado.');
 
-      const patch = { ...input };
-      if (patch.rut) {
+      const patch: Record<string, unknown> = {
+        ...input,
+        ...syncWorkerScheduleFields({ shift: input.shift, scheduleCode: input.scheduleCode }),
+      };
+      if (patch.rut && typeof patch.rut === 'string') {
         const rut = formatRut(patch.rut);
         const duplicate = await findByRut(tx, rut);
         if (duplicate && duplicate.id !== id) throw conflict('Ya existe un trabajador con ese RUT.');
         patch.rut = rut;
       }
-      if (patch.section) {
+      if (patch.section && typeof patch.section === 'string') {
         patch.section = await ensureSection(tx, patch.section);
       }
 
@@ -132,10 +147,20 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.patch('/api/workers/bulk', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
     const input = bulkUpdateWorkersSchema.parse(request.body);
     const updated = await db.transaction(async tx => {
-      const patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean } = {};
+      const patch: {
+        section?: string;
+        department?: string;
+        shift?: 'Mañana' | 'Tarde' | 'Noche';
+        scheduleCode?: 'MANANA' | 'TARDE' | 'NOCHE';
+        rotatingShiftCode?: 'A' | 'B' | 'C' | 'D' | null;
+        active?: boolean;
+      } = {};
       if (input.section !== undefined) patch.section = await ensureSection(tx, input.section);
       if (input.department !== undefined) patch.department = input.department;
-      if (input.shift !== undefined) patch.shift = input.shift;
+      Object.assign(patch, syncWorkerScheduleFields({ shift: input.shift, scheduleCode: input.scheduleCode }));
+      if (input.rotatingShiftCode !== undefined) {
+        patch.rotatingShiftCode = input.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null;
+      }
       if (input.active !== undefined) patch.active = input.active;
       return bulkUpdateWorkers(tx, input.ids, patch);
     });

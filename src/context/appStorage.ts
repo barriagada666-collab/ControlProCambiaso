@@ -48,7 +48,15 @@ const sanitizeWorker = (value: unknown): Worker | null => {
     hireDate,
     photo: typeof value.photo === 'string' && SAFE_IMAGE_DATA_URL.test(value.photo) ? value.photo : undefined,
     active: value.active !== false,
-    shift: value.shift === 'Tarde' ? 'Tarde' : 'Mañana',
+    shift: value.shift === 'Noche' ? 'Noche' : value.shift === 'Tarde' ? 'Tarde' : 'Mañana',
+    scheduleCode:
+      value.scheduleCode === 'NOCHE' || value.scheduleCode === 'TARDE' || value.scheduleCode === 'MANANA'
+        ? value.scheduleCode
+        : (value.shift === 'Noche' ? 'NOCHE' : value.shift === 'Tarde' ? 'TARDE' : 'MANANA'),
+    rotatingShiftCode:
+      typeof value.rotatingShiftCode === 'string' && ['A', 'B', 'C', 'D'].includes(value.rotatingShiftCode.toUpperCase())
+        ? (value.rotatingShiftCode.toUpperCase() as 'A' | 'B' | 'C' | 'D')
+        : null,
   };
 };
 
@@ -75,10 +83,40 @@ const sanitizeAttendanceRecord = (dateKey: string, value: unknown): AttendanceRe
     dateKey,
     status: status as AttendanceStatus,
     typeCode: typeof value.typeCode === 'string' ? value.typeCode.slice(0, 30) : undefined,
+    originalCode: typeof value.originalCode === 'string' ? value.originalCode.slice(0, 30) : undefined,
+    periodEndDate: typeof value.periodEndDate === 'string' && isValidDateKey(value.periodEndDate) ? value.periodEndDate : undefined,
     section: typeof value.section === 'string' ? value.section.slice(0, 80) : undefined,
     reason: typeof value.reason === 'string' ? value.reason.slice(0, 300) : undefined,
     comment: typeof value.comment === 'string' ? value.comment.slice(0, 500) : undefined,
     documentRef: typeof value.documentRef === 'string' ? value.documentRef.slice(0, 250) : undefined,
+    scheduleCode:
+      value.scheduleCode === 'NOCHE' || value.scheduleCode === 'TARDE' || value.scheduleCode === 'MANANA'
+        ? value.scheduleCode
+        : undefined,
+    rotatingShiftCode:
+      typeof value.rotatingShiftCode === 'string' && ['A', 'B', 'C', 'D'].includes(value.rotatingShiftCode.toUpperCase())
+        ? (value.rotatingShiftCode.toUpperCase() as 'A' | 'B' | 'C' | 'D')
+        : undefined,
+    scheduledStartTime: typeof value.scheduledStartTime === 'string' ? value.scheduledStartTime.slice(0, 5) : undefined,
+    scheduledEndTime: typeof value.scheduledEndTime === 'string' ? value.scheduledEndTime.slice(0, 5) : undefined,
+    scheduledMinutes: typeof value.scheduledMinutes === 'number' && Number.isFinite(value.scheduledMinutes) ? value.scheduledMinutes : undefined,
+    workedMinutes: typeof value.workedMinutes === 'number' && Number.isFinite(value.workedMinutes) ? value.workedMinutes : undefined,
+    scheduledHours: typeof value.scheduledHours === 'number' && Number.isFinite(value.scheduledHours) ? value.scheduledHours : undefined,
+    workedHours: typeof value.workedHours === 'number' && Number.isFinite(value.workedHours) ? value.workedHours : undefined,
+    actualStartTime: typeof value.actualStartTime === 'string' ? value.actualStartTime.slice(0, 5) : undefined,
+    actualEndTime: typeof value.actualEndTime === 'string' ? value.actualEndTime.slice(0, 5) : undefined,
+    lateMinutes: typeof value.lateMinutes === 'number' && Number.isFinite(value.lateMinutes) ? value.lateMinutes : undefined,
+    earlyExitMinutes: typeof value.earlyExitMinutes === 'number' && Number.isFinite(value.earlyExitMinutes) ? value.earlyExitMinutes : undefined,
+    exitMode: value.exitMode === 'EARLY_EXIT' || value.exitMode === 'TEMPORARY_EXIT' ? value.exitMode : undefined,
+    crossesMidnight: typeof value.crossesMidnight === 'boolean' ? value.crossesMidnight : undefined,
+    authorizedException: typeof value.authorizedException === 'boolean' ? value.authorizedException : undefined,
+    authorizedBy: typeof value.authorizedBy === 'string' ? value.authorizedBy.slice(0, 80) : undefined,
+    notifiedBy: typeof value.notifiedBy === 'string' ? value.notifiedBy.slice(0, 120) : undefined,
+    notifiedAt: typeof value.notifiedAt === 'string' ? value.notifiedAt.slice(0, 40) : undefined,
+    isConfidentialMedical: typeof value.isConfidentialMedical === 'boolean' ? value.isConfidentialMedical : undefined,
+    compensatoryData: isRecord(value.compensatoryData)
+      ? (value.compensatoryData as AttendanceRecord['compensatoryData'])
+      : undefined,
     updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : Date.now(),
     updatedBy: typeof value.updatedBy === 'string' ? value.updatedBy.slice(0, 80) : undefined,
   };
@@ -201,10 +239,17 @@ export const sanitizeCatalog = (value: unknown): AttendanceCatalogItem[] | null 
       name: item.name.trim().slice(0, 80),
       shortCode: isNonEmptyString(item.shortCode) ? item.shortCode.trim().toUpperCase().slice(0, 8) : code.slice(0, 3),
       baseStatus: item.baseStatus as AttendanceStatus,
+      category: typeof item.category === 'string' ? item.category.slice(0, 60) : undefined,
+      statisticalTreatment: typeof item.statisticalTreatment === 'string' ? item.statisticalTreatment.slice(0, 60) : undefined,
       color: typeof item.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : '#64748b',
       requiresReason: Boolean(item.requiresReason),
       requiresDocument: Boolean(item.requiresDocument),
       countsAsAbsence: Boolean(item.countsAsAbsence),
+      isHistorical: Boolean(item.isHistorical),
+      allowsPeriod: Boolean(item.allowsPeriod),
+      requiresAuthorization: Boolean(item.requiresAuthorization),
+      requiresSchedule: Boolean(item.requiresSchedule),
+      metadataConfig: typeof item.metadataConfig === 'string' ? item.metadataConfig : undefined,
       active: item.active !== false,
       isSystem: Boolean(item.isSystem),
       sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : 100,

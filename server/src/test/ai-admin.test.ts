@@ -281,6 +281,32 @@ describe('integración real SubQ Savant 1.4', () => {
     expect(parseJson.records).toHaveLength(1);
     expect(parseJson.records[0]?.status).toBe('LICENSE');
 
+    // 3b) Formato compacto rows + codeMap para máxima velocidad
+    mockHandler = (_req, _body, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              codeMap: { L: 'LIC', VA: 'VAC' },
+              rows: [['Jonathan Fernández', '18.031.944-1', 'Sellado', '2026-11-03', '2026-11-04', 'L/C', 'Licencia', 'OK', 'MANANA', 'A']],
+              warnings: [],
+            }),
+          },
+        }],
+      }));
+    };
+    const compactRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/ai/parse',
+      headers: sup,
+      payload: { text: '[MODO_NORMALIZACION_TABULAR_CSV]\nCODIGOS_CELDA_CSV:\nL,5,Hoja1', referenceYear: 2026 },
+    });
+    expect(compactRes.statusCode).toBe(200);
+    const compactJson = compactRes.json<{ codeMap: Record<string, string>; records: Array<{ typeCode: string; status: string }> }>();
+    expect(compactJson.codeMap).toEqual({ L: 'LIC', VA: 'VAC' });
+    expect(compactJson.records[0]).toMatchObject({ typeCode: 'LIC', status: 'LICENSE' });
+
     // 4) Manejo real de error 401 sin filtrar API Key
     mockHandler = (_req, _body, res) => {
       res.writeHead(401, { 'content-type': 'application/json' });

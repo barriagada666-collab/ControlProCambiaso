@@ -3,6 +3,7 @@ import { loadConfig } from '../config';
 import { createDb, createPool } from './client';
 import { attendanceRecords, workers } from './schema';
 import { ensureSection } from '../modules/sections/repository';
+import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from '../modules/schedules/repository';
 import { todayKey } from '../domain/dates';
 
 const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
@@ -22,6 +23,10 @@ const db = createDb(pool);
 try {
   await db.transaction(async tx => {
     for (const section of DEFAULT_SECTIONS) await ensureSection(tx, section);
+    await ensureDefaultWorkSchedules(tx);
+    await ensureAllSectionSchedules(tx);
+    const curYear = new Date().getFullYear();
+    await ensureOfficialChileanHolidays(tx, [curYear - 1, curYear, curYear + 1]);
 
     const [workerCount] = await tx.select({ value: count() }).from(workers);
     if (Number(workerCount?.value ?? 0) === 0) {

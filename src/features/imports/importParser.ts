@@ -1,5 +1,7 @@
 import { AttendanceStatus, Worker } from '../../types/domain';
+import { fallbackOfficialCode, normalizeOfficialCode } from '../../domain/attendanceCatalog';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
+import { isForbiddenShiftValue } from '../../utils/scheduleEngine';
 
 export type ImportMode = 'workers' | 'attendance';
 export type ImportField =
@@ -56,6 +58,8 @@ export interface AttendanceImportRow {
   rawComment?: string;
   dateKey?: string;
   parsedStatus?: AttendanceStatus;
+  typeCode?: string;
+  originalCode?: string;
   workerId?: string;
   workerName?: string;
   status: 'valid' | 'error';
@@ -106,12 +110,33 @@ export const HEADER_HINTS: Record<ImportField, string[]> = {
 
 const CORE_HEADER_FIELDS: ImportField[] = ['name', 'rut', 'section', 'date', 'status'];
 
+/** Columnas de métricas, totales, porcentajes o filtros que nunca deben mapearse como estado/fecha/trabajador. */
+export const isAggregateSummaryHeader = (header: string): boolean => {
+  const norm = normalize(header);
+  if (!norm) return false;
+  return (
+    norm.includes('porcentaje') ||
+    norm.includes('subtotal') ||
+    norm.includes('total') ||
+    norm.includes('cantidad') ||
+    norm.includes('promedio') ||
+    norm.includes('acumulad') ||
+    norm.includes('resumen') ||
+    norm.includes('dias libres') ||
+    norm.includes('dias de ausencia') ||
+    norm.includes('dias ausencia') ||
+    norm.includes('dias trabajados') ||
+    norm === 'filtro' ||
+    norm.includes('%')
+  );
+};
+
 export const guessColumn = (headers: string[], field: ImportField): number => {
   const normalized = headers.map(normalize);
   const words = HEADER_HINTS[field];
-  const exact = normalized.findIndex(h => words.some(w => h === w));
+  const exact = normalized.findIndex((h, i) => !isAggregateSummaryHeader(headers[i]) && words.some(w => h === w));
   if (exact !== NO_COLUMN) return exact;
-  return normalized.findIndex(h => includesAny(h, words));
+  return normalized.findIndex((h, i) => !isAggregateSummaryHeader(headers[i]) && includesAny(h, words));
 };
 
 export const guessMapping = (headers: string[], sampleRows: unknown[][] = []): ColumnMapping => {
@@ -122,6 +147,21 @@ export const guessMapping = (headers: string[], sampleRows: unknown[][] = []): C
     date: guessColumn(headers, 'date'),
     status: guessColumn(headers, 'status'),
   };
+  // Si "status" cayó en una columna exclusivamente numérica/decimal (ej. conteos o ratios) habiendo columnas de días, descartarlo.
+  if (mapping.status !== NO_COLUMN && sampleRows.length > 0) {
+    const dayLikeCols = headers.filter(h => /^\d{1,2}$/.test(normalize(h)) || parseExcelDate(h)).length;
+    const statusSamples = sampleRows
+      .slice(0, 15)
+      .map(row => String(row?.[mapping.status] ?? '').trim())
+      .filter(Boolean);
+    if (
+      dayLikeCols >= 5 &&
+      statusSamples.length > 0 &&
+      statusSamples.every(val => /^-?\d+([.,]\d+)?%?$/.test(val))
+    ) {
+      mapping.status = NO_COLUMN;
+    }
+  }
   if (mapping.rut === NO_COLUMN) {
     const normalized = headers.map(normalize);
     const codeIdx = normalized.findIndex(h => h === 'codigo' || h === 'cod' || h.includes('codigo'));
@@ -307,7 +347,8 @@ export const detectPeriodHint = (titleRows: unknown[][], sheetName?: string): Pe
       fallbackMonth = extractMonthNumber(text);
     }
   }
-  return fallbackYear && fallbackMonth ? { year: fallbackYear, month: fallbackMonth } : undefined;
+  if (fallbackMonth) return { year: fallbackYear ?? new Date().getFullYear(), month: fallbackMonth };
+  return undefined;
 };
 
 const toTitleCase = (value: string): string =>
@@ -362,7 +403,14 @@ export const prepareSheet = (matrix: unknown[][], sheetName?: string): SheetData
   const rows = clean.slice(headerRowIndex + 1);
   if (!rows.length) throw new Error('El archivo solo contiene encabezados.');
   const titleRows = clean.slice(0, headerRowIndex);
-  const periodHint = detectPeriodHint(titleRows, sheetName);
+  let periodHint = detectPeriodHint(titleRows, sheetName);
+  if (!periodHint) {
+    const numericDayHeaders = headers.filter(h => /^(?:[1-9]|[12]\d|3[01])$/.test(normalize(h))).length;
+    if (numericDayHeaders >= 10) {
+      const now = new Date();
+      periodHint = { year: now.getFullYear(), month: now.getMonth() + 1 };
+    }
+  }
   const sectionHint = detectSectionHint(titleRows, sheetName);
   return { headers, rows, headerRowIndex, periodHint, sectionHint };
 };
@@ -449,45 +497,95 @@ export const parseExcelDate = (value: unknown): string | null => {
 // ---------------------------------------------------------------------------
 
 export const parseStatus = (value: unknown): AttendanceStatus | null => {
-  const text = normalize(value);
+  const raw = String(value ?? '').trim();
+  const text = normalize(raw);
   if (!text) return null;
 
-  if (text === 'pp' || text === 'p/p' || text.includes('presente con permiso')) return AttendanceStatus.PRESENT;
+  const direct = normalizeOfficialCode(raw);
+  if (direct) return direct.entry.baseStatus;
+
+  if (text === 'pp' || text === 'p/p' || text.includes('presente con permiso') || text.includes('retiro anticipado') || text.includes('salio antes con permiso')) {
+    return AttendanceStatus.PRESENT;
+  }
+  if (text === 'pc' || text.includes('pacto compensatorio') || text.includes('pacto compensa')) {
+    return AttendanceStatus.PC;
+  }
+  if (text === 'lib' || text === 'libre' || text.includes('dia libre') || text === 'descanso programado') {
+    return AttendanceStatus.LIB;
+  }
   // Evaluar negaciones y causales específicas antes de coincidencias positivas genéricas.
   if (includesAny(text, ['no asistio', 'no se present', 'no presente', 'ausente', 'absent', 'inasistencia', 'ausencia', 'falta', 'suspend', 'suspension', 'retiro'])) {
     return AttendanceStatus.ABSENT;
   }
-  if (includesAny(text, ['atraso', 'tarde', 'late', 'retraso', 'tardanza'])) return AttendanceStatus.LATE;
+  if (includesAny(text, ['atraso', 'atrasado', 'tarde', 'late', 'retraso', 'tardanza'])) return AttendanceStatus.LATE;
   if (includesAny(text, ['licencia', 'medica', 'license', 'reposo', 'enfermo', 'enfermedad'])) return AttendanceStatus.LICENSE;
   if (includesAny(text, ['vacacion', 'vacation', 'feriado legal'])) return AttendanceStatus.VACATION;
-  if (includesAny(text, ['permiso', 'permit', 'administrativo', 'personal', 'sin goce'])) return AttendanceStatus.PERMIT;
-  if (includesAny(text, ['presente', 'asistio', 'present', 'ok', 'trabajado', 'normal', 'cambio turno', 'pacto compensa'])) return AttendanceStatus.PRESENT;
+  if (includesAny(text, ['permiso especial', 'matrimonio', 'fallecimiento', 'nacimiento', 'permiso', 'permit', 'administrativo', 'personal', 'sin goce'])) {
+    return AttendanceStatus.PERMIT;
+  }
+  if (includesAny(text, ['presente', 'asistio', 'present', 'ok', 'trabajado', 'normal', 'cambio turno'])) {
+    return AttendanceStatus.PRESENT;
+  }
 
-  // Códigos de planilla (AS/AC/V/PP/AT/PE/L, A/T, L/M, C/P, P/P, C/T, PC) y de una letra
-  if (text === 'as' || text === 'ac' || text === 'a' || text === 'f') return AttendanceStatus.ABSENT;
+  // Códigos de planilla históricos / cortos
+  if (text === 'as' || text === 'ac' || text === 'a' || text === 'f' || text === 'i' || text === 's/a') return AttendanceStatus.ABSENT;
   if (text === 'at' || text === 'a/t' || text === 't') return AttendanceStatus.LATE;
-  if (text === 'pe' || text === 'c/p') return AttendanceStatus.PERMIT;
-  if (text === 'l' || text === 'l/m') return AttendanceStatus.LICENSE;
-  if (text === 'v') return AttendanceStatus.VACATION;
-  if (text === 'p' || text === 'x' || text === 'c/t' || text === 'pc') return AttendanceStatus.PRESENT;
+  if (text === 'pe' || text === 'pa' || text === 'c/p') return AttendanceStatus.PERMIT;
+  if (text === 'l' || text === 'l/m' || text === 'l/c' || text === 'lm' || text === 'lic') return AttendanceStatus.LICENSE;
+  if (text === 'v' || text === 'va' || text === 'vac') return AttendanceStatus.VACATION;
+  if (text === 'p' || text === 'x' || text === 'c/t') return AttendanceStatus.PRESENT;
   return null;
 };
 
+/** Normaliza token crudo al código oficial central (AS, AC, LIB, LIC, P, PP, PE, VAC, AT, PC), preservando variante original. */
+export const resolveOfficialImportCode = (
+  rawStatus: string,
+  parsedStatus: AttendanceStatus,
+  rawComment?: string
+): { typeCode: string; originalCode?: string } => {
+  const direct = normalizeOfficialCode(rawStatus);
+  if (direct) {
+    return {
+      typeCode: direct.officialCode,
+      originalCode: direct.normalizedFromVariant ? direct.originalCode : undefined,
+    };
+  }
+  const text = normalize(rawStatus);
+  if (parsedStatus === AttendanceStatus.PRESENT) {
+    if (text === 'pp' || text === 'p/p' || text.includes('permiso') || text.includes('retiro') || rawComment?.trim()) {
+      return { typeCode: 'PP', originalCode: text !== 'pp' && text !== 'presente' ? rawStatus.trim() : undefined };
+    }
+    return { typeCode: 'P', originalCode: text !== 'p' && text !== 'presente' ? rawStatus.trim() : undefined };
+  }
+  if (parsedStatus === AttendanceStatus.ABSENT) {
+    if (text === 'ac' || text === 'c/a' || text.includes('con aviso') || text.includes('justific') || rawComment?.trim()) {
+      return { typeCode: 'AC', originalCode: text !== 'ac' ? rawStatus.trim() : undefined };
+    }
+    return { typeCode: 'AS', originalCode: text !== 'as' ? rawStatus.trim() : undefined };
+  }
+  const official = fallbackOfficialCode(parsedStatus, Boolean(rawComment?.trim()));
+  return {
+    typeCode: official,
+    originalCode: text && text !== normalize(official) ? rawStatus.trim() : undefined,
+  };
+};
+
 export const STATUS_LABELS: Record<AttendanceStatus, string> = {
-  [AttendanceStatus.PRESENT]: 'Presente',
-  [AttendanceStatus.ABSENT]: 'Ausente',
-  [AttendanceStatus.LATE]: 'Atraso',
-  [AttendanceStatus.LICENSE]: 'Licencia',
-  [AttendanceStatus.VACATION]: 'Vacaciones',
-  [AttendanceStatus.PERMIT]: 'Permiso',
+  [AttendanceStatus.PRESENT]: 'Presente (P / PP)',
+  [AttendanceStatus.ABSENT]: 'Inasistencia (AS / AC)',
+  [AttendanceStatus.LATE]: 'Atrasado (AT)',
+  [AttendanceStatus.LICENSE]: 'Licencia médica (LIC)',
+  [AttendanceStatus.VACATION]: 'Vacaciones (VAC)',
+  [AttendanceStatus.PERMIT]: 'Permiso Especial (PE)',
+  [AttendanceStatus.LIB]: 'Libre / Descanso (LIB)',
+  [AttendanceStatus.PC]: 'Pacto Compensatorio (PC)',
 };
 
 export const statusLabel = (status: AttendanceStatus): string => STATUS_LABELS[status] ?? status;
 
 /**
  * Comentario a guardar al importar. Solo se agrega cuando aporta información:
- * un Ausente con comentario se muestra como AC y un Presente con comentario como PP
- * en la carta Gantt, así que no se inventa un comentario para AS.
+ * no inventa comentarios para AS ni LIB para preservar su clasificación limpia.
  */
 export const buildImportComment = (
   status: AttendanceStatus,
@@ -499,12 +597,15 @@ export const buildImportComment = (
   const raw = normalize(rawStatus);
   if (!raw) return undefined;
   if (status === AttendanceStatus.PRESENT) {
-    return raw === 'pp' || raw === 'p/p' || raw === 'c/t' || raw === 'pc' || raw.includes('permiso') || raw.includes('turno') || raw.includes('pacto')
+    return raw === 'pp' || raw === 'p/p' || raw === 'c/t' || raw.includes('permiso') || raw.includes('turno') || raw.includes('retiro')
       ? `Importado: ${rawStatus}`
       : undefined;
   }
   if (status === AttendanceStatus.ABSENT) {
-    return raw === 'ac' || raw.includes('aviso') || raw.includes('justific') ? `Importado: ${rawStatus}` : undefined;
+    return raw === 'ac' || raw === 'c/a' || raw.includes('con aviso') || raw.includes('justific') ? `Importado: ${rawStatus}` : undefined;
+  }
+  if (status === AttendanceStatus.LIB) {
+    return raw === 'lib' || raw === 'libre' ? undefined : `Importado: ${rawStatus}`;
   }
   return `Importado: ${rawStatus}`;
 };
@@ -588,7 +689,7 @@ export const matchWorker = (rawRut: string, rawName: string, workers: Worker[]):
 // Análisis
 // ---------------------------------------------------------------------------
 
-const parseDayNumberHeader = (header: string, period?: PeriodHint): string | null => {
+export const parseDayNumberHeader = (header: string, period?: PeriodHint): string | null => {
   if (!period) return null;
   const text = normalize(header);
   const match = /^(?:(?:do|lu|ma|mi|ju|vi|sa|dom|lun|mar|mie|jue|vie|sab)\s+)?(\d{1,2})$/.exec(text);
@@ -630,8 +731,9 @@ export interface AnalyzeParams {
   defaultSection?: string;
 }
 
-const parseShiftValue = (raw?: string): 'Mañana' | 'Tarde' => {
+const parseShiftValue = (raw?: string): 'Mañana' | 'Tarde' | 'Noche' => {
   const text = normalize(raw);
+  if (text.includes('noche') || text.includes('nocturn') || text === '3') return 'Noche';
   if (text.includes('tarde') || text.includes('vespert') || text === '2') return 'Tarde';
   return 'Mañana';
 };
@@ -667,6 +769,9 @@ const evaluateWorkerDraft = (
     else parsedHireDate = dk;
   }
 
+  if (rawShift && isForbiddenShiftValue(rawShift)) {
+    errors.push('Turno TOD prohibido; usa A, B, C o D y jornada Mañana/Tarde/Noche');
+  }
   if (clean && !errors.includes('RUT duplicado en el archivo')) seen.add(clean);
 
   return {
@@ -708,6 +813,7 @@ const evaluateAttendanceDraft = (
   const errors: string[] = [];
   const dateKey = parseExcelDate(rawDate);
   const parsedStatus = parseStatus(rawStatus);
+  const official = parsedStatus ? resolveOfficialImportCode(rawStatus, parsedStatus, rawComment) : null;
   const matched = (draft.workerId ? workersById.get(draft.workerId) : undefined)
     ?? matchWorkerWithIndex(rawRut, rawName, workerIndex);
 
@@ -728,6 +834,8 @@ const evaluateAttendanceDraft = (
     rawComment: rawComment || undefined,
     dateKey: dateKey ?? undefined,
     parsedStatus: parsedStatus ?? undefined,
+    typeCode: official?.typeCode,
+    originalCode: official?.originalCode,
     workerId: matched?.id,
     workerName: matched?.name,
     status: errors.length === 0 ? 'valid' : 'error',
@@ -839,7 +947,10 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIn
   const workerIndex = buildWorkerIndex(workers);
   const workersById = new Map(workers.map(w => [w.id, w]));
   const dateColumns = dateColumnsOf(headers, periodHint);
-  const wideFormat = mapping.date === NO_COLUMN && mapping.status === NO_COLUMN && dateColumns.length >= 2;
+  const wideFormat =
+    mapping.date === NO_COLUMN &&
+    (mapping.status === NO_COLUMN || isAggregateSummaryHeader(headers[mapping.status] ?? '')) &&
+    dateColumns.length >= 2;
   const colComment = mapping.comment ?? NO_COLUMN;
   const result: AttendanceImportRow[] = [];
 
@@ -850,6 +961,9 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIn
 
     if (wideFormat) {
       if (!rawName && !rawRut) return;
+      if (!rawRut && (/^(total|subtotal|promedio|resumen|criterios?|leyenda|filtro)\b/i.test(normalize(rawName)) || /^\d+$/.test(rawName))) {
+        return;
+      }
       const matched = matchWorkerWithIndex(rawRut, rawName, workerIndex);
       let emittedForWorker = 0;
 
@@ -857,12 +971,13 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIn
         const rawValue = cell(row, column);
         const rawStatus = String(rawValue ?? '').trim();
         const normStatus = normalize(rawStatus);
-        if (!rawStatus || rawStatus === '-' || rawStatus === '—' || rawStatus === '*' || rawStatus === '/' || normStatus === 'lib' || normStatus === 'libre' || normStatus === 'descanso' || normStatus === 'n/a') {
+        if (!rawStatus || rawStatus === '-' || rawStatus === '—' || rawStatus === '*' || rawStatus === '/' || normStatus === 'n/a') {
           return;
         }
-        if (/^\d+([.,]\d+)?$/.test(rawStatus)) return; // totales u horas
+        if (/^\d+([.,]\d+)?%?$/.test(rawStatus)) return; // totales, porcentajes u horas
         const dateKey = (parseExcelDate(headers[column]) ?? parseDayNumberHeader(headers[column], periodHint))!;
         const parsed = parseStatus(rawValue);
+        const official = parsed ? resolveOfficialImportCode(rawStatus, parsed, rawComment) : null;
         emittedForWorker++;
 
         if (!matched) {
@@ -877,6 +992,8 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIn
             rawComment: rawComment || undefined,
             dateKey,
             parsedStatus: parsed ?? undefined,
+            typeCode: official?.typeCode,
+            originalCode: official?.originalCode,
             status: 'error',
             errors: parsed ? ['Trabajador no encontrado (RUT/nombre)'] : ['Trabajador no encontrado (RUT/nombre)', `Tipo no reconocido: "${rawStatus}"`],
           });
@@ -897,7 +1014,8 @@ export const analyzeRows = ({ headers, rows, mapping, mode, workers, headerRowIn
           kind: 'attendance', id: nextId('a'), index: i + rowOffset,
           rawName: matched.name, rawRut: matched.rut, rawDate: dateKey, rawStatus,
           rawComment: rawComment || undefined,
-          dateKey, parsedStatus: parsed, workerId: matched.id, workerName: matched.name,
+          dateKey, parsedStatus: parsed, typeCode: official?.typeCode, originalCode: official?.originalCode,
+          workerId: matched.id, workerName: matched.name,
           status: 'valid', errors: [],
         });
       });

@@ -22,15 +22,24 @@ const worker = (overrides: Partial<Worker>): Worker => ({
 });
 
 describe('resolveGanttMark', () => {
-  it('traduce cada estado al código pedido', () => {
+  it('traduce cada estado al código oficial del catálogo central', () => {
     expect(resolveGanttMark(record(AttendanceStatus.ABSENT))).toBe('AS');
     expect(resolveGanttMark(record(AttendanceStatus.ABSENT, 'avisó'))).toBe('AC');
-    expect(resolveGanttMark(record(AttendanceStatus.LICENSE))).toBe('L');
-    expect(resolveGanttMark(record(AttendanceStatus.VACATION))).toBe('V');
+    expect(resolveGanttMark(record(AttendanceStatus.LIB))).toBe('LIB');
+    expect(resolveGanttMark(record(AttendanceStatus.LICENSE))).toBe('LIC');
+    expect(resolveGanttMark(record(AttendanceStatus.VACATION))).toBe('VAC');
     expect(resolveGanttMark(record(AttendanceStatus.PERMIT))).toBe('PE');
     expect(resolveGanttMark(record(AttendanceStatus.LATE))).toBe('AT');
     expect(resolveGanttMark(record(AttendanceStatus.PRESENT, 'salió antes'))).toBe('PP');
     expect(resolveGanttMark(record(AttendanceStatus.PRESENT))).toBe('P');
+    expect(resolveGanttMark(record(AttendanceStatus.PC))).toBe('PC');
+  });
+
+  it('normaliza variantes históricas L/C, L -> LIC y V, VA -> VAC', () => {
+    expect(resolveGanttMark({ ...record(AttendanceStatus.LICENSE), typeCode: 'L/C' })).toBe('LIC');
+    expect(resolveGanttMark({ ...record(AttendanceStatus.LICENSE), typeCode: 'L' })).toBe('LIC');
+    expect(resolveGanttMark({ ...record(AttendanceStatus.VACATION), typeCode: 'V' })).toBe('VAC');
+    expect(resolveGanttMark({ ...record(AttendanceStatus.VACATION), typeCode: 'VA' })).toBe('VAC');
   });
 
   it('devuelve null sin registro', () => {

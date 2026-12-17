@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ATTENDANCE_CATALOG } from '../../config/appConfig';
 import { AttendanceData, AttendanceStatus, Worker } from '../../types/domain';
-import { buildSmartRowsFromSubq, parseOutlookTextWithAI, revalidateSmartRows } from './outlookAiParser';
+import {
+  buildSmartRowsFromHybridSubq,
+  buildSmartRowsFromSubq,
+  parseOutlookTextWithAI,
+  prepareTabularHybridForSubq,
+  revalidateSmartRows,
+  serializeExtractedSheetsForSubq,
+} from './outlookAiParser';
 
 const makeWorker = (id: string, name: string, rut: string, section = 'Sellado'): Worker => ({
   id,
@@ -59,14 +66,34 @@ Dylan Jorquera            Rut: 19.728.693-8     Se retira a
     expect(res.rows).toHaveLength(6);
 
     const [jonathan, luis, sergio, exequiel, henry, dylan] = res.rows;
-    expect(jonathan).toMatchObject({ dateKey: '2026-11-02', typeCode: 'LICENSE', status: AttendanceStatus.LICENSE, classification: 'VALID' });
-    expect(luis).toMatchObject({ dateKey: '2026-11-02', typeCode: 'ABSENT', status: AttendanceStatus.ABSENT, classification: 'VALID' });
-    expect(sergio).toMatchObject({ dateKey: '2026-11-02', typeCode: 'PRESENT', status: AttendanceStatus.PRESENT, classification: 'VALID' });
+    expect(jonathan).toMatchObject({ dateKey: '2026-11-02', typeCode: 'LIC', originalCode: 'L / M', status: AttendanceStatus.LICENSE, classification: 'VALID' });
+    expect(luis).toMatchObject({ dateKey: '2026-11-02', typeCode: 'AS', status: AttendanceStatus.ABSENT, classification: 'VALID' });
+    expect(sergio).toMatchObject({ dateKey: '2026-11-02', typeCode: 'PP', status: AttendanceStatus.PRESENT, classification: 'VALID' });
     expect(sergio.comment).toContain('07:46');
-    expect(exequiel).toMatchObject({ dateKey: '2026-11-19', typeCode: 'LATE', status: AttendanceStatus.LATE, classification: 'VALID' });
-    expect(henry).toMatchObject({ dateKey: '2026-11-27', typeCode: 'PERMIT', status: AttendanceStatus.PERMIT, documentRef: 'IST', classification: 'VALID' });
+    expect(exequiel).toMatchObject({ dateKey: '2026-11-19', typeCode: 'AT', status: AttendanceStatus.LATE, classification: 'VALID' });
+    expect(henry).toMatchObject({ dateKey: '2026-11-27', typeCode: 'PP', documentRef: 'IST', classification: 'VALID' });
     expect(dylan.classification).toBe('INCOMPLETE');
     expect(dylan.issues.some(i => i.includes('incompleto'))).toBe(true);
+  });
+
+  it('reconoce los 10 ejemplos oficiales del catálogo central y normaliza L/C, L, V, VA', () => {
+    const sample = `
+02-11-2026
+Jonathan Fernández RUT: 18.031.944-1 L/C
+José Vega RUT: 8.859.468-1 VA
+Luis Apablaza RUT: 10.445.448-8 ausente sin aviso
+Sergio Astorga RUT: 15.079.703-9 avisó que no asistirá
+Carlos Perez RUT: 8.985.782-1 está libre
+Exequiel Jaramillo RUT: 19.773.583-K asistió normalmente
+Henry Urzua RUT: 14.337.485-8 salió antes con permiso
+Dylan Jorquera RUT: 19.728.693-8 Permiso por matrimonio
+Luis Zúñiga RUT: 8.688.984-6 llegó atrasado
+Felipe Astorga RUT: 19.397.092-3 Pacto compensatorio
+`;
+    const parsed = parseOutlookTextWithAI(sample, workers, {}, DEFAULT_ATTENDANCE_CATALOG);
+    expect(parsed.rows.map(r => r.typeCode)).toEqual(['LIC', 'VAC', 'AS', 'AC', 'LIB', 'P', 'PP', 'PE', 'AT', 'PC']);
+    expect(parsed.rows[0].originalCode).toBe('L/C');
+    expect(parsed.rows[1].originalCode).toBe('VA');
   });
 
   it('detecta conflictos de RUT, repara formatos rotos, divide líneas pegadas, maneja mojibake y detecta duplicados', () => {
@@ -93,7 +120,7 @@ Sergio Astorga    RUT: 19.079-703-9      Se retira a las 14:00 horas
 
     const oscar = res.rows.find(r => r.workerId === 'w12');
     expect(oscar?.dateKey).toBe('2026-10-22'); // Override inline "El día 22 – 10-2026"
-    expect(oscar?.typeCode).toBe('ABSENT');
+    expect(oscar?.typeCode).toBe('AS');
 
     const seb = res.rows.find(r => r.workerId === 'w11');
     expect(seb?.rut).toBe('20.724.833-9'); // Reparado de "20.724.8339" + matched por apellido fuzzy "Fajargo"
@@ -106,7 +133,7 @@ Sergio Astorga    RUT: 19.079-703-9      Se retira a las 14:00 horas
     expect(raulRows[1].classification).toBe('DUPLICATE');
 
     const zuniga = res.rows.find(r => r.workerId === 'w9');
-    expect(zuniga?.typeCode).toBe('LICENSE'); // Match pese a mojibake "Z??iga"
+    expect(zuniga?.typeCode).toBe('LIC'); // Match pese a mojibake "Z??iga" y normalizado a LIC
 
     const sergioBadRut = res.rows.find(r => r.workerId === 'w4');
     expect(sergioBadRut?.classification).toBe('CONFLICT'); // RUT en texto difiere de BD
@@ -116,7 +143,7 @@ Sergio Astorga    RUT: 19.079-703-9      Se retira a las 14:00 horas
   it('detecta conflictos contra base de datos existente, rangos de fecha y anomalías de mes', () => {
     const existing: AttendanceData = {
       w1: {
-        '2026-04-06': { dateKey: '2026-04-06', status: AttendanceStatus.PRESENT, typeCode: 'PRESENT', updatedAt: Date.now() },
+        '2026-04-06': { dateKey: '2026-04-06', status: AttendanceStatus.PRESENT, typeCode: 'P', updatedAt: Date.now() },
       },
     };
     const email = `
@@ -154,7 +181,7 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(incReval.rows[0].classification).toBe('INCOMPLETE');
 
     const fixedReval = revalidateSmartRows(
-      [{ ...incParsed.rows[0], typeCode: 'PRESENT', status: AttendanceStatus.PRESENT, reason: 'Retiro autorizado', comment: '15:00 hrs', modified: true }],
+      [{ ...incParsed.rows[0], typeCode: 'PP', status: AttendanceStatus.PRESENT, reason: 'Retiro autorizado', comment: '15:00 hrs', modified: true }],
       workers,
       {},
       DEFAULT_ATTENDANCE_CATALOG
@@ -178,7 +205,7 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
   it('convierte resultados JSON de SubQ Savant 1.4 expandiendo rangos y detectando conflictos con BD', () => {
     const existing: AttendanceData = {
       w1: {
-        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.PRESENT, typeCode: 'PRESENT', updatedAt: Date.now() },
+        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.PRESENT, typeCode: 'P', updatedAt: Date.now() },
       },
     };
     const subqResult = buildSmartRowsFromSubq(
@@ -225,5 +252,62 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(subqResult.rows[0].classification).toBe('CONFLICT');
     expect(subqResult.rows[1].classification).toBe('VALID');
     expect(subqResult.rows[2].classification).toBe('NEW');
+  });
+
+  it('serializa planillas Excel anchas a CSV compacto para SubQ AI excluyendo porcentajes y distingue nóminas puras', () => {
+    const attendanceWorkbook = [
+      {
+        name: 'SELLADO NOVIEMBRE 2026',
+        matrix: [
+          [null, 'Año 2026', 'Mes : NOVIEMBRE', '(PP) PRESENTE', '(L) LICENCIA'],
+          ['filtro', 'Trabajador / Operador', 'RUT', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 'PORCENTAJE DE AUSENCIA'],
+          [1, 'Jonathan Fernández', '18.031.944-1', null, 'L', 'L', 'L', 'L', 'L', null, null, 'L', null, 0.2],
+          [2, 'Carlos Perez', '8.985.782-1', null, 'PP', null, null, null, null, null, null, null, null, 0],
+          [3, 'IMPRESORES ZIPPER', 'RUT', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, null],
+        ],
+      },
+    ];
+    const serialized = serializeExtractedSheetsForSubq('SELLADO.xlsx', attendanceWorkbook);
+    expect(serialized.hasAttendanceData).toBe(true);
+    expect(serialized.isPureWorkerRoster).toBe(false);
+    expect(serialized.chunks).toHaveLength(1);
+    expect(serialized.chunks[0].text).toContain('2026-11-02,2026-11-06,L');
+    expect(serialized.chunks[0].text).toContain('2026-11-09,2026-11-09,L');
+    expect(serialized.chunks[0].text).toContain('2026-11-02,2026-11-02,PP');
+    expect(serialized.chunks[0].text).not.toContain('0.2');
+
+    // Pipeline híbrido CSV + SubQ: genera 1 sola solicitud compacta y expande todo normalizado
+    const hybrid = prepareTabularHybridForSubq('SELLADO.xlsx', attendanceWorkbook);
+    expect(hybrid.useHybridCsvMode).toBe(true);
+    expect(hybrid.hybridPromptText).toContain('[MODO_NORMALIZACION_TABULAR_CSV]');
+    expect(hybrid.hybridPromptText).toContain('CODIGOS_CELDA_CSV:');
+    expect(hybrid.deterministicEvents).toHaveLength(3);
+
+    const expanded = buildSmartRowsFromHybridSubq({
+      events: hybrid.deterministicEvents,
+      codeMap: { L: 'LIC', PP: 'PP' },
+      ambiguousRecords: [],
+      workers,
+      attendance: {},
+      catalog: DEFAULT_ATTENDANCE_CATALOG,
+      defaultSection: hybrid.detectedSection,
+    });
+    expect(expanded.rows).toHaveLength(7);
+    expect(expanded.rows.filter(r => r.workerId === 'w1' && r.typeCode === 'LIC' && r.originalCode === 'L')).toHaveLength(6);
+    expect(expanded.rows.some(r => r.workerId === 'w5' && r.typeCode === 'PP' && r.classification === 'VALID')).toBe(true);
+
+    const pureRoster = [
+      {
+        name: 'Nomina',
+        matrix: [
+          ['Nombre', 'RUT', 'Sección', 'Cargo', 'Turno'],
+          ['Juan Test', '12.345.678-5', 'Sellado', 'Operador', 'Mañana'],
+        ],
+      },
+    ];
+    const rosterSerialized = serializeExtractedSheetsForSubq('Nomina.xlsx', pureRoster);
+    expect(rosterSerialized.hasAttendanceData).toBe(false);
+    expect(rosterSerialized.isPureWorkerRoster).toBe(true);
+    expect(rosterSerialized.chunks).toHaveLength(0);
   });
 });

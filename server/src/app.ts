@@ -13,6 +13,7 @@ import { registerAdminRoutes } from './modules/admin/routes';
 import { registerCatalogRoutes } from './modules/catalog/routes';
 import { registerImportRoutes } from './modules/imports/routes';
 import { registerSectionRoutes } from './modules/sections/routes';
+import { registerScheduleRoutes } from './modules/schedules/routes';
 import { registerWorkerRoutes } from './modules/workers/routes';
 
 export interface BuildAppOptions {
@@ -83,6 +84,7 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
   registerWorkerRoutes(app, db);
   registerSectionRoutes(app, db);
   registerCatalogRoutes(app, db);
+  registerScheduleRoutes(app, db);
   registerAttendanceRoutes(app, db);
   registerImportRoutes(app, db);
   registerBackupRoutes(app, db);

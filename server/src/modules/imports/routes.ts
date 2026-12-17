@@ -63,7 +63,12 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
             continue;
           }
           const canonicalSection = await ensureSection(tx, wInput.section);
-          const created = await createWorker(tx, { ...wInput, rut: formattedRut, section: canonicalSection });
+          const created = await createWorker(tx, {
+            ...wInput,
+            rut: formattedRut,
+            section: canonicalSection,
+            rotatingShiftCode: (wInput.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? null,
+          });
           createdWorkers.push(created);
           createdWorkerIds.push(created.id);
           workersByRut.set(formattedRut, created.id);
@@ -95,6 +100,19 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
             reason: rec.reason,
             comment: rec.comment,
             documentRef: rec.documentRef,
+            scheduleCode: rec.scheduleCode,
+            rotatingShiftCode: rec.rotatingShiftCode ?? undefined,
+            periodEndDate: rec.periodEndDate,
+            scheduledHours: rec.scheduledHours,
+            workedHours: rec.workedHours,
+            actualStartTime: rec.actualStartTime,
+            actualEndTime: rec.actualEndTime,
+            lateMinutes: rec.lateMinutes,
+            earlyExitMinutes: rec.earlyExitMinutes,
+            exitMode: rec.exitMode,
+            authorizedBy: rec.authorizedBy,
+            notifiedBy: rec.notifiedBy,
+            authorizedException: rec.authorizedException,
             updatedBy: actor,
             source: sourceTag,
           });

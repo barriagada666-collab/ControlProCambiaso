@@ -51,29 +51,29 @@ export const LoginPage = () => {
        <Card className="w-full max-w-4xl overflow-hidden shadow-2xl border border-slate-200/30 animate-fadeIn grid grid-cols-1 lg:grid-cols-12">
           {/* Panel visual corporativo Cambiaso */}
           <div
-            className="lg:col-span-5 relative flex flex-col justify-between p-8 text-white min-h-[220px]"
+            className="lg:col-span-5 relative flex flex-col justify-between items-center text-center p-8 text-white min-h-[240px]"
             style={{ backgroundColor: '#082840' }}
           >
             <img
               src={cambiasoBanner}
               alt="Cambiaso División Mantención Industrial Placilla Valparaíso"
-              className="absolute inset-0 w-full h-full object-cover object-left opacity-45"
+              className="absolute inset-0 w-full h-full object-cover object-left opacity-40"
             />
             <div
               className="absolute inset-0"
               style={{
-                background: 'linear-gradient(180deg, rgba(8,40,64,0.88) 0%, rgba(2,94,135,0.68) 65%, rgba(8,40,64,0.94) 100%)',
+                background: 'linear-gradient(180deg, rgba(8,40,64,0.9) 0%, rgba(2,94,135,0.68) 60%, rgba(8,40,64,0.95) 100%)',
               }}
             />
-            <div className="relative z-10">
-              <BrandLogo />
+            <div className="relative z-10 w-full flex justify-center pt-2">
+              <BrandLogo centered />
             </div>
-            <div className="relative z-10 mt-8 pt-4 border-t" style={{ borderColor: 'rgba(200,168,120,0.4)' }}>
+            <div className="relative z-10 mt-8 pt-4 border-t w-full" style={{ borderColor: 'rgba(200,168,120,0.4)' }}>
               <p className="text-xs font-black uppercase tracking-[0.18em]" style={{ color: '#c8a878' }}>
                 Cambiaso S.A.C. · Desde 1875
               </p>
-              <p className="text-sm font-bold text-white/90 mt-1">
-                Control Integral de Asistencia y Gestión Operativa de Personal
+              <p className="text-sm font-bold text-white/95 mt-1.5">
+                Control Integral de Asistencia y Gestión Operativa
               </p>
               <p className="text-[11px] text-slate-300 mt-1">
                 División Industrial · Placilla, Valparaíso

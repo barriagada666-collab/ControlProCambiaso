@@ -4,7 +4,12 @@ import {
   attendanceHistory, attendanceRecords, attendanceTypes, workers,
   type AttendanceHistoryRow, type AttendanceRow,
 } from '../../db/schema';
-import { ATTENDANCE_STATUSES, type AttendanceStatus } from '../../domain/attendance';
+import {
+  ATTENDANCE_STATUSES,
+  fallbackCodeFromStatus,
+  normalizeOfficialCode,
+  type AttendanceStatus,
+} from '../../domain/attendance';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'delete'>;
 
@@ -31,6 +36,24 @@ export interface UpsertAttendanceInput {
   reason?: string;
   comment?: string;
   documentRef?: string;
+  scheduleCode?: string;
+  rotatingShiftCode?: string | null;
+  periodEndDate?: string;
+  scheduledStartTime?: string;
+  scheduledEndTime?: string;
+  scheduledHours?: number;
+  workedHours?: number;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  lateMinutes?: number;
+  earlyExitMinutes?: number;
+  exitMode?: 'EARLY_EXIT' | 'TEMPORARY_EXIT';
+  crossesMidnight?: boolean;
+  authorizedException?: boolean;
+  authorizedBy?: string;
+  notifiedBy?: string;
+  notifiedAt?: string;
+  compensatoryData?: Record<string, unknown>;
   updatedBy?: string;
   source?: string;
 }
@@ -88,9 +111,6 @@ const fetchWorkersMeta = async (db: DbExecutor, workerIds: string[]) => {
   }
   return map;
 };
-
-const deriveDefaultTypeCode = (status: AttendanceStatus, comment: string | null): string =>
-  status === 'ABSENT' && comment ? 'ABSENT_JUSTIFIED' : status;
 
 export const listAttendance = async (db: DbExecutor, filters: AttendanceFilters): Promise<AttendanceRow[]> => {
   const conditions: SQL[] = [];
@@ -150,12 +170,28 @@ export const upsertAttendanceBulk = async (
     const reason = normalizeOptional(item.reason);
     const documentRef = normalizeOptional(item.documentRef);
     const requestedType = item.typeCode?.trim().toUpperCase();
-    const catalogEntry = requestedType ? catalogByCode.get(requestedType) : undefined;
-    if (requestedType && !catalogEntry) {
-      throw new Error(`Código de novedad desconocido en catálogo: ${requestedType}`);
+    const normalized = requestedType ? normalizeOfficialCode(requestedType) : null;
+
+    let typeCode: string;
+    let status: AttendanceStatus;
+    let originalCode: string | null = null;
+
+    if (normalized) {
+      typeCode = normalized.officialCode;
+      status = normalized.entry.baseStatus;
+      originalCode = normalized.normalizedFromVariant ? normalized.originalCode : null;
+    } else if (requestedType) {
+      const catalogEntry = catalogByCode.get(requestedType);
+      if (!catalogEntry) {
+        throw new Error(`Código de novedad desconocido en catálogo: ${requestedType}`);
+      }
+      typeCode = catalogEntry.code;
+      status = catalogEntry.baseStatus as AttendanceStatus;
+    } else {
+      status = item.status ?? 'PRESENT';
+      typeCode = fallbackCodeFromStatus(status, Boolean(comment));
     }
-    const status = (catalogEntry?.baseStatus as AttendanceStatus | undefined) ?? item.status ?? 'PRESENT';
-    const typeCode = catalogEntry?.code ?? deriveDefaultTypeCode(status, comment);
+
     const workerMeta = workersMap.get(item.workerId);
     const section = normalizeOptional(item.section) ?? workerMeta?.section ?? null;
 
@@ -164,10 +200,30 @@ export const upsertAttendanceBulk = async (
       dateKey: item.dateKey,
       status,
       typeCode,
+      originalCode,
+      periodEndDate: item.periodEndDate ?? null,
       section,
       reason,
       comment,
       documentRef,
+      scheduleCode: item.scheduleCode ?? null,
+      rotatingShiftCode: item.rotatingShiftCode ?? null,
+      scheduledStartTime: normalizeOptional(item.scheduledStartTime),
+      scheduledEndTime: normalizeOptional(item.scheduledEndTime),
+      scheduledMinutes: item.scheduledHours !== undefined ? Math.round(item.scheduledHours * 60) : null,
+      workedMinutes: item.workedHours !== undefined ? Math.round(item.workedHours * 60) : null,
+      actualStartTime: normalizeOptional(item.actualStartTime),
+      actualEndTime: normalizeOptional(item.actualEndTime),
+      lateMinutes: item.lateMinutes ?? null,
+      earlyExitMinutes: item.earlyExitMinutes ?? null,
+      exitMode: item.exitMode ?? null,
+      crossesMidnight: Boolean(item.crossesMidnight ?? item.scheduleCode === 'NOCHE'),
+      authorizedException: Boolean(item.authorizedException),
+      authorizedBy: normalizeOptional(item.authorizedBy),
+      notifiedBy: normalizeOptional(item.notifiedBy),
+      notifiedAt: normalizeOptional(item.notifiedAt),
+      isConfidentialMedical: typeCode === 'LIC',
+      compensatoryData: item.compensatoryData ? JSON.stringify(item.compensatoryData) : null,
       updatedAt: new Date(),
       updatedBy: item.updatedBy ? item.updatedBy.slice(0, 80) : null,
       _source: item.source ?? 'MANUAL',
@@ -182,11 +238,31 @@ export const upsertAttendanceBulk = async (
       set: {
         status: sql`excluded.status`,
         typeCode: sql`excluded.type_code`,
+        originalCode: sql`excluded.original_code`,
+        periodEndDate: sql`excluded.period_end_date`,
         section: sql`excluded.section`,
         reason: sql`excluded.reason`,
         // Explícitamente null cuando no hay comentario para no arrastrar observaciones previas.
         comment: sql`excluded.comment`,
         documentRef: sql`excluded.document_ref`,
+        scheduleCode: sql`excluded.schedule_code`,
+        rotatingShiftCode: sql`excluded.rotating_shift_code`,
+        scheduledStartTime: sql`excluded.scheduled_start_time`,
+        scheduledEndTime: sql`excluded.scheduled_end_time`,
+        scheduledMinutes: sql`excluded.scheduled_minutes`,
+        workedMinutes: sql`excluded.worked_minutes`,
+        actualStartTime: sql`excluded.actual_start_time`,
+        actualEndTime: sql`excluded.actual_end_time`,
+        lateMinutes: sql`excluded.late_minutes`,
+        earlyExitMinutes: sql`excluded.early_exit_minutes`,
+        exitMode: sql`excluded.exit_mode`,
+        crossesMidnight: sql`excluded.crosses_midnight`,
+        authorizedException: sql`excluded.authorized_exception`,
+        authorizedBy: sql`excluded.authorized_by`,
+        notifiedBy: sql`excluded.notified_by`,
+        notifiedAt: sql`excluded.notified_at`,
+        isConfidentialMedical: sql`excluded.is_confidential_medical`,
+        compensatoryData: sql`excluded.compensatory_data`,
         updatedAt: sql`excluded.updated_at`,
         updatedBy: sql`excluded.updated_by`,
       },
@@ -214,6 +290,7 @@ export const upsertAttendanceBulk = async (
       previousComment: prev?.comment ?? null,
       newStatus: v.status,
       newTypeCode: v.typeCode,
+      originalCode: v.originalCode,
       newReason: v.reason,
       newComment: v.comment,
       newDocumentRef: v.documentRef,

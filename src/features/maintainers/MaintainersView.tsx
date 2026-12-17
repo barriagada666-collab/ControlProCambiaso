@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Badge, Button, Card, ConfirmationModal, Icon, Input, Toast } from '../../components/common/UiComponents';
 import { DEFAULT_REASONS_CATALOG, STATUS_CONFIG } from '../../config/appConfig';
 import { useApp } from '../../context/AppContext';
@@ -6,8 +6,25 @@ import { useToast } from '../../hooks/useToast';
 import { UserRole } from '../../types/domain';
 import { getSectionBadgeStyle, getSectionColor, SECTION_COLOR_PALETTE } from '../../utils/sectionColors';
 import { CatalogView } from '../catalog/CatalogView';
+import {
+  HolidaysAndExceptionsTab,
+  PlanningAuditTab,
+  SectionScheduleMatrixTab,
+  ShiftsConfigTab,
+  WorkSchedulesTab,
+} from './PlanningMaintainerTabs';
 
-type MaintainerTab = 'sections' | 'types' | 'reasons' | 'colors' | 'params';
+type MaintainerTab =
+  | 'sections'
+  | 'sectionSchedules'
+  | 'workSchedules'
+  | 'shifts'
+  | 'holidays'
+  | 'types'
+  | 'reasons'
+  | 'colors'
+  | 'params'
+  | 'planningAudit';
 
 export const MaintainersView: React.FC = () => {
   const {
@@ -41,7 +58,13 @@ export const MaintainersView: React.FC = () => {
   // Parámetros editables si Admin
   const [minRate, setMinRate] = useState(Math.round(systemParams.minAttendanceThreshold * 100));
   const [maxConsec, setMaxConsec] = useState(systemParams.maxConsecutiveAbsences);
-  const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde'>(systemParams.defaultShift);
+  const [defaultShift, setDefaultShift] = useState<'Mañana' | 'Tarde' | 'Noche'>(systemParams.defaultShift);
+
+  useEffect(() => {
+    setMinRate(Math.round(systemParams.minAttendanceThreshold * 100));
+    setMaxConsec(systemParams.maxConsecutiveAbsences);
+    setDefaultShift(systemParams.defaultShift);
+  }, [systemParams]);
 
   const handleAddSection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +114,7 @@ export const MaintainersView: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <div>
         <h2 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -103,19 +126,24 @@ export const MaintainersView: React.FC = () => {
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2 bg-white dark:bg-gray-800 p-1.5 rounded-2xl border border-slate-100 dark:border-gray-700 w-fit">
+      <div className="flex flex-wrap gap-1.5 bg-white dark:bg-gray-800 p-1.5 rounded-2xl border border-slate-100 dark:border-gray-700 w-fit max-w-full">
         {[
           { id: 'sections' as const, label: 'Secciones', icon: 'grid' },
+          { id: 'sectionSchedules' as const, label: 'Jornadas por Sección', icon: 'calendar' },
+          { id: 'workSchedules' as const, label: 'Jornadas M/T/N', icon: 'history' },
+          { id: 'shifts' as const, label: 'Turnos A/B/C/D', icon: 'users' },
+          { id: 'holidays' as const, label: 'Feriados Chile', icon: 'sparkles' },
           { id: 'types' as const, label: 'Tipos de novedades', icon: 'list' },
           { id: 'reasons' as const, label: 'Motivos', icon: 'file' },
           { id: 'colors' as const, label: 'Colores', icon: 'sparkles' },
           { id: 'params' as const, label: 'Parámetros', icon: 'settings' },
+          { id: 'planningAudit' as const, label: 'Auditoría', icon: 'shield' },
         ].map(t => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${
+            className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all whitespace-nowrap ${
               tab === t.id
                 ? 'bg-indigo-600 text-white shadow-sm'
                 : 'text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700'
@@ -230,6 +258,12 @@ export const MaintainersView: React.FC = () => {
         </div>
       )}
 
+      {tab === 'sectionSchedules' && <SectionScheduleMatrixTab showToast={showToast} />}
+      {tab === 'workSchedules' && <WorkSchedulesTab showToast={showToast} />}
+      {tab === 'shifts' && <ShiftsConfigTab showToast={showToast} />}
+      {tab === 'holidays' && <HolidaysAndExceptionsTab showToast={showToast} />}
+      {tab === 'planningAudit' && <PlanningAuditTab />}
+
       {tab === 'types' && <CatalogView />}
 
       {tab === 'reasons' && (
@@ -302,7 +336,7 @@ export const MaintainersView: React.FC = () => {
             <h3 className="font-bold text-slate-800 dark:text-white">Colores de Estados y Novedades</h3>
             <p className="text-xs text-slate-500">Indicadores exclusivos del calendario, Carta Gantt y KPIs de asistencia.</p>
             <div className="space-y-2">
-              {catalog.map(item => (
+              {catalog.filter(item => !item.isHistorical).map(item => (
                 <div key={item.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 dark:border-gray-700">
                   <div className="flex items-center gap-2">
                     <span
@@ -313,7 +347,7 @@ export const MaintainersView: React.FC = () => {
                     </span>
                     <span className="font-bold text-sm">{item.name}</span>
                   </div>
-                  <Badge>{STATUS_CONFIG[item.baseStatus]?.label ?? item.baseStatus}</Badge>
+                  <Badge>{item.category ?? STATUS_CONFIG[item.baseStatus]?.label ?? item.baseStatus}</Badge>
                 </div>
               ))}
             </div>
@@ -344,15 +378,16 @@ export const MaintainersView: React.FC = () => {
               onChange={e => setMaxConsec(Number(e.target.value))}
             />
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Turno por defecto</label>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Jornada por defecto</label>
               <select
                 disabled={!isAdmin}
                 value={defaultShift}
-                onChange={e => setDefaultShift(e.target.value as 'Mañana' | 'Tarde')}
+                onChange={e => setDefaultShift(e.target.value as 'Mañana' | 'Tarde' | 'Noche')}
                 className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
               >
                 <option value="Mañana">Mañana</option>
                 <option value="Tarde">Tarde</option>
+                <option value="Noche">Noche</option>
               </select>
             </div>
           </div>

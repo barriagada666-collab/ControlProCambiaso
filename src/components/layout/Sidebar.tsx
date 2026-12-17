@@ -31,12 +31,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       className={`${isMobile ? 'flex w-72 h-full' : `${isOpen ? 'w-72' : 'w-20'} hidden md:flex`} bg-white dark:bg-gray-850 border-r border-slate-200 dark:border-gray-800 flex-col transition-all duration-300 ease-in-out z-20 shadow-xs`}
     >
       <div
-        className="px-4 py-4 flex items-center justify-between border-b-2 transition-colors"
+        className="min-h-[84px] px-4 py-3 flex items-center justify-center relative border-b-2 transition-colors shrink-0"
         style={{ backgroundColor: '#082840', borderBottomColor: '#c8a878' }}
       >
-        <BrandLogo compact={!isOpen} showSubtitle={isOpen} />
+        <BrandLogo compact={!isOpen} showSubtitle={isOpen} centered />
         {isMobile && (
-          <button onClick={() => setIsOpen(false)} aria-label="Cerrar menú" className="text-slate-300 hover:text-white">
+          <button
+            onClick={() => setIsOpen(false)}
+            aria-label="Cerrar menú"
+            className="absolute right-3 top-3 p-1 text-slate-300 hover:text-white"
+          >
             <Icon name="plus" className="rotate-45 w-5 h-5" />
           </button>
         )}

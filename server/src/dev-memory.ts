@@ -7,6 +7,7 @@ import * as schema from './db/schema';
 import { buildApp } from './app';
 import type { AppDb } from './db/client';
 import { ensureDefaultCatalog } from './modules/catalog/repository';
+import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from './modules/schedules/repository';
 import { ensureSection } from './modules/sections/repository';
 
 const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
@@ -46,6 +47,10 @@ const db = drizzle(client, { schema });
 const typedDb = db as unknown as AppDb;
 for (const section of DEFAULT_SECTIONS) await ensureSection(typedDb, section);
 await ensureDefaultCatalog(typedDb);
+await ensureDefaultWorkSchedules(typedDb);
+await ensureAllSectionSchedules(typedDb);
+const curYear = new Date().getFullYear();
+await ensureOfficialChileanHolidays(typedDb, [curYear - 1, curYear, curYear + 1]);
 const app = await buildApp({ db: typedDb, config, logger: true });
 
 const shutdown = async (): Promise<void> => {

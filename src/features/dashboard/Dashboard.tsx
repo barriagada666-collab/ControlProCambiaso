@@ -8,7 +8,8 @@ import { logEvent } from '../../utils/logger';
 import { 
   calculateDailyOverview, 
   calculateWeeklyStats, 
-  calculateTopLateWorkers
+  calculateTopLateWorkers,
+  countConsecutiveAbsences,
 } from '../../utils/statsUtils';
 import { useToast } from '../../hooks/useToast';
 import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
@@ -48,6 +49,15 @@ export const Dashboard = () => {
   const topLateWorkers = useMemo(() => {
     return calculateTopLateWorkers(workers, attendance, sectionFilter);
   }, [workers, attendance, sectionFilter]);
+
+  const consecutiveAbsenceAlerts = useMemo(() => {
+    const threshold = Math.max(1, systemParams.maxConsecutiveAbsences);
+    return workers
+      .filter(w => w.active && (!sectionFilter || w.section === sectionFilter))
+      .map(w => ({ worker: w, days: countConsecutiveAbsences(attendance[w.id], todayKey) }))
+      .filter(item => item.days >= threshold)
+      .sort((a, b) => b.days - a.days);
+  }, [workers, attendance, todayKey, sectionFilter, systemParams.maxConsecutiveAbsences]);
 
   const handleExportPDF = async () => {
       try {
@@ -95,7 +105,7 @@ export const Dashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
-       {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+       {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-2">
            <div>
                <h2 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -115,8 +125,8 @@ export const Dashboard = () => {
                 <option value="">Todas las Secciones</option>
                 {sections.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
-              <Button variant="secondary" onClick={handleExportCSV} icon="list">CSV</Button>
-              <Button onClick={() => void handleExportPDF()} icon="upload" className="shadow-lg shadow-indigo-500/20">PDF</Button>
+              <Button variant="secondary" className="whitespace-nowrap" onClick={handleExportCSV} icon="list">CSV</Button>
+              <Button onClick={() => void handleExportPDF()} icon="upload" className="whitespace-nowrap shadow-lg shadow-indigo-500/20">PDF</Button>
            </div>
        </div>
 
@@ -216,16 +226,22 @@ export const Dashboard = () => {
              </div>
              <div className="p-4 rounded-2xl border border-amber-100 bg-amber-50/40 dark:bg-amber-900/10 space-y-2">
                <h4 className="text-xs font-black uppercase text-amber-700 dark:text-amber-300">
-                 Novedades críticas hoy ({criticalWorkers.length})
+                 Ausencias consecutivas (&ge; {systemParams.maxConsecutiveAbsences} días: {consecutiveAbsenceAlerts.length}) · Críticas hoy ({criticalWorkers.length})
                </h4>
-               {criticalWorkers.slice(0, 8).map(w => (
+               {consecutiveAbsenceAlerts.slice(0, 5).map(item => (
+                 <div key={`consec-${item.worker.id}`} className="flex items-center justify-between text-xs p-2 rounded-xl bg-white dark:bg-gray-800 border border-red-100">
+                   <span className="font-bold truncate">{item.worker.name} ({item.worker.section})</span>
+                   <Badge className="bg-red-100 text-red-700">{item.days} días seguidos</Badge>
+                 </div>
+               ))}
+               {criticalWorkers.slice(0, 6).map(w => (
                  <div key={w.id} className="flex items-center justify-between text-xs p-2 rounded-xl bg-white dark:bg-gray-800 border border-slate-100">
                    <span className="font-bold truncate">{w.name} ({w.section})</span>
                    <Badge className="bg-amber-100 text-amber-700">{w.statusLabel}</Badge>
                  </div>
                ))}
-               {criticalWorkers.length === 0 && (
-                 <p className="text-xs text-emerald-600 font-semibold">Sin novedades críticas registradas hoy.</p>
+               {criticalWorkers.length === 0 && consecutiveAbsenceAlerts.length === 0 && (
+                 <p className="text-xs text-emerald-600 font-semibold">Sin novedades críticas ni ausencias prolongadas.</p>
                )}
              </div>
            </div>

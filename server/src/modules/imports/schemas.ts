@@ -4,7 +4,7 @@ import { isValidDateKey } from '../../domain/dates';
 import { createWorkerSchema } from '../workers/schemas';
 
 const dateKeySchema = z.string().refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).');
-const typeCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{1,30}$/, 'Código de novedad inválido.');
+const typeCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_/]{1,30}$/, 'Código de novedad inválido.');
 
 export const SOURCE_TYPES = [
   'OUTLOOK_TEXT',
@@ -41,6 +41,19 @@ export const commitImportSchema = z.object({
       reason: z.string().trim().max(300).optional(),
       comment: z.string().trim().max(500).optional(),
       documentRef: z.string().trim().max(250).optional(),
+      scheduleCode: z.enum(['MANANA', 'TARDE', 'NOCHE']).optional(),
+      rotatingShiftCode: z.enum(['A', 'B', 'C', 'D']).nullable().optional(),
+      periodEndDate: dateKeySchema.optional(),
+      scheduledHours: z.coerce.number().min(0).max(24).optional(),
+      workedHours: z.coerce.number().min(0).max(24).optional(),
+      actualStartTime: z.string().trim().max(5).optional(),
+      actualEndTime: z.string().trim().max(5).optional(),
+      lateMinutes: z.coerce.number().int().min(0).max(1440).optional(),
+      earlyExitMinutes: z.coerce.number().int().min(0).max(1440).optional(),
+      exitMode: z.enum(['EARLY_EXIT', 'TEMPORARY_EXIT']).optional(),
+      authorizedBy: z.string().trim().max(80).optional(),
+      notifiedBy: z.string().trim().max(120).optional(),
+      authorizedException: z.boolean().optional(),
     }).strict().refine(
       r => (r.workerId !== undefined || !!r.workerRut) && (r.status !== undefined || r.typeCode !== undefined),
       { message: 'Cada registro requiere trabajador (ID o RUT) y novedad (status o typeCode).' }

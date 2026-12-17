@@ -42,4 +42,38 @@ describe('reportsUtils', () => {
     expect(filtered.totalRecords).toBe(2);
     expect(filtered.rows.every(r => r.workerName === 'Carlos Díaz')).toBe(true);
   });
+
+  it('separa AS/AC de LIB, PE, VAC, LIC y PC sin contaminar inasistencias ni tasas', () => {
+    const richAttendance: AttendanceData = {
+      '1': {
+        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.PRESENT, typeCode: 'P', section: 'Sellado', updatedAt: 1 },
+        '2026-11-03': { dateKey: '2026-11-03', status: AttendanceStatus.PRESENT, typeCode: 'PP', section: 'Sellado', updatedAt: 1 },
+        '2026-11-04': { dateKey: '2026-11-04', status: AttendanceStatus.ABSENT, typeCode: 'AS', section: 'Sellado', updatedAt: 1 },
+        '2026-11-05': { dateKey: '2026-11-05', status: AttendanceStatus.ABSENT, typeCode: 'AC', section: 'Sellado', comment: 'Avisó', updatedAt: 1 },
+        '2026-11-06': { dateKey: '2026-11-06', status: AttendanceStatus.LIB, typeCode: 'LIB', section: 'Sellado', updatedAt: 1 },
+      },
+      '2': {
+        '2026-11-02': { dateKey: '2026-11-02', status: AttendanceStatus.PERMIT, typeCode: 'PE', reason: 'Matrimonio', section: 'Extrusión', updatedAt: 1 },
+        '2026-11-03': { dateKey: '2026-11-03', status: AttendanceStatus.PC, typeCode: 'PC', section: 'Extrusión', updatedAt: 1 },
+        '2026-11-04': { dateKey: '2026-11-04', status: AttendanceStatus.LATE, typeCode: 'AT', lateMinutes: 25, section: 'Extrusión', updatedAt: 1 },
+        '2026-11-05': { dateKey: '2026-11-05', status: AttendanceStatus.LICENSE, typeCode: 'L/C', reason: 'Diagnóstico', section: 'Extrusión', updatedAt: 1 },
+      },
+    };
+    const res = computeReportAnalytics(workers, richAttendance, DEFAULT_ATTENDANCE_CATALOG, DEFAULT_REPORT_FILTERS, null, { viewerRedaction: true });
+    expect(res.totalPresentNormal).toBe(1);
+    expect(res.totalPresentEarlyExit).toBe(1);
+    expect(res.totalLates).toBe(1);
+    expect(res.totalLateMinutes).toBe(25);
+    expect(res.totalAttendances).toBe(3); // P + PP + AT
+    expect(res.totalAbsencesUnnotified).toBe(1); // AS
+    expect(res.totalAbsencesNotified).toBe(1); // AC
+    expect(res.totalAbsences).toBe(2); // Solo AS + AC
+    expect(res.totalRestLib).toBe(1);
+    expect(res.totalPermits).toBe(1);
+    expect(res.totalCompensatory).toBe(1);
+    expect(res.totalLicenses).toBe(1);
+    expect(res.evaluableRecords).toBe(7); // 9 totales - 1 LIB - 1 PC
+    const licRow = res.rows.find(r => r.typeCode === 'LIC');
+    expect(licRow?.reason).toBe('Detalle médico reservado');
+  });
 });

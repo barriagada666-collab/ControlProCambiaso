@@ -1,27 +1,34 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Badge, BaseModal, Button, Card, Input, Toast } from '../../components/common/UiComponents';
 import { useApp } from '../../context/AppContext';
+import { HISTORICAL_VARIANTS_INFO, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendanceCatalog';
 import { useToast } from '../../hooks/useToast';
-import { AttendanceCatalogItem, AttendanceStatus } from '../../types/domain';
+import { AttendanceCatalogItem, AttendanceStatus, UserRole } from '../../types/domain';
 
 const COLOR_PRESETS = [
-  '#10b981', '#ef4444', '#f59e0b', '#ec4899', '#a855f7',
+  '#10b981', '#0d9488', '#ef4444', '#f59e0b', '#ec4899', '#8b5cf6',
   '#3b82f6', '#f97316', '#6366f1', '#0ea5e9', '#14b8a6', '#b91c1c', '#64748b',
 ];
 
+const OFFICIAL_CODE_SET = new Set<string>(OFFICIAL_ATTENDANCE_CODES);
+
 const BASE_LABELS: Record<AttendanceStatus, string> = {
-  [AttendanceStatus.PRESENT]: 'Presente (Computa como asistencia)',
-  [AttendanceStatus.LATE]: 'Atraso (Presente fuera de horario)',
-  [AttendanceStatus.ABSENT]: 'Inasistencia',
-  [AttendanceStatus.LICENSE]: 'Licencia médica',
-  [AttendanceStatus.VACATION]: 'Vacaciones',
-  [AttendanceStatus.PERMIT]: 'Permiso',
+  [AttendanceStatus.PRESENT]: 'Asistencia / Asistencia con incidencia',
+  [AttendanceStatus.LATE]: 'Asistencia con incidencia (Atraso)',
+  [AttendanceStatus.ABSENT]: 'Inasistencia (AS / AC)',
+  [AttendanceStatus.LIB]: 'Descanso programado (Libre — no es inasistencia)',
+  [AttendanceStatus.LICENSE]: 'Ausencia justificada (Licencia médica)',
+  [AttendanceStatus.VACATION]: 'Ausencia justificada (Vacaciones)',
+  [AttendanceStatus.PERMIT]: 'Permiso Especial (PE — no es inasistencia)',
+  [AttendanceStatus.PC]: 'Acuerdo compensatorio (Pacto Compensatorio)',
 };
 
 export const CatalogView = () => {
-  const { catalog, addCatalogItem, updateCatalogItem, toggleCatalogItem } = useApp();
+  const { user, catalog, addCatalogItem, updateCatalogItem, toggleCatalogItem } = useApp();
   const { toast, showToast, hideToast } = useToast();
+  const isAdmin = user?.role === UserRole.ADMIN;
 
+  const [showHistorical, setShowHistorical] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editing, setEditing] = useState<AttendanceCatalogItem | null>(null);
   const [saving, setSaving] = useState(false);
@@ -34,7 +41,20 @@ export const CatalogView = () => {
   const [requiresReason, setRequiresReason] = useState(false);
   const [requiresDocument, setRequiresDocument] = useState(false);
   const [countsAsAbsence, setCountsAsAbsence] = useState(false);
+  const [allowsPeriod, setAllowsPeriod] = useState(false);
+  const [requiresAuthorization, setRequiresAuthorization] = useState(false);
+  const [requiresSchedule, setRequiresSchedule] = useState(false);
   const [sortOrder, setSortOrder] = useState(150);
+
+  const visibleCatalog = useMemo(
+    () =>
+      [...catalog]
+        .filter(item => (showHistorical ? true : !item.isHistorical))
+        .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'es')),
+    [catalog, showHistorical]
+  );
+
+  const editingIsOfficial = editing ? OFFICIAL_CODE_SET.has(editing.code.toUpperCase()) : false;
 
   const openCreate = () => {
     setEditing(null);
@@ -46,6 +66,9 @@ export const CatalogView = () => {
     setRequiresReason(true);
     setRequiresDocument(false);
     setCountsAsAbsence(false);
+    setAllowsPeriod(false);
+    setRequiresAuthorization(false);
+    setRequiresSchedule(false);
     setSortOrder(150);
     setIsModalOpen(true);
   };
@@ -60,12 +83,19 @@ export const CatalogView = () => {
     setRequiresReason(item.requiresReason);
     setRequiresDocument(item.requiresDocument);
     setCountsAsAbsence(item.countsAsAbsence);
+    setAllowsPeriod(Boolean(item.allowsPeriod));
+    setRequiresAuthorization(Boolean(item.requiresAuthorization));
+    setRequiresSchedule(Boolean(item.requiresSchedule));
     setSortOrder(item.sortOrder);
     setIsModalOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      showToast('Solo Administrador puede modificar la definición del catálogo.', 'error');
+      return;
+    }
     if (name.trim().length < 2 || shortCode.trim().length < 1) {
       showToast('Completa el nombre y la sigla visual (1 a 8 caracteres).', 'error');
       return;
@@ -76,16 +106,20 @@ export const CatalogView = () => {
         const ok = await updateCatalogItem(editing.id, {
           name: name.trim(),
           shortCode: shortCode.trim().toUpperCase(),
-          baseStatus,
+          ...(editingIsOfficial ? {} : { baseStatus, countsAsAbsence }),
           color,
           requiresReason,
           requiresDocument,
-          countsAsAbsence,
+          allowsPeriod,
+          requiresAuthorization,
+          requiresSchedule,
           sortOrder,
         });
         if (ok) {
           showToast('Tipo de novedad actualizado', 'success');
           setIsModalOpen(false);
+        } else {
+          showToast('No se pudo actualizar el tipo de novedad.', 'error');
         }
       } else {
         const derivedCode = (code.trim() || name.trim())
@@ -105,12 +139,17 @@ export const CatalogView = () => {
           requiresReason,
           requiresDocument,
           countsAsAbsence,
+          allowsPeriod,
+          requiresAuthorization,
+          requiresSchedule,
           active: true,
           sortOrder,
         });
         if (ok) {
           showToast('Tipo de novedad creado', 'success');
           setIsModalOpen(false);
+        } else {
+          showToast('No se pudo crear el tipo de novedad.', 'error');
         }
       }
     } finally {
@@ -119,17 +158,26 @@ export const CatalogView = () => {
   };
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 animate-fadeIn">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+    <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn">
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
-          <h2 className="text-2xl font-black dark:text-white">Catálogo de Novedades y Estados</h2>
+          <h2 className="text-2xl font-black dark:text-white">Catálogo Oficial de Asistencia y Novedades</h2>
           <p className="text-sm text-slate-500">
-            Configura los tipos de asistencia, permisos, licencias, sanciones y capacitaciones visibles en el calendario y reportes.
+            Fuente única centralizada (AS, AC, LIB, LIC, P, PP, PE, VAC, AT, PC) compartida por Calendario, Gantt, Importador IA, Informes y Exportaciones.
           </p>
         </div>
-        <Button icon="plus" onClick={openCreate}>Nueva novedad</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={showHistorical ? 'primary' : 'secondary'}
+            onClick={() => setShowHistorical(v => !v)}
+          >
+            {showHistorical ? 'Ocultar variantes históricas' : 'Ver variantes históricas'}
+          </Button>
+          {isAdmin && <Button icon="plus" onClick={openCreate}>Nueva novedad</Button>}
+        </div>
       </div>
 
       <Card className="overflow-hidden">
@@ -137,55 +185,86 @@ export const CatalogView = () => {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 dark:bg-gray-900 uppercase font-bold text-slate-500 border-b border-slate-200 dark:border-gray-700">
               <tr>
-                <th className="p-3">Indicador</th>
-                <th className="p-3">Nombre</th>
-                <th className="p-3">Código interno</th>
-                <th className="p-3">Categoría KPI</th>
-                <th className="p-3">Reglas</th>
+                <th className="p-3">Código</th>
+                <th className="p-3">Nombre Oficial</th>
+                <th className="p-3">Categoría Funcional</th>
+                <th className="p-3">Reglas y Variantes Históricas</th>
                 <th className="p-3 text-center">Estado</th>
                 <th className="p-3 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
-              {catalog.map(item => (
-                <tr key={item.id} className={!item.active ? 'opacity-60 bg-slate-50/50 dark:bg-gray-900/30' : ''}>
-                  <td className="p-3">
-                    <span
-                      className="inline-flex items-center justify-center min-w-[36px] px-2 py-1 rounded-lg font-black text-white shadow-xs"
-                      style={{ backgroundColor: item.color }}
-                    >
-                      {item.shortCode}
-                    </span>
-                  </td>
-                  <td className="p-3 font-bold dark:text-white">
-                    {item.name}
-                    {item.isSystem && <span className="ml-2 text-[10px] font-normal text-slate-400">(Base)</span>}
-                  </td>
-                  <td className="p-3 font-mono text-slate-500">{item.code}</td>
-                  <td className="p-3 dark:text-gray-300">{BASE_LABELS[item.baseStatus] ?? item.baseStatus}</td>
-                  <td className="p-3 space-x-1">
-                    {item.requiresReason && <Badge className="bg-amber-100 text-amber-800">Motivo obl.</Badge>}
-                    {item.requiresDocument && <Badge className="bg-pink-100 text-pink-700">Doc. obl.</Badge>}
-                    {item.countsAsAbsence && <Badge className="bg-red-100 text-red-700">Ausencia</Badge>}
-                  </td>
-                  <td className="p-3 text-center">
-                    <Badge className={item.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
-                      {item.active ? 'Activo' : 'Inactivo'}
-                    </Badge>
-                  </td>
-                  <td className="p-3 text-right space-x-2">
-                    <Button size="sm" variant="secondary" onClick={() => openEdit(item)}>Editar</Button>
-                    <Button
-                      size="sm"
-                      variant={item.active ? 'danger' : 'soft'}
-                      disabled={item.code === 'PRESENT' && item.active}
-                      onClick={() => void toggleCatalogItem(item.id).then(ok => ok && showToast(item.active ? 'Desactivado' : 'Activado', 'success'))}
-                    >
-                      {item.active ? 'Desactivar' : 'Activar'}
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+              {visibleCatalog.map(item => {
+                const isOfficial = OFFICIAL_CODE_SET.has(item.code.toUpperCase());
+                const variants = HISTORICAL_VARIANTS_INFO[item.code.toUpperCase()] ?? [];
+                return (
+                  <tr key={item.id} className={!item.active ? 'opacity-60 bg-slate-50/50 dark:bg-gray-900/30' : ''}>
+                    <td className="p-3">
+                      <span
+                        className="inline-flex items-center justify-center min-w-[44px] px-2 py-1 rounded-lg font-black text-white shadow-xs"
+                        style={{ backgroundColor: item.color }}
+                      >
+                        {item.shortCode}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <div className="font-bold dark:text-white flex flex-wrap items-center gap-1.5">
+                        <span>{item.name}</span>
+                        {isOfficial && <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">Oficial</Badge>}
+                        {item.isHistorical && <Badge className="bg-slate-200 text-slate-700">Variante histórica</Badge>}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-400 mt-0.5">{item.code}</div>
+                    </td>
+                    <td className="p-3 dark:text-gray-300">
+                      <div className="font-semibold">{item.category ?? (BASE_LABELS[item.baseStatus] ?? item.baseStatus)}</div>
+                      {item.statisticalTreatment && (
+                        <div className="text-[10px] font-mono text-slate-400">{item.statisticalTreatment}</div>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-1">
+                        {item.countsAsAbsence ? (
+                          <Badge className="bg-red-100 text-red-700">Cuenta inasistencia</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-100 text-emerald-700">No es inasistencia</Badge>
+                        )}
+                        {item.requiresReason && <Badge className="bg-amber-100 text-amber-800">Motivo</Badge>}
+                        {item.requiresDocument && <Badge className="bg-pink-100 text-pink-700">Documento</Badge>}
+                        {item.allowsPeriod && <Badge className="bg-blue-100 text-blue-700">Período</Badge>}
+                        {item.requiresAuthorization && <Badge className="bg-purple-100 text-purple-700">Autorización</Badge>}
+                        {item.requiresSchedule && <Badge className="bg-orange-100 text-orange-700">Horario</Badge>}
+                        {variants.length > 0 && (
+                          <Badge className="bg-slate-100 text-slate-600 dark:bg-gray-700 dark:text-gray-200">
+                            Normaliza: {variants.join(', ')}
+                          </Badge>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-3 text-center">
+                      <Badge className={item.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                        {item.active ? 'Activo' : 'Inactivo'}
+                      </Badge>
+                    </td>
+                    <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                      {isAdmin ? (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => openEdit(item)}>Editar</Button>
+                          <Button
+                            size="sm"
+                            variant={item.active ? 'danger' : 'soft'}
+                            disabled={(item.code === 'PRESENT' || item.code === 'P') && item.active}
+                            onClick={() => void toggleCatalogItem(item.id).then(ok => ok && showToast(item.active ? 'Desactivado' : 'Activado', 'success'))}
+                          >
+                            {item.active ? 'Desactivar' : 'Activar'}
+                          </Button>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Solo lectura</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -197,6 +276,12 @@ export const CatalogView = () => {
         title={editing ? `Editar novedad: ${editing.name}` : 'Crear tipo de novedad'}
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {editingIsOfficial && (
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+              Código oficial ({editing?.code}): su clasificación estadística e integridad histórica están protegidas y no pueden alterarse.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Nombre visible"
@@ -219,7 +304,7 @@ export const CatalogView = () => {
             <Input
               label="Código técnico (opcional, auto-generado)"
               value={code}
-              onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}
+              onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_/]/g, ''))}
               placeholder="Ej. UNION_PERMIT"
             />
           )}
@@ -228,8 +313,9 @@ export const CatalogView = () => {
             <label className="text-xs font-bold text-slate-500 uppercase mb-1 block">Clasificación estadística (KPI)</label>
             <select
               value={baseStatus}
+              disabled={editingIsOfficial}
               onChange={e => setBaseStatus(e.target.value as AttendanceStatus)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm disabled:opacity-60"
             >
               {(Object.keys(BASE_LABELS) as AttendanceStatus[]).map(st => (
                 <option key={st} value={st}>{BASE_LABELS[st]}</option>
@@ -273,8 +359,25 @@ export const CatalogView = () => {
               Requiere documento
             </label>
             <label className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/40 cursor-pointer">
-              <input type="checkbox" checked={countsAsAbsence} onChange={e => setCountsAsAbsence(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={countsAsAbsence}
+                disabled={editingIsOfficial}
+                onChange={e => setCountsAsAbsence(e.target.checked)}
+              />
               Cuenta como ausencia
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/40 cursor-pointer">
+              <input type="checkbox" checked={allowsPeriod} onChange={e => setAllowsPeriod(e.target.checked)} />
+              Permite período
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/40 cursor-pointer">
+              <input type="checkbox" checked={requiresAuthorization} onChange={e => setRequiresAuthorization(e.target.checked)} />
+              Requiere autorización
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/40 cursor-pointer">
+              <input type="checkbox" checked={requiresSchedule} onChange={e => setRequiresSchedule(e.target.checked)} />
+              Requiere horario
             </label>
           </div>
 

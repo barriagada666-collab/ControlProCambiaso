@@ -4,17 +4,19 @@ import cambiasoLogoGold from '../../assets/branding/cambiaso-logo-gold.png';
 interface BrandLogoProps {
   compact?: boolean;
   showSubtitle?: boolean;
+  centered?: boolean;
 }
 
 /** Logotipo oficial Cambiaso (Desde 1875) en variantes completa y emblema compacto. */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   compact = false,
   showSubtitle = true,
+  centered = true,
 }) => {
   if (compact) {
     return (
       <div
-        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border shadow-xs"
+        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border shadow-xs mx-auto"
         style={{ backgroundColor: '#082840', borderColor: '#c8a878' }}
         aria-label="Emblema Cambiaso Desde 1875"
       >
@@ -30,14 +32,17 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   }
 
   return (
-    <div className="flex flex-col items-start select-none">
+    <div className={`flex flex-col select-none w-full ${centered ? 'items-center text-center' : 'items-start text-left'}`}>
       <img
         src={cambiasoLogoGold}
         alt="Cambiaso Desde 1875"
-        className="h-11 w-auto object-contain"
+        className="h-12 w-auto object-contain block"
       />
       {showSubtitle && (
-        <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.16em]" style={{ color: '#c8a878' }}>
+        <span
+          className="mt-1.5 pt-1 border-t text-[9px] font-extrabold uppercase tracking-[0.2em] whitespace-nowrap"
+          style={{ color: '#c8a878', borderTopColor: 'rgba(200,168,120,0.28)' }}
+        >
           Control de Asistencia
         </span>
       )}

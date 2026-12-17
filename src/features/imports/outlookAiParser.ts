@@ -1,9 +1,37 @@
-import type {
-  AttendanceCatalogItem, AttendanceData, AttendanceStatus, SubqExtractedRecord, Worker,
+import {
+  AttendanceCatalogItem,
+  AttendanceData,
+  AttendanceStatus,
+  PlanningBootstrapPayload,
+  RotatingShiftCode,
+  SubqExtractedRecord,
+  Worker,
+  WorkScheduleCode,
 } from '../../types/domain';
+import {
+  fallbackOfficialCode,
+  normalizeOfficialCode,
+  validateCodeWithSchedule,
+} from '../../domain/attendanceCatalog';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { isValidDateKey } from '../../utils/dateUtils';
-import { normalize } from './importParser';
+import {
+  isForbiddenShiftValue,
+  resolveWorkerDaySchedule,
+  ROTATING_SHIFT_CODES,
+} from '../../utils/scheduleEngine';
+import {
+  NO_COLUMN,
+  dateColumnsOf,
+  guessMapping,
+  isAggregateSummaryHeader,
+  normalize,
+  parseDayNumberHeader,
+  parseExcelDate,
+  prepareSheet,
+  suggestMode,
+} from './importParser';
+import type { LoadedSheetMatrix } from './fileExtractors';
 
 export type ImportClassification =
   | 'VALID'
@@ -33,7 +61,10 @@ export interface SmartImportRow {
   rawDate: string;
 
   typeCode: string;
+  originalCode?: string;
   status: AttendanceStatus;
+  scheduleCode?: WorkScheduleCode;
+  shiftCode?: RotatingShiftCode | null;
   rawNovelty: string;
   reason: string;
   comment: string;
@@ -246,19 +277,29 @@ const extractTimeMention = (raw: string): string => {
 export const classifyNoveltyText = (
   rawTail: string,
   catalog: AttendanceCatalogItem[]
-): ClassifiedNovelty => {
+): ClassifiedNovelty & { originalCode?: string } => {
   const cleaned = rawTail.trim().replace(/^[–—\-:;,.\s]+/, '').trim();
   const norm = normalize(cleaned);
 
-  const findCode = (code: string, fallbackStatus: AttendanceStatus): { typeCode: string; status: AttendanceStatus } => {
-    const entry = catalog.find(c => c.code === code && c.active) ?? catalog.find(c => c.code === code);
-    return entry
-      ? { typeCode: entry.code, status: entry.baseStatus }
-      : { typeCode: fallbackStatus, status: fallbackStatus };
+  const findCode = (
+    preferredCode: string,
+    fallbackStatus: AttendanceStatus,
+    legacyAliases: string[] = []
+  ): { typeCode: string; status: AttendanceStatus; originalCode?: string } => {
+    const entry =
+      catalog.find(c => c.code.toUpperCase() === preferredCode.toUpperCase() && !c.isHistorical && c.active) ??
+      catalog.find(c => c.code.toUpperCase() === preferredCode.toUpperCase()) ??
+      legacyAliases.map(a => catalog.find(c => c.code.toUpperCase() === a.toUpperCase())).find(Boolean);
+    const normOfficial = normalizeOfficialCode(cleaned);
+    return {
+      typeCode: entry?.code ?? preferredCode,
+      status: entry?.baseStatus ?? fallbackStatus,
+      originalCode: normOfficial?.normalizedFromVariant ? normOfficial.originalCode : undefined,
+    };
   };
 
   if (!cleaned) {
-    const fb = findCode('OTHER', 'PERMIT' as AttendanceStatus);
+    const fb = findCode('PE', AttendanceStatus.PERMIT, ['OTHER', 'PERMIT']);
     return {
       ...fb,
       reason: '',
@@ -272,7 +313,7 @@ export const classifyNoveltyText = (
 
   // Fragmentos truncados comunes en correos reales: "Se retira a", "c.", "con"
   if (/^(?:se retira a|retiro a|ingresa a|c\.?|con|l\s*\/?)$/i.test(cleaned)) {
-    const fb = findCode('OTHER', 'PERMIT' as AttendanceStatus);
+    const fb = findCode('PE', AttendanceStatus.PERMIT, ['OTHER', 'PERMIT']);
     return {
       ...fb,
       reason: cleaned,
@@ -287,9 +328,68 @@ export const classifyNoveltyText = (
   const isIst = /\bist\b/i.test(norm);
   const docRef = isIst ? 'IST' : '';
 
+  // Directo por código oficial o variante histórica exacta (AS, AC, LIB, LIC, L/C, L, P, PP, PE, VAC, V, VA, AT, PC)
+  const exactNorm = normalizeOfficialCode(cleaned);
+  if (exactNorm) {
+    const fb = findCode(exactNorm.officialCode, exactNorm.entry.baseStatus);
+    return {
+      ...fb,
+      originalCode: exactNorm.normalizedFromVariant ? exactNorm.originalCode : undefined,
+      reason: exactNorm.entry.name,
+      comment: exactNorm.officialCode === 'AS' || exactNorm.officialCode === 'P' || exactNorm.officialCode === 'LIB' ? '' : cleaned,
+      documentRef: docRef,
+      incomplete: false,
+      needsReview: exactNorm.normalizedFromVariant && ['L', 'V'].includes(exactNorm.originalCode.toUpperCase()) ? false : false,
+    };
+  }
+
+  // Pacto Compensatorio (PC) — NUNCA convertir en LIB, P, VAC o inasistencia
+  if (norm.includes('pacto compens') || norm === 'pc' || norm.includes('acuerdo compensatorio')) {
+    const fb = findCode('PC', AttendanceStatus.PC);
+    return {
+      ...fb,
+      reason: 'Pacto Compensatorio',
+      comment: cleaned,
+      documentRef: '',
+      incomplete: false,
+      needsReview: false,
+    };
+  }
+
+  // Libre / Descanso programado (LIB) — NUNCA inasistencia
+  if (norm === 'lib' || norm === 'libre' || norm.includes('esta libre') || norm.includes('dia libre') || norm.includes('descanso programado')) {
+    const fb = findCode('LIB', AttendanceStatus.LIB);
+    return {
+      ...fb,
+      reason: 'Día libre / descanso programado',
+      comment: cleaned,
+      documentRef: '',
+      incomplete: false,
+      needsReview: false,
+    };
+  }
+
+  // Permiso Especial motivos iniciales (Matrimonio, Fallecimiento, Nacimiento de hijo o hija)
+  if (norm.includes('matrimonio') || norm.includes('fallecimiento') || norm.includes('fallec') || norm.includes('nacimiento')) {
+    const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
+    const specificReason = norm.includes('matrimonio')
+      ? 'Matrimonio'
+      : norm.includes('fallec')
+        ? 'Fallecimiento de familiar'
+        : 'Nacimiento de hijo o hija';
+    return {
+      ...fb,
+      reason: specificReason,
+      comment: cleaned,
+      documentRef: docRef,
+      incomplete: false,
+      needsReview: false,
+    };
+  }
+
   // Renuncia / término
   if (norm.includes('renuncio') || norm.includes('renuncia') || norm.includes('finiquit')) {
-    const fb = findCode('OTHER', 'PERMIT' as AttendanceStatus);
+    const fb = findCode('AS', AttendanceStatus.ABSENT, ['OTHER']);
     return {
       ...fb,
       reason: 'Renuncia informada',
@@ -301,12 +401,13 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Vacaciones + posible mezcla ("Vacaciones// Permiso")
-  if (/\bvac(?:aciones|acion|\.|,|$)/.test(norm) || norm.startsWith('vac')) {
-    const fb = findCode('VACATION', 'VACATION' as AttendanceStatus);
+  // Vacaciones + variantes V / VA + mezcla ("Vacaciones// Permiso")
+  if (/\bvac(?:aciones|acion|\.|,|$)/.test(norm) || norm.startsWith('vac') || norm === 'v' || norm === 'va') {
+    const fb = findCode('VAC', AttendanceStatus.VACATION, ['VACATION']);
     const mixed = norm.includes('permiso');
     return {
       ...fb,
+      originalCode: (norm === 'v' || norm === 'va') ? cleaned : undefined,
       reason: 'Vacaciones',
       comment: cleaned,
       documentRef: '',
@@ -316,16 +417,21 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Licencia médica / L/M / IST
+  // Licencia médica / L/M / L/C / L / IST
   if (
-    /\bl\s*\/\s*m(?:edica)?\b/.test(norm) ||
+    /\bl\s*\/\s*[mc](?:edica)?\b/.test(norm) ||
+    norm === 'l' ||
+    norm === 'lm' ||
+    norm === 'lic' ||
     /\blic(?:encia)?\b/.test(norm) ||
     /\benviado a ist\b/.test(norm) ||
     /\bmutual\b|\bachs\b/.test(norm)
   ) {
-    const fb = findCode('LICENSE', 'LICENSE' as AttendanceStatus);
+    const fb = findCode('LIC', AttendanceStatus.LICENSE, ['LICENSE']);
+    const isVariant = /^l(?:\s*\/\s*[mc])?$/i.test(cleaned);
     return {
       ...fb,
+      originalCode: isVariant ? cleaned : undefined,
       reason: isIst ? 'Licencia médica / Derivado IST' : 'Licencia médica',
       comment: cleaned,
       documentRef: docRef,
@@ -334,28 +440,19 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Retiro o salida con permiso / horario
+  // Retiro anticipado / salida con permiso -> PP (Presente con retiro anticipado o salida con permiso)
   if (
     norm.includes('se retira') ||
     norm.includes('retira a') ||
+    norm.includes('salio antes') ||
+    norm.includes('retiro anticipado') ||
     /\bsale\b.*\b(?:regresa|ingresa|hrs|horas|\d{1,2}[:.]\d{2})\b/.test(norm)
   ) {
-    const isMedicalOrSpecial =
-      isIst ||
-      norm.includes('enferm') ||
-      norm.includes('fallec') ||
-      norm.includes('emergencia') ||
-      norm.includes('curacion') ||
-      norm.includes('sindical') ||
-      norm.includes('tramite') ||
-      norm.includes('t / personal') ||
-      norm.includes('servipag');
-
-    if (isIst || norm.includes('fallec')) {
-      const fb = findCode('PERMIT', 'PERMIT' as AttendanceStatus);
+    if (isIst && !norm.includes('se retira')) {
+      const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
       return {
         ...fb,
-        reason: isIst ? 'Retiro médico / IST' : 'Permiso especial',
+        reason: 'Retiro médico / IST',
         comment: cleaned,
         documentRef: docRef,
         incomplete: false,
@@ -363,11 +460,11 @@ export const classifyNoveltyText = (
       };
     }
 
-    const fb = findCode('PRESENT', 'PRESENT' as AttendanceStatus);
+    const fb = findCode('PP', AttendanceStatus.PRESENT, ['PRESENT']);
     const timeMention = extractTimeMention(cleaned);
     return {
       ...fb,
-      reason: isMedicalOrSpecial ? 'Retiro con permiso justificado' : 'Retiro con permiso',
+      reason: isIst ? 'Retiro médico / IST con permiso' : 'Retiro anticipado / salida con permiso',
       comment: timeMention ? cleaned : `Retiro informado: ${cleaned}`,
       documentRef: docRef,
       incomplete: false,
@@ -375,16 +472,17 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Ingreso tardío / atraso
+  // Ingreso tardío / atraso -> AT
   if (
     norm.includes('ingresa a') ||
     /\b(?:a las|hrs|horas)\b.*\d{1,2}[:.]\d{2}/.test(norm) ||
     /^\s*(?:ingresa|llega|a las)\s+\d/.test(norm) ||
     norm.includes('atraso') ||
+    norm.includes('atrasad') ||
     norm === 'at' ||
     norm === 'a/t'
   ) {
-    const fb = findCode('LATE', 'LATE' as AttendanceStatus);
+    const fb = findCode('AT', AttendanceStatus.LATE, ['LATE']);
     return {
       ...fb,
       reason: 'Atraso / Ingreso fuera de horario',
@@ -395,47 +493,24 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Permiso sin goce de sueldo
-  if (norm.includes('sin goce')) {
-    const fb = findCode('UNPAID_PERMIT', 'PERMIT' as AttendanceStatus);
-    return {
-      ...fb,
-      reason: 'Permiso sin goce de sueldo',
-      comment: cleaned,
-      documentRef: '',
-      incomplete: false,
-      needsReview: false,
-    };
-  }
-
-  // Comisión de servicio / Capacitación / Suspensión
-  if (norm.includes('comision')) {
-    const fb = findCode('COMMISSION', 'PRESENT' as AttendanceStatus);
-    return { ...fb, reason: 'Comisión de servicio', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
-  }
-  if (norm.includes('capacitacion') || norm.includes('curso') || norm.includes('charla')) {
-    const fb = findCode('TRAINING', 'PRESENT' as AttendanceStatus);
-    return { ...fb, reason: 'Capacitación', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
-  }
-  if (norm.includes('suspension') || norm.includes('suspendido')) {
-    const fb = findCode('SUSPENSION', 'ABSENT' as AttendanceStatus);
-    return { ...fb, reason: 'Suspensión', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
-  }
-
-  // Ausente con aviso / Ausente C/Permiso
+  // Ausente con aviso ("avisó que no asistirá", "Ausente c/aviso", "C / Permiso") -> AC o PE
   if (
-    (norm.includes('ausente') || norm.startsWith('c /') || norm.startsWith('c/')) &&
-    (norm.includes('c/aviso') || norm.includes('c / aviso') || norm.includes('con aviso') || norm.includes('c/a') || norm.includes('c/permiso') || norm.includes('c / permiso') || norm.includes('aviso') || norm.includes('enferm')) &&
     !norm.includes('sin aviso') &&
     !norm.includes('s/aviso') &&
     !norm.includes('s / aviso') &&
-    !norm.includes('s/a')
+    !norm.includes('s/a') &&
+    (
+      ((norm.includes('ausente') || norm.includes('no asist') || norm.startsWith('c /') || norm.startsWith('c/')) &&
+        (norm.includes('c/aviso') || norm.includes('c / aviso') || norm.includes('con aviso') || norm.includes('c/a') || norm.includes('aviso') || norm.includes('enferm'))) ||
+      norm.includes('c / permiso') ||
+      norm.includes('c/permiso')
+    )
   ) {
     if (norm.includes('c / permiso') || norm.includes('c/permiso')) {
-      const fb = findCode('PERMIT', 'PERMIT' as AttendanceStatus);
-      return { ...fb, reason: 'Con permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
+      const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
+      return { ...fb, reason: 'Permiso Especial / Con permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
     }
-    const fb = findCode('ABSENT_JUSTIFIED', 'ABSENT' as AttendanceStatus);
+    const fb = findCode('AC', AttendanceStatus.ABSENT, ['ABSENT_JUSTIFIED']);
     return {
       ...fb,
       reason: norm.includes('enferm') ? 'Ausente con aviso (Enfermo)' : 'Ausente con aviso',
@@ -446,13 +521,13 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Permiso administrativo explícito ("C / Permiso", "Permiso")
-  if (/\bpermiso\b|^c\s*\/\s*permiso/.test(norm) || norm === 'pa' || norm === 'pe') {
-    const fb = findCode('PERMIT', 'PERMIT' as AttendanceStatus);
-    return { ...fb, reason: 'Permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
+  // Permiso administrativo / especial explícito -> PE
+  if (/\bpermiso\b/.test(norm) || norm === 'pa' || norm === 'pe') {
+    const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
+    return { ...fb, reason: 'Permiso Especial / Administrativo', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
   }
 
-  // Ausente sin aviso / falta / S/Aviso / Ausente genérico
+  // Ausente sin aviso / falta / S/Aviso / Ausente genérico -> AS
   if (
     norm.includes('s / aviso') ||
     norm.includes('s/aviso') ||
@@ -463,10 +538,10 @@ export const classifyNoveltyText = (
     norm === 'as' ||
     norm === 'a'
   ) {
-    const fb = findCode('ABSENT', 'ABSENT' as AttendanceStatus);
+    const fb = findCode('AS', AttendanceStatus.ABSENT, ['ABSENT']);
     return {
       ...fb,
-      reason: norm.includes('sin aviso') || norm.includes('s/a') || norm.includes('s /') ? 'Ausente sin aviso' : 'Ausente',
+      reason: norm.includes('sin aviso') || norm.includes('s/a') || norm.includes('s /') ? 'Ausente sin aviso' : 'Ausente sin aviso',
       comment: norm.includes('aviso') ? cleaned : (norm === 'ausente' || norm === 'ausente.' ? '' : cleaned),
       documentRef: '',
       incomplete: false,
@@ -474,8 +549,15 @@ export const classifyNoveltyText = (
     };
   }
 
-  // Coincidencia contra tipos personalizados definidos en catálogo
+  // Presente normal explícito -> P
+  if (norm.includes('asistio normalmente') || norm.includes('presente') || norm === 'p') {
+    const fb = findCode('P', AttendanceStatus.PRESENT, ['PRESENT']);
+    return { ...fb, reason: 'Asistencia normal', comment: '', documentRef: '', incomplete: false, needsReview: false };
+  }
+
+  // Coincidencia contra tipos activos personalizados definidos en catálogo
   for (const cat of catalog) {
+    if (cat.isHistorical) continue;
     const catName = normalize(cat.name);
     const catShort = normalize(cat.shortCode);
     if ((catName && norm.includes(catName)) || (catShort && norm === catShort)) {
@@ -491,7 +573,7 @@ export const classifyNoveltyText = (
     }
   }
 
-  const fb = findCode('OTHER', 'PERMIT' as AttendanceStatus);
+  const fb = findCode('PE', AttendanceStatus.PERMIT, ['OTHER', 'PERMIT']);
   return {
     ...fb,
     reason: 'Novedad no estándar',
@@ -565,6 +647,7 @@ const detectHeaderSection = (lines: string[], knownSections: string[]): string |
 export interface ParseOutlookOptions {
   defaultSection?: string;
   knownSections?: string[];
+  planning?: Partial<PlanningBootstrapPayload>;
 }
 
 export const parseOutlookTextWithAI = (
@@ -784,7 +867,10 @@ export const parseOutlookTextWithAI = (
           dateKey: dk,
           rawDate: dk || 'Sin fecha',
           typeCode: novelty.typeCode,
+          originalCode: novelty.originalCode,
           status: novelty.status,
+          scheduleCode: worker?.scheduleCode,
+          shiftCode: worker?.rotatingShiftCode ?? null,
           rawNovelty: tail,
           reason: novelty.reason,
           comment: novelty.comment,
@@ -848,15 +934,21 @@ export const parseOutlookTextWithAI = (
     }
   }
 
-  return summarizeOutlookResult(extracted, detectedSection, dominantPeriod);
+  const revalidated = revalidateSmartRows(extracted, workers, existingAttendance, catalog, options.planning);
+  return {
+    ...revalidated,
+    detectedSection,
+    dominantPeriod,
+  };
 };
 
-/** Recalcula estado y clasificación cuando el usuario edita filas manualmente en la tabla de previsualización. */
+/** Recalcula estado y clasificación cuando el usuario edita filas manualmente y valida contra programación laboral. */
 export const revalidateSmartRows = (
   rows: SmartImportRow[],
   workers: Worker[],
   existingAttendance: AttendanceData,
-  catalog: AttendanceCatalogItem[]
+  catalog: AttendanceCatalogItem[],
+  planning?: Partial<PlanningBootstrapPayload>
 ): OutlookParseResult => {
   const matcher = buildWorkerMatcher(workers);
   const byId = new Map(workers.map(w => [w.id, w]));
@@ -867,22 +959,42 @@ export const revalidateSmartRows = (
     const rutInfo = inspectRutCandidate(row.rut);
     const selectedWorker = (row.workerId ? byId.get(row.workerId) : undefined)
       ?? matchWorkerSmart(row.workerName, rutInfo, matcher).worker;
-    const catItem = catalog.find(c => c.code === row.typeCode) ?? catalog.find(c => c.baseStatus === row.status);
+    const normCode = normalizeOfficialCode(row.typeCode);
+    const canonicalCode = normCode?.officialCode ?? row.typeCode;
+    const catItem = catalog.find(c => c.code === canonicalCode) ?? catalog.find(c => c.code === row.typeCode) ?? catalog.find(c => c.baseStatus === row.status);
     const status = catItem?.baseStatus ?? row.status;
     const validDate = isValidDateKey(row.dateKey);
 
     const rawNoveltyCheck = !row.modified ? classifyNoveltyText(row.rawNovelty, catalog) : null;
     const isUnmodifiedIncomplete = !row.modified && (row.classification === 'INCOMPLETE' || Boolean(rawNoveltyCheck?.incomplete));
-    const isMissingReason = Boolean(catItem?.requiresReason && !row.reason.trim() && !row.comment.trim());
+    // Celdas tabulares de planilla (ej. PP/AC/PE) solo contienen código abreviado; exigir motivo prose solo en pegado texto/manual.
+    const isMissingReason = !row.id.startsWith('xlsx-') && Boolean(catItem?.requiresReason && !row.reason.trim() && !row.comment.trim());
 
     if (!validDate) issues.push('Fecha inválida (usa YYYY-MM-DD)');
     if (!selectedWorker && !rutInfo.valid) issues.push('RUT inválido o trabajador no seleccionado');
     else if (!selectedWorker && !row.createNewWorker) issues.push('Trabajador no existe en BD (habilita crear nuevo o selecciona existente)');
 
+    if (row.shiftCode && isForbiddenShiftValue(row.shiftCode)) {
+      issues.push('Turno TOD prohibido; asigna Turno A, B, C o D.');
+    }
+
     if (isUnmodifiedIncomplete && rawNoveltyCheck?.reviewNote) {
       issues.push(rawNoveltyCheck.reviewNote);
     } else if (isMissingReason && catItem) {
       issues.push(`La novedad "${catItem.name}" requiere motivo u observación`);
+    }
+
+    // Contraste contra programación laboral (días libres, jornadas por sección y feriados de Chile)
+    let hasScheduleConflict = false;
+    if (selectedWorker && validDate && planning) {
+      const daySched = resolveWorkerDaySchedule(selectedWorker, row.dateKey, planning);
+      const schedValidation = validateCodeWithSchedule(canonicalCode, daySched);
+      for (const w of schedValidation.warnings) {
+        if (!issues.includes(w)) issues.push(w);
+      }
+      if (schedValidation.requiresExceptionAuth && !row.modified) {
+        hasScheduleConflict = true;
+      }
     }
 
     if (!row.modified && row.issues.length > 0) {
@@ -892,11 +1004,11 @@ export const revalidateSmartRows = (
     }
 
     const existingRec = selectedWorker && validDate ? existingAttendance[selectedWorker.id]?.[row.dateKey] : undefined;
-    let isConflict = false;
+    let isConflict = hasScheduleConflict;
     let isDup = false;
 
     if (existingRec) {
-      const same = existingRec.status === status && (existingRec.typeCode ?? existingRec.status) === row.typeCode;
+      const same = existingRec.status === status && (existingRec.typeCode ?? existingRec.status) === canonicalCode;
       if (same) {
         isDup = true;
         if (!issues.includes('Registro idéntico ya existe en la base de datos')) {
@@ -924,7 +1036,7 @@ export const revalidateSmartRows = (
       classification = 'INCOMPLETE';
     } else if (isConflict) {
       classification = 'CONFLICT';
-    } else if (isDup) {
+    } else if (isDup || (!row.modified && row.classification === 'DUPLICATE')) {
       classification = 'DUPLICATE';
     } else if (!row.modified && row.classification === 'CONFLICT') {
       classification = 'CONFLICT';
@@ -938,6 +1050,8 @@ export const revalidateSmartRows = (
 
     return {
       ...row,
+      typeCode: canonicalCode,
+      originalCode: row.originalCode ?? (normCode?.normalizedFromVariant ? normCode.originalCode : undefined),
       workerId: selectedWorker?.id,
       workerName: selectedWorker?.name ?? row.workerName,
       rut: selectedWorker?.rut ?? (rutInfo.valid ? rutInfo.formatted : row.rut),
@@ -980,93 +1094,735 @@ const summarizeOutlookResult = (
   return { rows, detectedSection, dominantPeriod, summary };
 };
 
-const VALID_STATUS_SET = new Set<string>(['PRESENT', 'ABSENT', 'LATE', 'LICENSE', 'VACATION', 'PERMIT']);
+const VALID_STATUS_SET = new Set<string>(['PRESENT', 'ABSENT', 'LATE', 'LICENSE', 'VACATION', 'PERMIT', 'LIB', 'PC']);
 
-/** Convierte la respuesta JSON de SubQ Savant 1.4 a filas editables validadas contra la BD. */
+/** Convierte un evento normalizado o registro SubQ en fila editable validada con emparejamiento inteligente de RUT/nombre. */
+const pushNormalizedEventRows = (params: {
+  draftRows: SmartImportRow[];
+  lineCounterStart: number;
+  rawLine: string;
+  workerName: string;
+  rut: string;
+  section: string;
+  dateStart: string;
+  dateEnd: string;
+  rawDate: string;
+  rawTypeCode: string;
+  originalCodeOverride?: string;
+  rawTypeName?: string;
+  rawStatus?: string;
+  reason: string;
+  observations: string;
+  documentRef?: string;
+  scheduleCodeRaw?: string;
+  shiftCodeRaw?: string;
+  missingInfo?: string[];
+  matcher: WorkerMatcher;
+  catalog: AttendanceCatalogItem[];
+  defaultSection?: string;
+  idPrefix: string;
+}): number => {
+  const {
+    draftRows,
+    matcher,
+    catalog,
+    defaultSection,
+    idPrefix,
+  } = params;
+  let lineCounter = params.lineCounterStart;
+
+  const startKey = isValidDateKey(params.dateStart) ? params.dateStart : '';
+  const endKey = isValidDateKey(params.dateEnd) ? params.dateEnd : startKey;
+  const expandedDates =
+    startKey && endKey && startKey <= endKey
+      ? expandSmallRange(startKey, endKey, 60)
+      : [startKey];
+
+  const rutChecked = inspectRutCandidate(params.rut);
+  const matched = matchWorkerSmart(params.workerName, rutChecked, matcher);
+  const matchedWorker = matched.worker;
+
+  const normFromCode = normalizeOfficialCode(params.rawTypeCode);
+  const cleanUpper = params.rawTypeCode.trim().toUpperCase();
+  const matchedCat =
+    (normFromCode ? catalog.find(c => c.code.toUpperCase() === normFromCode.officialCode) : undefined) ??
+    catalog.find(c => c.code.toUpperCase() === cleanUpper) ??
+    (params.rawTypeName ? catalog.find(c => normalize(c.name) === normalize(params.rawTypeName!)) : undefined) ??
+    catalog.find(c => c.shortCode.toUpperCase() === (normFromCode?.officialCode ?? cleanUpper));
+
+  const resolvedStatus: AttendanceStatus =
+    matchedCat?.baseStatus ??
+    normFromCode?.entry.baseStatus ??
+    (params.rawStatus && VALID_STATUS_SET.has(params.rawStatus.toUpperCase())
+      ? (params.rawStatus.toUpperCase() as AttendanceStatus)
+      : AttendanceStatus.ABSENT);
+
+  const resolvedTypeCode = matchedCat?.code ?? normFromCode?.officialCode ?? fallbackOfficialCode(resolvedStatus);
+  const originalRaw = (params.originalCodeOverride ?? params.rawTypeCode).trim();
+  const originalVariant =
+    originalRaw && originalRaw.toUpperCase() !== resolvedTypeCode.toUpperCase()
+      ? originalRaw
+      : (normFromCode?.normalizedFromVariant ? normFromCode.originalCode : undefined);
+
+  const formattedRut = matchedWorker?.rut ?? (rutChecked.valid ? rutChecked.formatted : params.rut);
+  const resolvedSection = params.section.trim() || matchedWorker?.section || defaultSection || '';
+
+  const rawSched = String(params.scheduleCodeRaw ?? '').trim().toUpperCase();
+  const scheduleCode: WorkScheduleCode | undefined =
+    rawSched === 'NOCHE' || rawSched === 'TARDE' || rawSched === 'MANANA'
+      ? rawSched
+      : matchedWorker?.scheduleCode;
+  const rawRot = String(params.shiftCodeRaw ?? '').trim().toUpperCase();
+  const shiftCode: RotatingShiftCode | null | undefined =
+    (ROTATING_SHIFT_CODES as readonly string[]).includes(rawRot)
+      ? (rawRot as RotatingShiftCode)
+      : (isForbiddenShiftValue(rawRot) ? null : matchedWorker?.rotatingShiftCode);
+
+  for (const dateKey of expandedDates) {
+    const issues = [...(params.missingInfo ?? [])];
+    if (!dateKey) issues.push('Fecha ausente o inválida');
+    if (!matchedWorker) {
+      if (params.rut && !rutChecked.valid) {
+        issues.push('RUT inválido o trabajador no registrado');
+      } else if (!params.rut || params.workerName.trim().length < 4) {
+        issues.push('Trabajador no encontrado o RUT faltante');
+      }
+    } else if (matched.rutMismatch) {
+      issues.push(`RUT de origen (${params.rut}) difiere del registrado (${matchedWorker.rut}); empatado por nombre`);
+    }
+    if (rutChecked.repaired && !matchedWorker) {
+      issues.push(`RUT normalizado automáticamente desde "${params.rut}"`);
+    }
+    if (rawRot && isForbiddenShiftValue(rawRot)) {
+      issues.push('Turno TOD prohibido detectado en origen; asigna A, B, C o D.');
+    }
+
+    draftRows.push({
+      id: `${idPrefix}-${lineCounter}-${dateKey || 'nodate'}`,
+      lineNumber: lineCounter,
+      rawLine: params.rawLine,
+      accepted: Boolean(matchedWorker) && Boolean(dateKey) && !matched.rutMismatch,
+      createNewWorker: false,
+      modified: false,
+      workerId: matchedWorker?.id,
+      workerName: matchedWorker?.name ?? params.workerName,
+      rawWorkerName: params.workerName,
+      rut: formattedRut,
+      rawRut: params.rut,
+      section: resolvedSection,
+      department: matchedWorker?.department,
+      dateKey,
+      rawDate: params.rawDate,
+      typeCode: resolvedTypeCode,
+      originalCode: originalVariant,
+      status: resolvedStatus,
+      scheduleCode,
+      shiftCode,
+      rawNovelty: params.rawTypeName || originalRaw || resolvedStatus,
+      reason: params.reason,
+      comment: params.observations,
+      documentRef: params.documentRef ?? '',
+      classification: issues.length > 0 ? 'REQUIRES_REVIEW' : 'VALID',
+      proposedAction: 'Revisar',
+      issues,
+      suggestions: {
+        workerId: matchedWorker?.id,
+        workerName: matchedWorker?.name,
+        rut: matchedWorker?.rut ?? (rutChecked.valid ? rutChecked.formatted : undefined),
+        dateKey: dateKey || undefined,
+        typeCode: resolvedTypeCode,
+        section: matchedWorker?.section ?? (resolvedSection || undefined),
+      },
+    });
+    lineCounter++;
+  }
+
+  return lineCounter;
+};
+
+/** Convierte la respuesta JSON de SubQ Savant 1.4 a filas editables validadas contra la BD y programación laboral. */
 export const buildSmartRowsFromSubq = (
   subqRecords: SubqExtractedRecord[],
   workers: Worker[],
   attendance: AttendanceData,
   catalog: AttendanceCatalogItem[],
-  defaultSection?: string
+  defaultSection?: string,
+  planning?: Partial<PlanningBootstrapPayload>
 ): OutlookParseResult => {
   const draftRows: SmartImportRow[] = [];
-  const workersByRut = new Map(workers.map(w => [cleanRut(w.rut), w]));
-  const workersByName = new Map(workers.map(w => [normalize(w.name), w]));
+  const matcher = buildWorkerMatcher(workers);
 
   let lineCounter = 1;
   for (const item of subqRecords) {
-    const startKey = isValidDateKey(item.dateStart) ? item.dateStart : (isValidDateKey(item.date) ? item.date : '');
-    const endKey = isValidDateKey(item.dateEnd) ? item.dateEnd : startKey;
-    const expandedDates =
-      startKey && endKey && startKey <= endKey
-        ? expandSmallRange(startKey, endKey, 60)
-        : [isValidDateKey(item.date) ? item.date : ''];
+    lineCounter = pushNormalizedEventRows({
+      draftRows,
+      lineCounterStart: lineCounter,
+      rawLine: `${item.workerName} | ${item.rut} | ${item.dateStart || item.date} | ${item.typeName || item.typeCode || item.status}`,
+      workerName: item.workerName,
+      rut: item.rut,
+      section: item.section,
+      dateStart: isValidDateKey(item.dateStart) ? item.dateStart : item.date,
+      dateEnd: isValidDateKey(item.dateEnd) ? item.dateEnd : (isValidDateKey(item.dateStart) ? item.dateStart : item.date),
+      rawDate: item.date || item.dateStart || '',
+      rawTypeCode: item.typeCode,
+      rawTypeName: item.typeName,
+      rawStatus: item.status,
+      reason: item.reason,
+      observations: item.observations,
+      documentRef: item.documentRef,
+      scheduleCodeRaw: item.scheduleCode,
+      shiftCodeRaw: item.shiftCode,
+      missingInfo: item.missingInfo,
+      matcher,
+      catalog,
+      defaultSection,
+      idPrefix: 'subq',
+    });
+  }
 
-    const rutClean = cleanRut(item.rut);
-    const nameKey = normalize(item.workerName);
-    const matchedWorker =
-      (rutClean ? workersByRut.get(rutClean) : undefined) ??
-      (nameKey ? workersByName.get(nameKey) : undefined);
+  return revalidateSmartRows(draftRows, workers, attendance, catalog, planning);
+};
 
-    const matchedCat =
-      catalog.find(c => c.code.toUpperCase() === item.typeCode.trim().toUpperCase()) ??
-      catalog.find(c => normalize(c.name) === normalize(item.typeName)) ??
-      catalog.find(c => c.shortCode.toUpperCase() === item.typeCode.trim().toUpperCase());
+export interface SubqSheetChunk {
+  text: string;
+  label: string;
+  referenceYear?: number;
+  estimatedEvents: number;
+}
 
-    const resolvedStatus: AttendanceStatus =
-      matchedCat?.baseStatus ??
-      (VALID_STATUS_SET.has(item.status.toUpperCase())
-        ? (item.status.toUpperCase() as AttendanceStatus)
-        : ('ABSENT' as AttendanceStatus));
+export interface SubqSheetSerialization {
+  hasAttendanceData: boolean;
+  isPureWorkerRoster: boolean;
+  chunks: SubqSheetChunk[];
+}
 
-    const resolvedTypeCode = matchedCat?.code ?? resolvedStatus;
-    const rutInfo = getRutError(item.rut);
-    const formattedRut = matchedWorker?.rut ?? (!rutInfo && item.rut ? formatRut(item.rut) : item.rut);
-    const resolvedSection = item.section.trim() || matchedWorker?.section || defaultSection || '';
+const SKIP_WIDE_TOKENS = new Set(['', '-', '—', '*', '/', 'n/a']);
 
-    for (const dateKey of expandedDates) {
-      const issues = [...(item.missingInfo ?? [])];
-      if (!dateKey) issues.push('Fecha ausente o inválida');
-      if (!matchedWorker && rutInfo) issues.push('RUT inválido o trabajador no registrado');
+const dateKeyToEpochDay = (dateKey: string): number | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) return null;
+  return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000);
+};
 
-      draftRows.push({
-        id: `subq-${lineCounter}-${dateKey || 'nodate'}`,
-        lineNumber: lineCounter,
-        rawLine: `${item.workerName} | ${item.rut} | ${dateKey} | ${item.typeName || item.status}`,
-        accepted: !matchedWorker ? false : Boolean(dateKey),
-        createNewWorker: false,
-        modified: false,
-        workerId: matchedWorker?.id,
-        workerName: matchedWorker?.name ?? item.workerName,
-        rawWorkerName: item.workerName,
-        rut: formattedRut,
-        rawRut: item.rut,
-        section: resolvedSection,
-        department: matchedWorker?.department,
-        dateKey,
-        rawDate: item.date || item.dateStart || '',
-        typeCode: resolvedTypeCode,
-        status: resolvedStatus,
-        rawNovelty: item.typeName || item.typeCode || item.status,
-        reason: item.reason,
-        comment: item.observations,
-        documentRef: item.documentRef,
-        classification: issues.length > 0 ? 'REQUIRES_REVIEW' : 'VALID',
-        proposedAction: 'Revisar',
-        issues,
-        suggestions: {
-          workerId: matchedWorker?.id,
-          workerName: matchedWorker?.name,
-          rut: matchedWorker?.rut,
-          dateKey: dateKey || undefined,
-          typeCode: resolvedTypeCode,
-          section: matchedWorker?.section ?? (resolvedSection || undefined),
-        },
-      });
-      lineCounter++;
+const WEEKDAY_TOKENS = new Set(['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dias']);
+
+const extractLegendLines = (matrix: unknown[][], headerRowIndex: number, dataRows: unknown[][], dateColsSet: Set<number>): string[] => {
+  const notes = new Set<string>();
+  const cleanTitleRows = matrix
+    .filter(row => Array.isArray(row) && row.some(v => String(v ?? '').trim() !== ''))
+    .slice(0, headerRowIndex);
+
+  cleanTitleRows.forEach(row => {
+    (row ?? []).forEach((cellVal, idx) => {
+      if (dateColsSet.has(idx)) return;
+      const s = String(cellVal ?? '').trim();
+      if (!s || /^\d+([.,]\d+)?%?$/.test(s) || /^col(?:umna)?\s*\d+$/i.test(s)) return;
+      const n = normalize(s);
+      if (WEEKDAY_TOKENS.has(n) || n === 'filtro' || n === 'rut' || n === 'codigo' || n === 'nombres' || n.includes('trabajador')) {
+        return;
+      }
+      if (s.length <= 120) notes.add(s);
+    });
+  });
+  // Detectar leyendas explícitas al costado derecho de filas de datos (ej. "P=Presente", "L/M=Licencia Medica")
+  dataRows.forEach(row => {
+    (row ?? []).forEach(cellVal => {
+      const s = String(cellVal ?? '').trim();
+      if (s && s.length <= 90 && !/^\d+([.,]\d+)?%?$/.test(s) && /[=]|\([A-Z]{1,3}\)/.test(s)) {
+        notes.add(s);
+      }
+    });
+  });
+  return [...notes].slice(0, 28);
+};
+
+export interface TabularDeterministicEvent {
+  sheetName: string;
+  workerName: string;
+  rut: string;
+  section: string;
+  dateStart: string;
+  dateEnd: string;
+  rawCode: string;
+  reason?: string;
+  observations?: string;
+  scheduleCode?: string;
+  shiftCode?: string;
+}
+
+export interface TabularHybridPlan {
+  hasAttendanceData: boolean;
+  isPureWorkerRoster: boolean;
+  useHybridCsvMode: boolean;
+  hybridPromptText?: string;
+  deterministicEvents: TabularDeterministicEvent[];
+  fallbackChunks: SubqSheetChunk[];
+  detectedSection?: string;
+  referenceYear?: number;
+  summaryText: string;
+}
+
+const escapeCsvField = (v: unknown): string => {
+  const s = String(v ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!s) return '';
+  return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+const isShortCellCode = (val: string): boolean => {
+  const t = val.trim();
+  if (!t || t.length > 10) return false;
+  if (normalizeOfficialCode(t)) return true;
+  return /^[A-Za-zÁÉÍÓÚÑ0-9/_-]{1,8}$/.test(t) && !t.includes(' ');
+};
+
+/**
+ * Pipeline híbrido CSV + SubQ Savant 1.4 para planillas (.xlsx, .xls, .csv):
+ * extrae en <50ms toda la matriz en CSV compacto y envía a SubQ Savant 1.4 UNA sola consulta
+ * con leyendas, diccionario de códigos únicos y celdas narrativas ambiguas para máxima velocidad.
+ */
+export const prepareTabularHybridForSubq = (
+  fileName: string,
+  sheets: LoadedSheetMatrix[],
+  extraText = ''
+): TabularHybridPlan => {
+  const fallbackSer = serializeExtractedSheetsForSubq(fileName, sheets, extraText);
+  const deterministicEvents: TabularDeterministicEvent[] = [];
+  const sheetMetaCsv: string[] = ['hoja,seccion,periodo,leyenda'];
+  const uniqueCodeStats = new Map<string, { count: number; sheets: Set<string> }>();
+  const ambiguousCsvLines: string[] = ['hoja,seccion,trabajador,rut,fecha_inicio,fecha_fin,valor'];
+  const detectedSections = new Set<string>();
+  let firstPeriodYear: number | undefined;
+  let totalSummaryLines: string[] = [];
+
+  for (const sheet of sheets) {
+    let prepared;
+    try {
+      prepared = prepareSheet(sheet.matrix, sheet.name);
+    } catch {
+      continue;
+    }
+    const { headers, rows, headerRowIndex, periodHint, sectionHint } = prepared;
+    if (!firstPeriodYear && periodHint?.year) firstPeriodYear = periodHint.year;
+    if (sectionHint) detectedSections.add(sectionHint);
+
+    const mapping = guessMapping(headers, rows);
+    const dateCols = dateColumnsOf(headers, periodHint);
+    const mode = suggestMode(mapping, headers, periodHint);
+    const isWide =
+      dateCols.length >= 2 &&
+      mapping.date === NO_COLUMN &&
+      (mapping.status === NO_COLUMN || isAggregateSummaryHeader(headers[mapping.status] ?? ''));
+
+    const nonProfileNonSummaryCols = headers.filter((h, idx) => {
+      if (isAggregateSummaryHeader(h) || /^columna \d+$/i.test(h)) return false;
+      return (
+        idx !== mapping.name &&
+        idx !== mapping.rut &&
+        idx !== mapping.section &&
+        idx !== mapping.jobTitle &&
+        idx !== mapping.shift &&
+        idx !== mapping.hireDate
+      );
+    });
+    if (mode === 'workers' && !isWide && dateCols.length === 0 && nonProfileNonSummaryCols.length === 0) {
+      continue;
+    }
+
+    const dateColSet = new Set(dateCols);
+    const legendLines = extractLegendLines(sheet.matrix, headerRowIndex, rows, dateColSet);
+    const periodLabel = periodHint ? `${periodHint.year}-${String(periodHint.month).padStart(2, '0')}` : '';
+    sheetMetaCsv.push(
+      [sheet.name, sectionHint ?? '', periodLabel, legendLines.join(' | ')].map(escapeCsvField).join(',')
+    );
+
+    const registerUniqueCode = (code: string) => {
+      const key = code.trim().toUpperCase();
+      if (!key) return;
+      const prev = uniqueCodeStats.get(key) ?? { count: 0, sheets: new Set<string>() };
+      prev.count++;
+      prev.sheets.add(sheet.name);
+      uniqueCodeStats.set(key, prev);
+    };
+
+    if (isWide) {
+      const colDateKeys = dateCols.map(
+        col => parseExcelDate(headers[col]) ?? parseDayNumberHeader(headers[col], periodHint) ?? headers[col]
+      );
+      for (const row of rows) {
+        const rawName = mapping.name !== NO_COLUMN ? String(row?.[mapping.name] ?? '').trim() : '';
+        const rawRut = mapping.rut !== NO_COLUMN ? String(row?.[mapping.rut] ?? '').trim() : '';
+        const rawSec = mapping.section !== NO_COLUMN ? String(row?.[mapping.section] ?? '').trim() : (sectionHint ?? '');
+        const rawShift = mapping.shift !== undefined && mapping.shift !== NO_COLUMN ? String(row?.[mapping.shift] ?? '').trim() : '';
+        if (!rawName && !rawRut) continue;
+        if (normalize(rawRut) === 'rut' || normalize(rawRut) === 'codigo') continue;
+        if (!rawRut && (/^(total|subtotal|promedio|resumen|criterios?|leyenda|filtro)\b/i.test(normalize(rawName)) || /^\d+$/.test(rawName))) {
+          continue;
+        }
+        if (rawSec) detectedSections.add(rawSec);
+
+        const segments: Array<{ start: string; end: string; code: string; epoch: number | null }> = [];
+        for (let idx = 0; idx < dateCols.length; idx++) {
+          const col = dateCols[idx];
+          const val = String(row?.[col] ?? '').trim();
+          const normVal = normalize(val);
+          if (SKIP_WIDE_TOKENS.has(normVal) || /^\d+([.,]\d+)?%?$/.test(val)) continue;
+          const dateKey = colDateKeys[idx];
+          const epoch = dateKeyToEpochDay(dateKey);
+          const prev = segments[segments.length - 1];
+          if (
+            prev &&
+            normalize(prev.code) === normVal &&
+            prev.epoch !== null &&
+            epoch !== null &&
+            epoch - prev.epoch === 1
+          ) {
+            prev.end = dateKey;
+            prev.epoch = epoch;
+          } else {
+            segments.push({ start: dateKey, end: dateKey, code: val, epoch });
+          }
+        }
+        for (const seg of segments) {
+          if (isShortCellCode(seg.code)) {
+            registerUniqueCode(seg.code);
+            deterministicEvents.push({
+              sheetName: sheet.name,
+              workerName: rawName,
+              rut: rawRut,
+              section: rawSec,
+              dateStart: seg.start,
+              dateEnd: seg.end,
+              rawCode: seg.code,
+              shiftCode: rawShift || undefined,
+            });
+          } else {
+            ambiguousCsvLines.push(
+              [sheet.name, rawSec, rawName, rawRut, seg.start, seg.end, seg.code].map(escapeCsvField).join(',')
+            );
+          }
+        }
+      }
+    } else if (mapping.date !== NO_COLUMN && (mapping.status !== NO_COLUMN || mapping.comment !== NO_COLUMN)) {
+      for (const row of rows) {
+        const rawName = mapping.name !== NO_COLUMN ? String(row?.[mapping.name] ?? '').trim() : '';
+        const rawRut = mapping.rut !== NO_COLUMN ? String(row?.[mapping.rut] ?? '').trim() : '';
+        const rawSec = mapping.section !== NO_COLUMN ? String(row?.[mapping.section] ?? '').trim() : (sectionHint ?? '');
+        const rawDateVal = mapping.date !== NO_COLUMN ? String(row?.[mapping.date] ?? '').trim() : '';
+        const parsedDate = parseExcelDate(row?.[mapping.date] ?? rawDateVal) ?? '';
+        const rawStatusVal = mapping.status !== NO_COLUMN ? String(row?.[mapping.status] ?? '').trim() : '';
+        const rawComment = mapping.comment !== undefined && mapping.comment !== NO_COLUMN ? String(row?.[mapping.comment] ?? '').trim() : '';
+        if (!rawName && !rawRut) continue;
+        if (parsedDate && isShortCellCode(rawStatusVal)) {
+          registerUniqueCode(rawStatusVal);
+          deterministicEvents.push({
+            sheetName: sheet.name,
+            workerName: rawName,
+            rut: rawRut,
+            section: rawSec,
+            dateStart: parsedDate,
+            dateEnd: parsedDate,
+            rawCode: rawStatusVal,
+            observations: rawComment || undefined,
+          });
+        } else {
+          ambiguousCsvLines.push(
+            [sheet.name, rawSec, rawName, rawRut, parsedDate || rawDateVal, parsedDate || rawDateVal, `${rawStatusVal} ${rawComment}`.trim()]
+              .map(escapeCsvField)
+              .join(',')
+          );
+        }
+      }
     }
   }
 
-  return revalidateSmartRows(draftRows, workers, attendance, catalog);
+  // Usar diccionario + CSV compacto cuando existen eventos estructurados y las filas ambiguas son acotadas (<= 35)
+  const useHybridCsvMode = deterministicEvents.length > 0 && ambiguousCsvLines.length <= 36;
+  let hybridPromptText: string | undefined;
+
+  if (useHybridCsvMode) {
+    const codeLines = ['codigo_celda,ocurrencias,hojas'];
+    for (const [code, meta] of uniqueCodeStats.entries()) {
+      codeLines.push([code, meta.count, [...meta.sheets].join(' | ')].map(escapeCsvField).join(','));
+    }
+    const parts = [
+      `[MODO_NORMALIZACION_TABULAR_CSV]`,
+      `Archivo: ${fileName} | Eventos detectados: ${deterministicEvents.length}`,
+      `HOJAS_Y_LEYENDAS (CSV):\n${sheetMetaCsv.join('\n')}`,
+      `CODIGOS_CELDA_CSV:\n${codeLines.join('\n')}`,
+    ];
+    if (ambiguousCsvLines.length > 1) {
+      parts.push(`FILAS_TEXTO_AMBIGUO_CSV:\n${ambiguousCsvLines.join('\n')}`);
+    }
+    hybridPromptText = parts.join('\n\n');
+    totalSummaryLines = [`${fileName}: ${deterministicEvents.length} rangos CSV, ${uniqueCodeStats.size} códigos únicos, ${ambiguousCsvLines.length - 1} filas ambiguas`];
+  }
+
+  return {
+    hasAttendanceData: fallbackSer.hasAttendanceData,
+    isPureWorkerRoster: fallbackSer.isPureWorkerRoster,
+    useHybridCsvMode,
+    hybridPromptText,
+    deterministicEvents,
+    fallbackChunks: fallbackSer.chunks,
+    detectedSection: detectedSections.size === 1 ? [...detectedSections][0] : undefined,
+    referenceYear: firstPeriodYear,
+    summaryText: totalSummaryLines[0] ?? `${fileName} (${fallbackSer.chunks.length} bloques)`,
+  };
+};
+
+/** Combina el diccionario normalizado + filas ambiguas devueltos por SubQ con la matriz CSV extraída de Excel. */
+export const buildSmartRowsFromHybridSubq = (params: {
+  events: TabularDeterministicEvent[];
+  codeMap: Record<string, string>;
+  ambiguousRecords: SubqExtractedRecord[];
+  workers: Worker[];
+  attendance: AttendanceData;
+  catalog: AttendanceCatalogItem[];
+  defaultSection?: string;
+  planning?: Partial<PlanningBootstrapPayload>;
+}): OutlookParseResult => {
+  const {
+    events,
+    codeMap,
+    ambiguousRecords,
+    workers,
+    attendance,
+    catalog,
+    defaultSection,
+    planning,
+  } = params;
+  const normalizedCodeMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(codeMap)) {
+    normalizedCodeMap.set(k.trim().toUpperCase(), String(v).trim().toUpperCase());
+  }
+
+  const matcher = buildWorkerMatcher(workers);
+  const draftRows: SmartImportRow[] = [];
+  let lineCounter = 1;
+
+  for (const ev of events) {
+    const rawKey = ev.rawCode.trim().toUpperCase();
+    const mappedBySubq = normalizedCodeMap.get(rawKey);
+    const effectiveCode = mappedBySubq && normalizeOfficialCode(mappedBySubq) ? mappedBySubq : ev.rawCode;
+    lineCounter = pushNormalizedEventRows({
+      draftRows,
+      lineCounterStart: lineCounter,
+      rawLine: `${ev.sheetName} | ${ev.workerName} | ${ev.rut} | ${ev.dateStart}${ev.dateEnd !== ev.dateStart ? `..${ev.dateEnd}` : ''} | ${ev.rawCode}`,
+      workerName: ev.workerName,
+      rut: ev.rut,
+      section: ev.section,
+      dateStart: ev.dateStart,
+      dateEnd: ev.dateEnd,
+      rawDate: ev.dateStart,
+      rawTypeCode: effectiveCode,
+      originalCodeOverride: ev.rawCode,
+      rawTypeName: mappedBySubq ?? ev.rawCode,
+      reason: ev.reason ?? '',
+      observations: ev.observations ?? '',
+      scheduleCodeRaw: ev.scheduleCode,
+      shiftCodeRaw: ev.shiftCode,
+      matcher,
+      catalog,
+      defaultSection,
+      idPrefix: 'xlsx-ai',
+    });
+  }
+
+  for (const item of ambiguousRecords) {
+    lineCounter = pushNormalizedEventRows({
+      draftRows,
+      lineCounterStart: lineCounter,
+      rawLine: `${item.workerName} | ${item.rut} | ${item.dateStart || item.date} | ${item.typeName || item.typeCode || item.status}`,
+      workerName: item.workerName,
+      rut: item.rut,
+      section: item.section,
+      dateStart: isValidDateKey(item.dateStart) ? item.dateStart : item.date,
+      dateEnd: isValidDateKey(item.dateEnd) ? item.dateEnd : (isValidDateKey(item.dateStart) ? item.dateStart : item.date),
+      rawDate: item.date || item.dateStart || '',
+      rawTypeCode: item.typeCode,
+      rawTypeName: item.typeName,
+      rawStatus: item.status,
+      reason: item.reason,
+      observations: item.observations,
+      documentRef: item.documentRef,
+      scheduleCodeRaw: item.scheduleCode,
+      shiftCodeRaw: item.shiftCode,
+      missingInfo: item.missingInfo,
+      matcher,
+      catalog,
+      defaultSection,
+      idPrefix: 'xlsx-amb',
+    });
+  }
+
+  return revalidateSmartRows(draftRows, workers, attendance, catalog, planning);
+};
+
+/**
+ * Serializa hojas tabulares (XLSX/XLS/CSV/HTML) a bloques CSV compactos por rangos consecutivos
+ * para analizar con SubQ Savant 1.4 cuando la hoja no tiene estructura de códigos estándar.
+ */
+export const serializeExtractedSheetsForSubq = (
+  fileName: string,
+  sheets: LoadedSheetMatrix[],
+  extraText = ''
+): SubqSheetSerialization => {
+  const MAX_EVENTS_PER_CHUNK = 50;
+  const MAX_CHARS_PER_CHUNK = 12000;
+  const chunks: SubqSheetChunk[] = [];
+  let hasAttendanceData = false;
+  let sawAnySheet = false;
+  let firstPeriodYear: number | undefined;
+
+  for (const sheet of sheets) {
+    let prepared;
+    try {
+      prepared = prepareSheet(sheet.matrix, sheet.name);
+    } catch {
+      continue;
+    }
+    sawAnySheet = true;
+    const { headers, rows, headerRowIndex, periodHint, sectionHint } = prepared;
+    if (!firstPeriodYear && periodHint?.year) firstPeriodYear = periodHint.year;
+
+    const mapping = guessMapping(headers, rows);
+    const dateCols = dateColumnsOf(headers, periodHint);
+    const mode = suggestMode(mapping, headers, periodHint);
+    const isWide =
+      dateCols.length >= 2 &&
+      mapping.date === NO_COLUMN &&
+      (mapping.status === NO_COLUMN || isAggregateSummaryHeader(headers[mapping.status] ?? ''));
+
+    // Si solo contiene columnas de ficha de personal sin columnas ni fechas de asistencia, es nómina pura.
+    const nonProfileNonSummaryCols = headers.filter((h, idx) => {
+      if (isAggregateSummaryHeader(h) || /^columna \d+$/i.test(h)) return false;
+      return (
+        idx !== mapping.name &&
+        idx !== mapping.rut &&
+        idx !== mapping.section &&
+        idx !== mapping.jobTitle &&
+        idx !== mapping.shift &&
+        idx !== mapping.hireDate
+      );
+    });
+    if (mode === 'workers' && !isWide && dateCols.length === 0 && nonProfileNonSummaryCols.length === 0) {
+      continue;
+    }
+
+    hasAttendanceData = true;
+    const dateColSet = new Set(dateCols);
+    const legendLines = extractLegendLines(sheet.matrix, headerRowIndex, rows, dateColSet);
+    const compactHeaderBlock = [
+      `Archivo:${fileName} | Hoja:${sheet.name}${sectionHint ? ` | Sec:${sectionHint}` : ''}${periodHint ? ` | Per:${periodHint.year}-${String(periodHint.month).padStart(2, '0')}` : ''}`,
+      legendLines.length > 0 ? `Leyenda:${legendLines.slice(0, 14).join(' | ')}` : '',
+      'sec,nombre,rut,ini,fin,cod',
+    ].filter(Boolean).join('\n');
+
+    const lineEntries: Array<{ text: string; events: number }> = [];
+
+    if (isWide) {
+      const colDateKeys = dateCols.map(
+        col => parseExcelDate(headers[col]) ?? parseDayNumberHeader(headers[col], periodHint) ?? headers[col]
+      );
+      for (const row of rows) {
+        const rawName = mapping.name !== NO_COLUMN ? String(row?.[mapping.name] ?? '').trim() : '';
+        const rawRut = mapping.rut !== NO_COLUMN ? String(row?.[mapping.rut] ?? '').trim() : '';
+        const rawSec = mapping.section !== NO_COLUMN ? String(row?.[mapping.section] ?? '').trim() : (sectionHint ?? '');
+        if (!rawName && !rawRut) continue;
+        if (normalize(rawRut) === 'rut' || normalize(rawRut) === 'codigo') continue;
+        if (!rawRut && (/^(total|subtotal|promedio|resumen|criterios?|leyenda|filtro)\b/i.test(normalize(rawName)) || /^\d+$/.test(rawName))) {
+          continue;
+        }
+
+        const segments: Array<{ start: string; end: string; code: string; epoch: number | null }> = [];
+        for (let idx = 0; idx < dateCols.length; idx++) {
+          const col = dateCols[idx];
+          const val = String(row?.[col] ?? '').trim();
+          const normVal = normalize(val);
+          if (SKIP_WIDE_TOKENS.has(normVal) || /^\d+([.,]\d+)?%?$/.test(val)) continue;
+          const dateKey = colDateKeys[idx];
+          const epoch = dateKeyToEpochDay(dateKey);
+          const prev = segments[segments.length - 1];
+          if (
+            prev &&
+            normalize(prev.code) === normVal &&
+            prev.epoch !== null &&
+            epoch !== null &&
+            epoch - prev.epoch === 1
+          ) {
+            prev.end = dateKey;
+            prev.epoch = epoch;
+          } else {
+            segments.push({ start: dateKey, end: dateKey, code: val, epoch });
+          }
+        }
+        for (const s of segments) {
+          lineEntries.push({
+            text: [rawSec, rawName || 'Sin nombre', rawRut || 'N/D', s.start, s.end, s.code].map(escapeCsvField).join(','),
+            events: 1,
+          });
+        }
+      }
+    } else {
+      for (const row of rows) {
+        const pairs: string[] = [];
+        headers.forEach((h, idx) => {
+          if (isAggregateSummaryHeader(h)) return;
+          const val = String(row?.[idx] ?? '').trim();
+          if (val) pairs.push(`${h}:${val}`);
+        });
+        if (pairs.length >= 2) {
+          lineEntries.push({ text: pairs.map(escapeCsvField).join(','), events: 1 });
+        }
+      }
+    }
+
+    let currentLines: string[] = [];
+    let currentEvents = 0;
+    let currentChars = compactHeaderBlock.length;
+
+    const flushChunk = () => {
+      if (currentLines.length === 0) return;
+      const chunkNum = chunks.length + 1;
+      chunks.push({
+        text: `${compactHeaderBlock}\n${currentLines.join('\n')}`,
+        label: `${fileName} · ${sheet.name}${chunkNum > 1 ? ` (parte ${chunkNum})` : ''}`,
+        referenceYear: periodHint?.year,
+        estimatedEvents: currentEvents,
+      });
+      currentLines = [];
+      currentEvents = 0;
+      currentChars = compactHeaderBlock.length;
+    };
+
+    for (const entry of lineEntries) {
+      if (
+        currentLines.length > 0 &&
+        (currentEvents + entry.events > MAX_EVENTS_PER_CHUNK || currentChars + entry.text.length > MAX_CHARS_PER_CHUNK)
+      ) {
+        flushChunk();
+      }
+      currentLines.push(entry.text);
+      currentEvents += entry.events;
+      currentChars += entry.text.length + 1;
+    }
+    flushChunk();
+  }
+
+  // Si no hubo filas en hojas pero sí texto extraído (ej. correo/HTML), enviarlo como bloque textual.
+  if (chunks.length === 0 && extraText.trim()) {
+    hasAttendanceData = true;
+    chunks.push({
+      text: extraText.slice(0, 45_000),
+      label: fileName,
+      referenceYear: firstPeriodYear,
+      estimatedEvents: 1,
+    });
+  }
+
+  return {
+    hasAttendanceData,
+    isPureWorkerRoster: sawAnySheet && !hasAttendanceData && !extraText.trim(),
+    chunks,
+  };
 };

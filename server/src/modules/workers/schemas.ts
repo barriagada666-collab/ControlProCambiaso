@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { getRutError } from '../../domain/rut';
 import { isValidDateKey, MIN_DATE_KEY, todayKey } from '../../domain/dates';
+import {
+  assertNotForbiddenShift,
+  ROTATING_SHIFT_CODES,
+  SCHEDULE_CODE_TO_WORKER_SHIFT,
+  WORK_SCHEDULE_CODES,
+  WORKER_SHIFT_TO_SCHEDULE_CODE,
+} from '../../domain/scheduleEngine';
 
 const rutSchema = z.string().trim().min(8).max(20).superRefine((value, ctx) => {
   const error = getRutError(value);
@@ -18,6 +25,57 @@ const photoSchema = z.string()
   .max(200_000, 'La foto es demasiado grande.')
   .refine(value => SAFE_IMAGE_DATA_URL.test(value), 'Formato de imagen inválido (usa PNG, JPEG o WebP en base64).');
 
+const rotatingShiftInputSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform(val => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim().toUpperCase();
+    return trimmed ? trimmed : null;
+  })
+  .superRefine((val, ctx) => {
+    if (val === undefined || val === null) return;
+    try {
+      assertNotForbiddenShift(val);
+    } catch (e) {
+      ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : 'Turno prohibido.' });
+      return;
+    }
+    if (!(ROTATING_SHIFT_CODES as readonly string[]).includes(val)) {
+      ctx.addIssue({ code: 'custom', message: 'Los turnos permitidos son únicamente A, B, C o D.' });
+    }
+  });
+
+const legacyShiftSchema = z.string().trim().superRefine((val, ctx) => {
+  try {
+    assertNotForbiddenShift(val);
+  } catch (e) {
+    ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : 'Turno prohibido.' });
+    return;
+  }
+  if (!['Mañana', 'Tarde', 'Noche'].includes(val)) {
+    ctx.addIssue({ code: 'custom', message: 'Jornada permitida: Mañana, Tarde o Noche.' });
+  }
+}) as z.ZodType<'Mañana' | 'Tarde' | 'Noche'>;
+
+export const syncWorkerScheduleFields = (input: {
+  shift?: 'Mañana' | 'Tarde' | 'Noche';
+  scheduleCode?: (typeof WORK_SCHEDULE_CODES)[number];
+}): { shift?: 'Mañana' | 'Tarde' | 'Noche'; scheduleCode?: (typeof WORK_SCHEDULE_CODES)[number] } => {
+  if (input.scheduleCode && !input.shift) {
+    return { scheduleCode: input.scheduleCode, shift: SCHEDULE_CODE_TO_WORKER_SHIFT[input.scheduleCode] };
+  }
+  if (input.shift && !input.scheduleCode) {
+    const code = WORKER_SHIFT_TO_SCHEDULE_CODE[input.shift.toLowerCase()] ?? 'MANANA';
+    return { shift: input.shift, scheduleCode: code };
+  }
+  if (input.scheduleCode && input.shift) {
+    return { scheduleCode: input.scheduleCode, shift: input.shift };
+  }
+  return {};
+};
+
 export const createWorkerSchema = z.object({
   rut: rutSchema,
   name: z.string().trim().min(4, 'Mínimo 4 caracteres.').max(120),
@@ -26,7 +84,9 @@ export const createWorkerSchema = z.object({
   jobTitle: z.string().trim().max(80).default(''),
   hireDate: hireDateSchema,
   photo: photoSchema.optional(),
-  shift: z.enum(['Mañana', 'Tarde']).default('Mañana'),
+  shift: legacyShiftSchema.default('Mañana'),
+  scheduleCode: z.enum(WORK_SCHEDULE_CODES).optional(),
+  rotatingShiftCode: rotatingShiftInputSchema,
   active: z.boolean().default(true),
 }).strict();
 
@@ -42,10 +102,18 @@ export const bulkUpdateWorkersSchema = z.object({
   ids: z.array(z.string().uuid('Id inválido.')).min(1).max(500),
   section: z.string().trim().min(1).max(80).optional(),
   department: z.string().trim().max(80).optional(),
-  shift: z.enum(['Mañana', 'Tarde']).optional(),
+  shift: legacyShiftSchema.optional(),
+  scheduleCode: z.enum(WORK_SCHEDULE_CODES).optional(),
+  rotatingShiftCode: rotatingShiftInputSchema,
   active: z.boolean().optional(),
 }).strict().refine(
-  data => data.section !== undefined || data.department !== undefined || data.shift !== undefined || data.active !== undefined,
+  data =>
+    data.section !== undefined ||
+    data.department !== undefined ||
+    data.shift !== undefined ||
+    data.scheduleCode !== undefined ||
+    data.rotatingShiftCode !== undefined ||
+    data.active !== undefined,
   { message: 'Debes indicar al menos un campo a actualizar.' }
 );
 

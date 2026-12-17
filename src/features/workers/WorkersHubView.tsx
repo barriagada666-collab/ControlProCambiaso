@@ -12,11 +12,21 @@ import {
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../hooks/useToast';
-import { AttendanceHistoryEntry, AttendanceStatus, UserRole, Worker } from '../../types/domain';
+import { RotatingShiftCode, AttendanceHistoryEntry, AttendanceStatus, UserRole, Worker, WorkScheduleCode } from '../../types/domain';
 import { formatDateKey, parseDateKey, validateYearRange } from '../../utils/dateUtils';
 import { fileToCompressedDataUrl } from '../../utils/imageUtils';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
+import {
+  DAY_OF_WEEK_LABELS,
+  DEFAULT_WORK_SCHEDULES,
+  getInitialSectionPreset,
+  ROTATING_SHIFT_CODES,
+  SCHEDULE_LABELS,
+  scheduleCodeToWorkerShift,
+  workerShiftToScheduleCode,
+} from '../../utils/scheduleEngine';
+import { classifyAttendanceRecord } from '../../domain/attendanceCatalog';
 
 type WorkersTab = 'directory' | 'bulk' | 'sections';
 
@@ -38,22 +48,27 @@ export const WorkersHubView: React.FC = () => {
     attendance,
     sections,
     sectionItems,
+    catalog,
+    planning,
     addWorker,
     updateWorker,
     deleteWorker,
     bulkUpdateWorkers,
     toggleWorkerActive,
     loadAttendanceHistory,
+    assignWorkerSchedule,
   } = useApp();
   const { toast, showToast, hideToast } = useToast();
 
   const canEdit = user?.role === UserRole.ADMIN || user?.role === UserRole.SUPERVISOR;
   const isAdmin = user?.role === UserRole.ADMIN;
+  const isViewer = user?.role === UserRole.VIEWER;
 
   const [tab, setTab] = useState<WorkersTab>('directory');
   const [search, setSearch] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
-  const [shiftFilter, setShiftFilter] = useState<'ALL' | 'Mañana' | 'Tarde'>('ALL');
+  const [shiftFilter, setShiftFilter] = useState<'ALL' | 'Mañana' | 'Tarde' | 'Noche'>('ALL');
+  const [rotShiftFilter, setRotShiftFilter] = useState<'ALL' | 'NONE' | RotatingShiftCode>('ALL');
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState(1);
@@ -70,13 +85,30 @@ export const WorkersHubView: React.FC = () => {
   const [profileHistory, setProfileHistory] = useState<AttendanceHistoryEntry[]>([]);
   const [loadingProfileHistory, setLoadingProfileHistory] = useState(false);
 
+  // Asignación / excepción individual en Ficha
+  const [assignSection, setAssignSection] = useState('');
+  const [assignSchedule, setAssignSchedule] = useState<WorkScheduleCode>('MANANA');
+  const [assignRotShift, setAssignRotShift] = useState<RotatingShiftCode | ''>('');
+  const [assignWorkDays, setAssignWorkDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [assignValidFrom, setAssignValidFrom] = useState(() => formatDateKey(new Date()));
+  const [assignValidTo, setAssignValidTo] = useState('');
+  const [assignIsException, setAssignIsException] = useState(false);
+  const [assignReason, setAssignReason] = useState('');
+  const [savingAssign, setSavingAssign] = useState(false);
+
   // Acciones Masivas
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchSection, setBatchSection] = useState('');
-  const [batchShift, setBatchShift] = useState<'' | 'Mañana' | 'Tarde'>('');
+  const [batchShift, setBatchShift] = useState<'' | 'Mañana' | 'Tarde' | 'Noche'>('');
+  const [batchRotShift, setBatchRotShift] = useState<'' | 'CLEAR' | RotatingShiftCode>('');
   const [isBulkBusy, setIsBulkBusy] = useState(false);
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+
+  const scheduleMetaByCode = useMemo(() => {
+    const list = planning.workSchedules.length > 0 ? planning.workSchedules : DEFAULT_WORK_SCHEDULES;
+    return new Map(list.map(s => [s.code, s]));
+  }, [planning.workSchedules]);
 
   const filteredWorkers = useMemo(() => {
     const term = normalizeSearch(search);
@@ -86,6 +118,8 @@ export const WorkersHubView: React.FC = () => {
       if (statusFilter === 'archived' && w.active) return false;
       if (sectionFilter && w.section.toLowerCase() !== sectionFilter.toLowerCase()) return false;
       if (shiftFilter !== 'ALL' && w.shift !== shiftFilter) return false;
+      if (rotShiftFilter === 'NONE' && w.rotatingShiftCode) return false;
+      if (rotShiftFilter !== 'ALL' && rotShiftFilter !== 'NONE' && w.rotatingShiftCode !== rotShiftFilter) return false;
       if (!term) return true;
       return (
         normalizeSearch(w.name).includes(term) ||
@@ -94,7 +128,7 @@ export const WorkersHubView: React.FC = () => {
         (rutTerm.length > 0 && cleanRut(w.rut).includes(rutTerm))
       );
     });
-  }, [workers, statusFilter, sectionFilter, shiftFilter, search]);
+  }, [workers, statusFilter, sectionFilter, shiftFilter, rotShiftFilter, search]);
 
   const pageSize = APP_CONFIG.limits.workersPageSize;
   const totalPages = Math.max(1, Math.ceil(filteredWorkers.length / pageSize));
@@ -135,6 +169,8 @@ export const WorkersHubView: React.FC = () => {
   const openCreateModal = () => {
     setEditingWorker({
       shift: 'Mañana',
+      scheduleCode: 'MANANA',
+      rotatingShiftCode: null,
       section: sections[0] ?? 'Extrusión',
       hireDate: formatDateKey(new Date()),
     });
@@ -143,13 +179,28 @@ export const WorkersHubView: React.FC = () => {
   };
 
   const openEditModal = (worker: Worker) => {
-    setEditingWorker({ ...worker });
+    setEditingWorker({
+      ...worker,
+      scheduleCode: worker.scheduleCode ?? workerShiftToScheduleCode(worker.shift),
+      rotatingShiftCode: worker.rotatingShiftCode ?? null,
+    });
     setFormErrors({});
     setFormModalOpen(true);
   };
 
   const openProfile = async (worker: Worker) => {
     setProfileWorker(worker);
+    setAssignSection(worker.section);
+    setAssignSchedule(worker.scheduleCode ?? workerShiftToScheduleCode(worker.shift));
+    setAssignRotShift(worker.rotatingShiftCode ?? '');
+    const secCfg = planning.sectionSchedules.find(s => s.sectionName.toLowerCase() === worker.section.toLowerCase())
+      ?? getInitialSectionPreset(worker.section);
+    const activeDays = DAY_OF_WEEK_LABELS.filter(d => !secCfg.weeklyMatrix[d.key]?.isRestDay).map(d => d.num);
+    setAssignWorkDays(activeDays);
+    setAssignValidFrom(formatDateKey(new Date()));
+    setAssignValidTo('');
+    setAssignIsException(false);
+    setAssignReason('');
     setLoadingProfileHistory(true);
     try {
       const history = await loadAttendanceHistory({ workerId: worker.id, limit: 30 });
@@ -208,6 +259,9 @@ export const WorkersHubView: React.FC = () => {
 
     setIsSaving(true);
     try {
+      const nextSchedule: WorkScheduleCode =
+        editingWorker.scheduleCode ?? workerShiftToScheduleCode(editingWorker.shift);
+      const nextShiftLabel = scheduleCodeToWorkerShift(nextSchedule);
       const payload: Omit<Worker, 'id' | 'active'> = {
         rut: formattedRut,
         name,
@@ -216,7 +270,9 @@ export const WorkersHubView: React.FC = () => {
         jobTitle,
         hireDate,
         photo: editingWorker.photo,
-        shift: editingWorker.shift === 'Tarde' ? 'Tarde' : 'Mañana',
+        shift: nextShiftLabel,
+        scheduleCode: nextSchedule,
+        rotatingShiftCode: editingWorker.rotatingShiftCode ?? null,
       };
 
       const ok = editingWorker.id
@@ -243,7 +299,16 @@ export const WorkersHubView: React.FC = () => {
     });
   };
 
-  const runBulkPatch = async (patch: { section?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }, label: string) => {
+  const runBulkPatch = async (
+    patch: {
+      section?: string;
+      shift?: 'Mañana' | 'Tarde' | 'Noche';
+      scheduleCode?: WorkScheduleCode;
+      rotatingShiftCode?: RotatingShiftCode | null;
+      active?: boolean;
+    },
+    label: string
+  ) => {
     if (!canEdit || selectedIds.size === 0 || isBulkBusy) return;
     setIsBulkBusy(true);
     try {
@@ -269,6 +334,8 @@ export const WorkersHubView: React.FC = () => {
       [AttendanceStatus.LICENSE]: 0,
       [AttendanceStatus.VACATION]: 0,
       [AttendanceStatus.PERMIT]: 0,
+      [AttendanceStatus.LIB]: 0,
+      [AttendanceStatus.PC]: 0,
     };
     records.forEach(r => {
       counts[r.status] = (counts[r.status] ?? 0) + 1;
@@ -278,7 +345,7 @@ export const WorkersHubView: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
@@ -346,19 +413,32 @@ export const WorkersHubView: React.FC = () => {
                   {sections.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-3">
                 <select
-                  aria-label="Filtrar por turno"
+                  aria-label="Filtrar por jornada"
                   value={shiftFilter}
-                  onChange={e => { setShiftFilter(e.target.value as 'ALL' | 'Mañana' | 'Tarde'); setPage(1); }}
+                  onChange={e => { setShiftFilter(e.target.value as 'ALL' | 'Mañana' | 'Tarde' | 'Noche'); setPage(1); }}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
                 >
-                  <option value="ALL">Turno: Todos</option>
-                  <option value="Mañana">Turno Mañana</option>
-                  <option value="Tarde">Turno Tarde</option>
+                  <option value="ALL">Jornada: Todas</option>
+                  <option value="Mañana">Mañana</option>
+                  <option value="Tarde">Tarde</option>
+                  <option value="Noche">Noche</option>
                 </select>
               </div>
               <div className="md:col-span-2">
+                <select
+                  aria-label="Filtrar por turno rotativo"
+                  value={rotShiftFilter}
+                  onChange={e => { setRotShiftFilter(e.target.value as 'ALL' | 'NONE' | RotatingShiftCode); setPage(1); }}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+                >
+                  <option value="ALL">Turno: Todos</option>
+                  <option value="NONE">Sin turno</option>
+                  {ROTATING_SHIFT_CODES.map(c => <option key={c} value={c}>Turno {c}</option>)}
+                </select>
+              </div>
+              <div className="md:col-span-3">
                 <select
                   aria-label="Filtrar por vigencia"
                   value={statusFilter}
@@ -371,7 +451,7 @@ export const WorkersHubView: React.FC = () => {
                 </select>
               </div>
               {tab === 'directory' && (
-                <div className="md:col-span-1 flex justify-end gap-1">
+                <div className="md:col-span-12 flex justify-end gap-1">
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
@@ -428,20 +508,45 @@ export const WorkersHubView: React.FC = () => {
                     Aplicar Sección
                   </Button>
                   <select
-                    aria-label="Nuevo turno masivo"
+                    aria-label="Nueva jornada masiva"
                     value={batchShift}
-                    onChange={e => setBatchShift(e.target.value as '' | 'Mañana' | 'Tarde')}
+                    onChange={e => setBatchShift(e.target.value as '' | 'Mañana' | 'Tarde' | 'Noche')}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold"
                   >
-                    <option value="">Cambiar turno...</option>
+                    <option value="">Cambiar jornada...</option>
                     <option value="Mañana">Mañana</option>
                     <option value="Tarde">Tarde</option>
+                    <option value="Noche">Noche</option>
                   </select>
                   <Button
                     size="sm"
                     variant="soft"
                     disabled={!batchShift || selectedIds.size === 0 || isBulkBusy}
-                    onClick={() => batchShift && runBulkPatch({ shift: batchShift }, `Turno cambiado a ${batchShift}`)}
+                    onClick={() => batchShift && runBulkPatch({ shift: batchShift, scheduleCode: workerShiftToScheduleCode(batchShift) }, `Jornada cambiada a ${batchShift}`)}
+                  >
+                    Aplicar Jornada
+                  </Button>
+                  <select
+                    aria-label="Nuevo turno rotativo masivo"
+                    value={batchRotShift}
+                    onChange={e => setBatchRotShift(e.target.value as '' | 'CLEAR' | RotatingShiftCode)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold"
+                  >
+                    <option value="">Cambiar turno A/B/C/D...</option>
+                    <option value="CLEAR">Sin turno asignado</option>
+                    {ROTATING_SHIFT_CODES.map(c => <option key={c} value={c}>Turno {c}</option>)}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    disabled={!batchRotShift || selectedIds.size === 0 || isBulkBusy}
+                    onClick={() =>
+                      batchRotShift &&
+                      runBulkPatch(
+                        { rotatingShiftCode: batchRotShift === 'CLEAR' ? null : batchRotShift },
+                        batchRotShift === 'CLEAR' ? 'Turno rotativo limpiado' : `Turno cambiado a ${batchRotShift}`
+                      )
+                    }
                   >
                     Aplicar Turno
                   </Button>
@@ -513,7 +618,12 @@ export const WorkersHubView: React.FC = () => {
                       <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-gray-700 text-slate-600 dark:text-gray-300 font-semibold">
                         {w.jobTitle || 'Sin cargo'}
                       </span>
-                      <span className="text-slate-400">Turno {w.shift}</span>
+                      <span className="text-slate-500 font-semibold">Jornada {w.shift}</span>
+                      {w.rotatingShiftCode && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-200 font-black">
+                          Turno {w.rotatingShiftCode}
+                        </span>
+                      )}
                     </div>
 
                     <div className="mt-4 pt-3 border-t border-slate-100 dark:border-gray-700 flex items-center justify-between gap-2">
@@ -562,7 +672,7 @@ export const WorkersHubView: React.FC = () => {
                       <th className="p-3">RUT</th>
                       <th className="p-3">Sección</th>
                       <th className="p-3">Cargo</th>
-                      <th className="p-3">Turno</th>
+                      <th className="p-3">Jornada / Turno</th>
                       <th className="p-3">Estado</th>
                       <th className="p-3 text-right">Acciones</th>
                     </tr>
@@ -593,7 +703,14 @@ export const WorkersHubView: React.FC = () => {
                             </span>
                           </td>
                           <td className="p-3 text-slate-600 dark:text-gray-300">{w.jobTitle || '—'}</td>
-                          <td className="p-3 text-xs">{w.shift}</td>
+                          <td className="p-3 text-xs font-semibold">
+                            <span>{w.shift}</span>
+                            {w.rotatingShiftCode && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-black">
+                                {w.rotatingShiftCode}
+                              </span>
+                            )}
+                          </td>
                           <td className="p-3">
                             <Badge color={w.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
                               {w.active ? 'Activo' : 'Archivado'}
@@ -691,6 +808,7 @@ export const WorkersHubView: React.FC = () => {
                 className="w-full mt-4"
                 onClick={() => {
                   setSectionFilter(item.name);
+                  setPage(1);
                   setTab('directory');
                 }}
               >
@@ -762,7 +880,7 @@ export const WorkersHubView: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <Input
               label="Cargo"
               value={editingWorker.jobTitle ?? ''}
@@ -778,14 +896,31 @@ export const WorkersHubView: React.FC = () => {
               error={formErrors.hireDate}
             />
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Turno</label>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Jornada</label>
               <select
-                value={editingWorker.shift ?? 'Mañana'}
-                onChange={e => setEditingWorker(prev => ({ ...prev, shift: e.target.value as 'Mañana' | 'Tarde' }))}
+                value={editingWorker.scheduleCode ?? workerShiftToScheduleCode(editingWorker.shift)}
+                onChange={e => {
+                  const sc = e.target.value as WorkScheduleCode;
+                  setEditingWorker(prev => ({ ...prev, scheduleCode: sc, shift: scheduleCodeToWorkerShift(sc) }));
+                }}
                 className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
               >
-                <option value="Mañana">Mañana</option>
-                <option value="Tarde">Tarde</option>
+                <option value="MANANA">Mañana ({scheduleMetaByCode.get('MANANA')?.startTime ?? '07:00'}–{scheduleMetaByCode.get('MANANA')?.endTime ?? '15:00'})</option>
+                <option value="TARDE">Tarde ({scheduleMetaByCode.get('TARDE')?.startTime ?? '15:00'}–{scheduleMetaByCode.get('TARDE')?.endTime ?? '23:00'})</option>
+                <option value="NOCHE">Noche ({scheduleMetaByCode.get('NOCHE')?.startTime ?? '23:00'}–{scheduleMetaByCode.get('NOCHE')?.endTime ?? '07:00'})</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Turno Rotativo (A–D)</label>
+              <select
+                value={editingWorker.rotatingShiftCode ?? ''}
+                onChange={e => setEditingWorker(prev => ({ ...prev, rotatingShiftCode: (e.target.value || null) as RotatingShiftCode | null }))}
+                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+              >
+                <option value="">Sin turno asignado</option>
+                {ROTATING_SHIFT_CODES.map(c => (
+                  <option key={c} value={c}>Turno {c}</option>
+                ))}
               </select>
             </div>
           </div>
@@ -803,13 +938,19 @@ export const WorkersHubView: React.FC = () => {
         onClose={() => setProfileWorker(null)}
         title={profileWorker ? `Ficha Individual — ${profileWorker.name}` : ''}
       >
-        {profileWorker && profileStats && (
+        {profileWorker && profileStats && (() => {
+          const schedCode = profileWorker.scheduleCode ?? workerShiftToScheduleCode(profileWorker.shift);
+          const schedCfg = scheduleMetaByCode.get(schedCode);
+          const workerAssignments = planning.assignments.filter(a => a.workerId === profileWorker.id);
+          return (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-gray-900">
               <div>
                 <div className="font-mono text-xs text-slate-500">{profileWorker.rut}</div>
                 <div className="text-lg font-black text-slate-800 dark:text-white">{profileWorker.name}</div>
-                <div className="text-xs text-slate-500">{profileWorker.jobTitle} · Turno {profileWorker.shift} · Ingreso {profileWorker.hireDate}</div>
+                <div className="text-xs text-slate-500">
+                  {profileWorker.jobTitle || 'Sin cargo'} · Jornada {SCHEDULE_LABELS[schedCode]} ({schedCfg?.startTime ?? '07:00'}–{schedCfg?.endTime ?? '15:00'}{schedCfg?.crossesMidnight ? ' +1 día' : ''}) · {profileWorker.rotatingShiftCode ? `Turno ${profileWorker.rotatingShiftCode}` : 'Sin turno rotativo'} · Ingreso {profileWorker.hireDate}
+                </div>
               </div>
               <span
                 className="px-3 py-1 rounded-full text-xs font-black border"
@@ -819,13 +960,127 @@ export const WorkersHubView: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2 text-center">
               {(Object.keys(STATUS_CONFIG) as AttendanceStatus[]).map(st => (
                 <div key={st} className="p-2 rounded-xl border border-slate-100 dark:border-gray-700">
                   <div className="text-lg font-black text-slate-800 dark:text-white">{profileStats.counts[st]}</div>
-                  <div className="text-[10px] font-bold text-slate-500">{STATUS_CONFIG[st].label}</div>
+                  <div className="text-[10px] font-bold text-slate-500 leading-tight">{STATUS_CONFIG[st].label}</div>
                 </div>
               ))}
+            </div>
+
+            {canEdit && (
+              <div className="p-3.5 rounded-2xl border border-indigo-100 dark:border-indigo-900/40 bg-indigo-50/40 dark:bg-indigo-900/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black uppercase text-indigo-700 dark:text-indigo-300">
+                    Asignación de Jornada / Turno / Excepción Individual con Vigencia
+                  </h4>
+                  <label className="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+                    <input type="checkbox" checked={assignIsException} onChange={e => setAssignIsException(e.target.checked)} />
+                    Excepción autorizada
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                  <select value={assignSection} onChange={e => setAssignSection(e.target.value)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                    {sections.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                  <select value={assignSchedule} onChange={e => setAssignSchedule(e.target.value as WorkScheduleCode)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                    <option value="MANANA">Jornada Mañana</option>
+                    <option value="TARDE">Jornada Tarde</option>
+                    <option value="NOCHE">Jornada Noche</option>
+                  </select>
+                  <select value={assignRotShift} onChange={e => setAssignRotShift(e.target.value as RotatingShiftCode | '')} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                    <option value="">Sin turno rotativo</option>
+                    {ROTATING_SHIFT_CODES.map(c => <option key={c} value={c}>Turno {c}</option>)}
+                  </select>
+                  <Input type="date" value={assignValidFrom} onChange={e => setAssignValidFrom(e.target.value)} aria-label="Vigencia desde" />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold text-slate-500">Días laborales:</span>
+                  {DAY_OF_WEEK_LABELS.map(d => {
+                    const on = assignWorkDays.includes(d.num);
+                    return (
+                      <button
+                        key={d.num}
+                        type="button"
+                        onClick={() => setAssignWorkDays(prev => (on ? prev.filter(x => x !== d.num) : [...prev, d.num]))}
+                        className={`px-2 py-1 rounded font-bold ${on ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-gray-800 text-slate-500 border'}`}
+                      >
+                        {d.short}
+                      </button>
+                    );
+                  })}
+                  <Input type="date" value={assignValidTo} onChange={e => setAssignValidTo(e.target.value)} aria-label="Vigencia hasta" className="w-36" />
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <Input
+                    value={assignReason}
+                    onChange={e => setAssignReason(e.target.value)}
+                    placeholder="Motivo de asignación o excepción..."
+                    className="flex-1"
+                  />
+                  <Button
+                    size="sm"
+                    isLoading={savingAssign}
+                    onClick={async () => {
+                      setSavingAssign(true);
+                      try {
+                        const restDays = [0, 1, 2, 3, 4, 5, 6].filter(d => !assignWorkDays.includes(d));
+                        const created = await assignWorkerSchedule(profileWorker.id, {
+                          sectionName: assignSection,
+                          shiftCode: assignRotShift || null,
+                          scheduleCode: assignSchedule,
+                          workingDays: assignWorkDays,
+                          restDays,
+                          validFrom: assignValidFrom,
+                          validTo: assignValidTo || null,
+                          isException: assignIsException,
+                          reason: assignReason.trim() || undefined,
+                        });
+                        if (created) {
+                          showToast('Asignación laboral registrada con historial', 'success');
+                          setProfileWorker(prev => prev ? ({
+                            ...prev,
+                            section: assignSection,
+                            scheduleCode: assignSchedule,
+                            shift: scheduleCodeToWorkerShift(assignSchedule),
+                            rotatingShiftCode: assignRotShift || null,
+                          }) : null);
+                        } else {
+                          showToast('No se pudo guardar la asignación.', 'error');
+                        }
+                      } finally {
+                        setSavingAssign(false);
+                      }
+                    }}
+                  >
+                    Aplicar asignación
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h4 className="text-xs font-black uppercase text-slate-500 mb-2">
+                Historial de asignaciones de jornada y turno ({workerAssignments.length})
+              </h4>
+              {workerAssignments.length === 0 ? (
+                <div className="text-xs text-slate-400">Usa la configuración vigente de su sección.</div>
+              ) : (
+                <div className="max-h-32 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 border border-slate-100 dark:border-gray-700 rounded-xl text-xs">
+                  {workerAssignments.map(a => (
+                    <div key={a.id} className="p-2 flex flex-wrap justify-between gap-2">
+                      <div>
+                        <span className="font-bold">{SCHEDULE_LABELS[a.scheduleCode]}</span>
+                        {a.shiftCode && <span className="ml-1.5 font-black text-indigo-600">· Turno {a.shiftCode}</span>}
+                        {a.isException && <Badge className="ml-1.5 bg-amber-100 text-amber-800">Excepción</Badge>}
+                        {a.reason && <span className="ml-2 text-slate-500">({a.reason})</span>}
+                      </div>
+                      <span className="font-mono text-slate-400">{a.validFrom}{a.validTo ? ` → ${a.validTo}` : ' → vigente'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -835,24 +1090,33 @@ export const WorkersHubView: React.FC = () => {
               {loadingProfileHistory ? (
                 <div className="text-xs text-slate-400 py-4 text-center">Cargando historial desde base de datos...</div>
               ) : profileHistory.length > 0 ? (
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 border border-slate-100 dark:border-gray-700 rounded-xl">
-                  {profileHistory.map(h => (
-                    <div key={h.id} className="p-2.5 text-xs flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-mono font-bold mr-2">{h.dateKey}</span>
-                        <span className="font-bold text-indigo-600">{h.newStatus ?? h.action}</span>
-                        {h.newComment && <span className="text-slate-500 ml-2">· {h.newComment}</span>}
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 border border-slate-100 dark:border-gray-700 rounded-xl">
+                  {profileHistory.map(h => {
+                    const cls = classifyAttendanceRecord(
+                      { status: h.newStatus ?? AttendanceStatus.PRESENT, typeCode: h.newTypeCode, comment: h.newComment },
+                      catalog
+                    );
+                    const redactMedical = isViewer && cls.code === 'LIC';
+                    return (
+                      <div key={h.id} className="p-2.5 text-xs flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold mr-2">{h.dateKey}</span>
+                          <span className="font-bold text-indigo-600">{h.newTypeCode ?? h.newStatus ?? h.action}</span>
+                          {!redactMedical && h.newComment && <span className="text-slate-500 ml-2">· {h.newComment}</span>}
+                          {redactMedical && <span className="text-slate-400 italic ml-2">· Detalle médico reservado</span>}
+                        </div>
+                        <span className="text-[10px] text-slate-400">{h.changedBy ?? 'sistema'} · {h.source}</span>
                       </div>
-                      <span className="text-[10px] text-slate-400">{h.changedBy ?? 'sistema'} · {h.source}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="text-xs text-slate-400 py-3 text-center">Sin eventos registrados en bitácora reciente.</div>
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </BaseModal>
 
       {pendingConfirm && (

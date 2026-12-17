@@ -1,5 +1,5 @@
 import { Worker, AttendanceData, AttendanceRecord, KpiStats, SectionStat, AttendanceStatus } from '../types/domain';
-import { STATUS_CONFIG } from '../config/appConfig';
+import { classifyAttendanceRecord } from '../domain/attendanceCatalog';
 import { addDays, formatDateKey, isHoliday, isWeekend, parseDateKey } from './dateUtils';
 
 /**
@@ -25,6 +25,7 @@ export const calculateDailyOverview = (
   let absentCount = 0;
   let unjustifiedAbsentCount = 0;
   let justifiedCount = 0;
+  let restCount = 0;
   let lateCount = 0;
   let unmarkedCount = 0;
 
@@ -56,46 +57,56 @@ export const calculateDailyOverview = (
     const record = attendance[w.id]?.[dateKey];
 
     if (record && record.status) {
-      const config = STATUS_CONFIG[record.status];
-      if (config) {
-        const { category, label } = config;
-
-        switch (category) {
-          case 'PRESENT':
-            presentCount++;
-            sectionMap[section].present++;
-            break;
-          case 'LATE':
-            presentCount++;
-            lateCount++;
-            sectionMap[section].present++;
-            criticalWorkers.push({ ...w, status: record.status, statusLabel: label, category, time: record.updatedAt });
-            break;
-          case 'ABSENT':
-            absentCount++;
-            if (!record.comment?.trim()) unjustifiedAbsentCount++;
-            criticalWorkers.push({ ...w, status: record.status, statusLabel: label, category, time: record.updatedAt });
-            break;
-          case 'JUSTIFIED':
-            justifiedCount++;
-            break;
+      const cls = classifyAttendanceRecord(record);
+      if (cls.isAttendance) {
+        presentCount++;
+        sectionMap[section].present++;
+        if (cls.code === 'AT' || cls.baseStatus === AttendanceStatus.LATE) {
+          lateCount++;
+          criticalWorkers.push({
+            ...w,
+            status: record.status,
+            statusLabel: cls.name,
+            category: cls.category,
+            time: record.updatedAt,
+          });
         }
+      } else if (cls.countsAsAbsence) {
+        absentCount++;
+        if (cls.isUnjustifiedAbsence || (cls.code !== 'AC' && !record.comment?.trim())) {
+          unjustifiedAbsentCount++;
+        }
+        criticalWorkers.push({
+          ...w,
+          status: record.status,
+          statusLabel: cls.name,
+          category: cls.category,
+          time: record.updatedAt,
+        });
+      } else if (cls.isRest) {
+        restCount++;
+      } else if (cls.isJustifiedAbsence || cls.isSpecialPermit) {
+        justifiedCount++;
       }
+      // PC (Acuerdo compensatorio) no suma ni a inasistencia ni a LIB ni se auto-convierte en P.
     } else {
       unmarkedCount++;
       unmarkedWorkers.push(w);
     }
   }
 
-  // Cálculo de Tasa de Asistencia: solo 100% automático en día libre cuando no hay marcas registradas.
+  // Cálculo de Tasa de Asistencia: LIB no es ausencia y se excluye del denominador cuando corresponde.
   let attendanceRate = 0;
   const hasAnyMarks = presentCount > 0 || absentCount > 0 || justifiedCount > 0;
-  if (totalWorkers > 0) {
+  const scheduledWorkers = Math.max(0, totalWorkers - restCount);
+  if (scheduledWorkers > 0) {
     if (!isEffectiveWorkDay && !hasAnyMarks) {
       attendanceRate = 100;
     } else {
-      attendanceRate = Math.round((presentCount / totalWorkers) * 100);
+      attendanceRate = Math.round((presentCount / scheduledWorkers) * 100);
     }
+  } else if (totalWorkers > 0) {
+    attendanceRate = 100;
   }
 
   const onTimeCount = Math.max(0, presentCount - lateCount);
@@ -127,6 +138,7 @@ export const calculateDailyOverview = (
     unmarkedWorkers,
     unmarkedCount,
     unjustifiedAbsentCount,
+    restCount,
     punctualityRate,
     isDayHoliday,
     isDayWeekend,
@@ -155,8 +167,7 @@ export const calculateWeeklyStats = (
         const wId = activeWorkers[j].id;
         const record = attendance[wId]?.[key];
         if (record?.status) {
-          const cat = STATUS_CONFIG[record.status]?.category;
-          if (cat === 'PRESENT' || cat === 'LATE') present++;
+          if (classifyAttendanceRecord(record).isAttendance) present++;
         }
       }
     }

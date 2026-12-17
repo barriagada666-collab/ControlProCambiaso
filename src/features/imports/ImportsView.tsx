@@ -1,15 +1,16 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
-import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
+import { APP_CONFIG } from '../../config/appConfig';
 import { useToast } from '../../hooks/useToast';
 import { logEvent } from '../../utils/logger';
-import { AttendanceStatus, UserRole } from '../../types/domain';
+import { AttendanceStatus, type SubqExtractedRecord, UserRole } from '../../types/domain';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
 import {
   extractFileContent,
   type ExtractedAttachment,
+  type ExtractedFileContent,
   type LoadedSheetMatrix,
   type SupportedSourceType,
 } from './fileExtractors';
@@ -28,10 +29,19 @@ import {
   guessMapping,
   prepareSheet,
   revalidateRows,
+  resolveOfficialImportCode,
   statusLabel,
   suggestMode,
 } from './importParser';
-import { buildSmartRowsFromSubq, parseOutlookTextWithAI, type SmartImportRow } from './outlookAiParser';
+import {
+  buildSmartRowsFromHybridSubq,
+  buildSmartRowsFromSubq,
+  parseOutlookTextWithAI,
+  prepareTabularHybridForSubq,
+  serializeExtractedSheetsForSubq,
+  type SmartImportRow,
+  type SubqSheetChunk,
+} from './outlookAiParser';
 import { OutlookAiPreview, type AiEngineMeta } from './OutlookAiPreview';
 
 const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> =>
@@ -92,6 +102,7 @@ export const ImportsView = () => {
     attendance,
     sections,
     catalog,
+    planning,
     importBatches,
     aiConfig,
     analyzeWithSubq,
@@ -119,7 +130,9 @@ export const ImportsView = () => {
 
   const [dragActive, setDragActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingLabel, setProcessingLabel] = useState('Analizando…');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const aiReady = Boolean(aiConfig?.hasApiKey && aiConfig?.enabled);
   const [step, setStep] = useState<'upload' | 'preview' | 'ai_preview' | 'unimported'>(() =>
     unimportedRows.length > 0 ? 'unimported' : 'upload'
   );
@@ -139,6 +152,7 @@ export const ImportsView = () => {
   // Ediciones manuales sobre filas de previsualización (clave = row.id) y filtro de estado.
   const [editedRows, setEditedRows] = useState<ImportRow[] | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'error'>('all');
+  const [tabularPage, setTabularPage] = useState(1);
   const [creatingRowId, setCreatingRowId] = useState<string | null>(null);
   const [unimportedTab, setUnimportedTab] = useState<ImportMode>('attendance');
 
@@ -156,6 +170,7 @@ export const ImportsView = () => {
     setMapping(EMPTY_MAPPING);
     setEditedRows(null);
     setStatusFilter('all');
+    setTabularPage(1);
     setResult(null);
     setShowResultModal(false);
   }, []);
@@ -175,6 +190,7 @@ export const ImportsView = () => {
     setMode(suggestMode(detectedMapping, detectedHeaders, detectedPeriod));
     setEditedRows(null);
     setStatusFilter('all');
+    setTabularPage(1);
   }, []);
 
   const runAiOnText = useCallback((
@@ -186,6 +202,7 @@ export const ImportsView = () => {
     const parsed = parseOutlookTextWithAI(rawText, workers, attendance, catalog, {
       defaultSection: defaultSec || outlookDefaultSection || undefined,
       knownSections: sections,
+      planning,
     });
     if (parsed.rows.length === 0) return false;
     setAiSession({
@@ -199,7 +216,189 @@ export const ImportsView = () => {
     });
     setStep('ai_preview');
     return true;
-  }, [workers, attendance, catalog, outlookDefaultSection, sections]);
+  }, [workers, attendance, catalog, outlookDefaultSection, sections, planning]);
+
+  const runSubqChunks = useCallback(async (
+    chunks: SubqSheetChunk[],
+    sourceType: SupportedSourceType,
+    sourceName: string,
+    defaultSec?: string
+  ): Promise<{ ok: true; count: number } | { ok: false; error: string }> => {
+    setSubqError(null);
+    setSubqRunning(true);
+    try {
+      const combinedRecords: SubqExtractedRecord[] = [];
+      const combinedJson: unknown[] = [];
+      let totalLatency = 0;
+      let usedModel = aiConfig?.model ?? 'subq-savant-1.4';
+      let completedChunks = 0;
+
+      const isTimeoutLikeError = (msg: string): boolean => {
+        const lower = msg.toLowerCase();
+        return (
+          lower.includes('tiempo') ||
+          lower.includes('timeout') ||
+          lower.includes('504') ||
+          lower.includes('502') ||
+          lower.includes('abort') ||
+          lower.includes('gateway')
+        );
+      };
+
+      const splitChunkInHalf = (chunk: SubqSheetChunk): [SubqSheetChunk, SubqSheetChunk] | null => {
+        const marker = '\nRegistros:\n';
+        const markerIdx = chunk.text.indexOf(marker);
+        if (markerIdx !== -1) {
+          const header = chunk.text.slice(0, markerIdx);
+          const bodyLines = chunk.text.slice(markerIdx + marker.length).split('\n').filter(Boolean);
+          if (bodyLines.length < 2) return null;
+          const mid = Math.ceil(bodyLines.length / 2);
+          return [
+            {
+              text: `${header}${marker}${bodyLines.slice(0, mid).join('\n')}`,
+              label: `${chunk.label} [A]`,
+              referenceYear: chunk.referenceYear,
+              estimatedEvents: Math.max(1, Math.ceil(chunk.estimatedEvents / 2)),
+            },
+            {
+              text: `${header}${marker}${bodyLines.slice(mid).join('\n')}`,
+              label: `${chunk.label} [B]`,
+              referenceYear: chunk.referenceYear,
+              estimatedEvents: Math.max(1, Math.floor(chunk.estimatedEvents / 2)),
+            },
+          ];
+        }
+        const rawLines = chunk.text.split('\n').filter(Boolean);
+        if (rawLines.length < 4) return null;
+        const mid = Math.ceil(rawLines.length / 2);
+        return [
+          {
+            text: rawLines.slice(0, mid).join('\n'),
+            label: `${chunk.label} [A]`,
+            referenceYear: chunk.referenceYear,
+            estimatedEvents: Math.max(1, Math.ceil(chunk.estimatedEvents / 2)),
+          },
+          {
+            text: rawLines.slice(mid).join('\n'),
+            label: `${chunk.label} [B]`,
+            referenceYear: chunk.referenceYear,
+            estimatedEvents: Math.max(1, Math.floor(chunk.estimatedEvents / 2)),
+          },
+        ];
+      };
+
+      const isRateLimitError = (msg: string): boolean => {
+        const lower = msg.toLowerCase();
+        return lower.includes('429') || lower.includes('rate') || lower.includes('límite');
+      };
+      const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+      type Bucket = { records: SubqExtractedRecord[]; json: unknown[] };
+      const processOneChunk = async (
+        chunk: SubqSheetChunk,
+        bucket: Bucket,
+        depth = 0
+      ): Promise<{ ok: true } | { ok: false; error: string }> => {
+        let res = await analyzeWithSubq({
+          text: chunk.text,
+          sourceType,
+          sourceName: chunk.label || sourceName,
+          referenceYear: chunk.referenceYear,
+        });
+        for (let attempt = 0; !res.ok && attempt < 3 && isRateLimitError(res.error); attempt++) {
+          await sleep(2000 * 2 ** attempt);
+          res = await analyzeWithSubq({
+            text: chunk.text,
+            sourceType,
+            sourceName: chunk.label || sourceName,
+            referenceYear: chunk.referenceYear,
+          });
+        }
+        if (!res.ok) {
+          if (depth < 3 && isTimeoutLikeError(res.error)) {
+            const halves = splitChunkInHalf(chunk);
+            if (halves) {
+              const first = await processOneChunk(halves[0], bucket, depth + 1);
+              if (!first.ok) return first;
+              return processOneChunk(halves[1], bucket, depth + 1);
+            }
+          }
+          return { ok: false, error: res.error };
+        }
+        usedModel = res.data.model;
+        totalLatency += res.data.latencyMs;
+        bucket.records.push(...res.data.records);
+        bucket.json.push(res.data.rawJson);
+        return { ok: true };
+      };
+
+      const CONCURRENCY = 3;
+      const buckets: Bucket[] = chunks.map(() => ({ records: [], json: [] }));
+      const errors: string[] = [];
+      let nextIndex = 0;
+      let doneCount = 0;
+      const updateLabel = () =>
+        setProcessingLabel(
+          chunks.length > 1
+            ? `Analizando con SubQ Savant 1.4 (${doneCount}/${chunks.length} bloques)…`
+            : 'Analizando con SubQ Savant 1.4…'
+        );
+      updateLabel();
+      const runWorker = async () => {
+        while (nextIndex < chunks.length) {
+          const idx = nextIndex++;
+          const outcome = await processOneChunk(chunks[idx], buckets[idx]);
+          if (outcome.ok) completedChunks++;
+          else errors.push(outcome.error);
+          doneCount++;
+          updateLabel();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, runWorker));
+      for (const b of buckets) {
+        combinedRecords.push(...b.records);
+        combinedJson.push(...b.json);
+      }
+      if (errors.length > 0) {
+        if (combinedRecords.length === 0) {
+          setSubqError(errors[0]);
+          return { ok: false, error: errors[0] };
+        }
+        setSubqError(`Se procesaron ${completedChunks}/${chunks.length} bloques (${errors[0]})`);
+      }
+
+      if (combinedRecords.length === 0) {
+        return { ok: true, count: 0 };
+      }
+
+      const parsed = buildSmartRowsFromSubq(
+        combinedRecords,
+        workers,
+        attendance,
+        catalog,
+        defaultSec || outlookDefaultSection || undefined,
+        planning
+      );
+      setAiSession({
+        sourceType,
+        sourceName,
+        rawText: chunks.map(c => c.text).join('\n\n'),
+        rows: parsed.rows,
+        detectedSection: parsed.detectedSection,
+        dominantPeriod: parsed.dominantPeriod,
+        aiEngineMeta: {
+          engine: 'subq',
+          model: usedModel,
+          latencyMs: totalLatency,
+          rawJson: combinedJson.length === 1 ? combinedJson[0] : combinedJson,
+        },
+      });
+      setStep('ai_preview');
+      return { ok: true, count: parsed.rows.length };
+    } finally {
+      setSubqRunning(false);
+    }
+  }, [analyzeWithSubq, aiConfig?.model, workers, attendance, catalog, outlookDefaultSection, planning]);
 
   const runSubqOnText = useCallback(async (
     rawText: string,
@@ -207,51 +406,23 @@ export const ImportsView = () => {
     sourceName: string,
     defaultSec?: string
   ): Promise<boolean> => {
-    setSubqError(null);
-    setSubqRunning(true);
-    try {
-      const res = await analyzeWithSubq({
-        text: rawText,
-        sourceType,
-        sourceName,
-      });
-      if (!res.ok) {
-        setSubqError(res.error);
-        showToast(res.error, 'error');
-        return false;
-      }
-      if (res.data.records.length === 0) {
-        setSubqError('SubQ Savant 1.4 procesó el texto pero no identificó novedades estructuradas.');
-        showToast('SubQ Savant 1.4 no detectó registros en el texto.', 'error');
-        return false;
-      }
-      const parsed = buildSmartRowsFromSubq(
-        res.data.records,
-        workers,
-        attendance,
-        catalog,
-        defaultSec || outlookDefaultSection || undefined
-      );
-      setAiSession({
-        sourceType,
-        sourceName,
-        rawText,
-        rows: parsed.rows,
-        detectedSection: parsed.detectedSection,
-        dominantPeriod: parsed.dominantPeriod,
-        aiEngineMeta: {
-          engine: 'subq',
-          model: res.data.model,
-          latencyMs: res.data.latencyMs,
-          rawJson: res.data.rawJson,
-        },
-      });
-      setStep('ai_preview');
-      return true;
-    } finally {
-      setSubqRunning(false);
+    const res = await runSubqChunks(
+      [{ text: rawText, label: sourceName, estimatedEvents: 1 }],
+      sourceType,
+      sourceName,
+      defaultSec
+    );
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return false;
     }
-  }, [analyzeWithSubq, workers, attendance, catalog, outlookDefaultSection, showToast]);
+    if (res.count === 0) {
+      setSubqError('SubQ Savant 1.4 procesó el texto pero no identificó novedades estructuradas.');
+      showToast('SubQ Savant 1.4 no detectó registros en el texto.', 'error');
+      return false;
+    }
+    return true;
+  }, [runSubqChunks, showToast]);
 
   const handleAnalyzeOutlookPaste = () => {
     setSubqError(null);
@@ -273,8 +444,41 @@ export const ImportsView = () => {
     await runSubqOnText(outlookText, 'OUTLOOK_TEXT', 'Pegado Outlook (SubQ Savant 1.4)');
   };
 
+  /** Regla de prioridad: IA primero si está configurada/habilitada; si no, motor predeterminado local. */
+  const handleSmartAnalyzeOutlook = () => {
+    if (aiReady) {
+      void handleAnalyzeOutlookWithSubq();
+    } else {
+      handleAnalyzeOutlookPaste();
+    }
+  };
+
+  const loadTabularPreview = useCallback((extracted: ExtractedFileContent, fileName: string): { ok: boolean; error?: unknown } => {
+    let chosenIdx = 0;
+    let loaded = false;
+    let lastError: unknown = null;
+    for (let i = 0; i < extracted.sheets.length; i++) {
+      try {
+        applySheetMatrix(extracted.sheets[i].matrix, extracted.sheets[i].name);
+        chosenIdx = i;
+        loaded = true;
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (!loaded) return { ok: false, error: lastError };
+    setTabularSourceType(extracted.sourceType);
+    setTabularFileName(fileName);
+    setSheets(extracted.sheets);
+    setActiveSheetIdx(chosenIdx);
+    setStep('preview');
+    return { ok: true };
+  }, [applySheetMatrix]);
+
   const processBuffer = useCallback(async (fileName: string, buffer: ArrayBuffer) => {
     setIsProcessing(true);
+    setProcessingLabel(aiReady && preferSubqForFiles ? 'Extrayendo y preparando para IA…' : 'Analizando archivo…');
     try {
       const extracted = await extractFileContent(fileName, buffer);
       setExtractedAttachments(extracted.attachments);
@@ -282,39 +486,125 @@ export const ImportsView = () => {
         showToast(extracted.warnings[0], 'error');
       }
 
+      const label = extracted.subject ? `${fileName} (${extracted.subject})` : fileName;
+
+      // Precargar metadata de hojas si existe por si se solicita cambio a editor tabular clásico.
       if (extracted.sheets.length > 0) {
-        let chosenIdx = 0;
-        let loaded = false;
-        let lastError: unknown = null;
-        for (let i = 0; i < extracted.sheets.length; i++) {
-          try {
-            applySheetMatrix(extracted.sheets[i].matrix, extracted.sheets[i].name);
-            chosenIdx = i;
-            loaded = true;
-            break;
-          } catch (err) {
-            lastError = err;
+        setTabularSourceType(extracted.sourceType);
+        setTabularFileName(fileName);
+        setSheets(extracted.sheets);
+        setActiveSheetIdx(0);
+      } else {
+        setSheets([]);
+      }
+
+      // 1) SI HAY API KEY CONFIGURADA Y HABILITADA -> ANALIZAR PRIMERO CON IA (SubQ Savant 1.4)
+      if (aiReady && preferSubqForFiles) {
+        // Planilla estructurada (XLSX/XLS/CSV): modo híbrido CSV + 1 llamada de normalización a SubQ Savant 1.4
+        if (extracted.sheets.length > 0) {
+          const hybridPlan = prepareTabularHybridForSubq(fileName, extracted.sheets, extracted.text);
+          let hybridErrMsg: string | null = null;
+          if (hybridPlan.useHybridCsvMode && hybridPlan.hybridPromptText) {
+            setSubqError(null);
+            setSubqRunning(true);
+            setProcessingLabel('Normalizando planilla CSV con SubQ Savant 1.4…');
+            try {
+              const subqRes = await analyzeWithSubq({
+                text: hybridPlan.hybridPromptText,
+                sourceType: extracted.sourceType,
+                sourceName: label,
+                referenceYear: hybridPlan.referenceYear,
+              });
+              if (subqRes.ok) {
+                const parsed = buildSmartRowsFromHybridSubq({
+                  events: hybridPlan.deterministicEvents,
+                  codeMap: subqRes.data.codeMap ?? {},
+                  ambiguousRecords: subqRes.data.records,
+                  workers,
+                  attendance,
+                  catalog,
+                  defaultSection: hybridPlan.detectedSection || outlookDefaultSection || undefined,
+                  planning,
+                });
+                if (parsed.rows.length > 0) {
+                  setAiSession({
+                    sourceType: extracted.sourceType,
+                    sourceName: label,
+                    rawText: `${hybridPlan.summaryText}\n\n${hybridPlan.hybridPromptText}`,
+                    rows: parsed.rows,
+                    detectedSection: parsed.detectedSection ?? hybridPlan.detectedSection,
+                    dominantPeriod: parsed.dominantPeriod,
+                    aiEngineMeta: {
+                      engine: 'subq',
+                      model: subqRes.data.model,
+                      latencyMs: subqRes.data.latencyMs,
+                      rawJson: subqRes.data.rawJson,
+                    },
+                  });
+                  setStep('ai_preview');
+                  return;
+                }
+              } else {
+                hybridErrMsg = subqRes.error;
+                setSubqError(subqRes.error);
+              }
+            } finally {
+              setSubqRunning(false);
+            }
+          } else if (hybridPlan.fallbackChunks.length > 0) {
+            const subqRes = await runSubqChunks(hybridPlan.fallbackChunks, extracted.sourceType, label);
+            if (subqRes.ok && subqRes.count > 0) {
+              return;
+            }
+            if (!subqRes.ok) hybridErrMsg = subqRes.error;
+          }
+          // Respaldo controlado al motor tabular predeterminado si SubQ falló o la planilla es nómina sin novedades
+          const tabRes = loadTabularPreview(extracted, fileName);
+          if (tabRes.ok) {
+            showToast(
+              hybridErrMsg
+                ? `SubQ no respondió (${hybridErrMsg}); usando motor tabular predeterminado.`
+                : 'Abierto editor tabular predeterminado sobre la planilla.',
+              hybridErrMsg ? 'error' : 'success'
+            );
+            return;
+          }
+        } else {
+          const serialization = serializeExtractedSheetsForSubq(fileName, extracted.sheets, extracted.text);
+          if (serialization.chunks.length > 0) {
+            const subqRes = await runSubqChunks(serialization.chunks, extracted.sourceType, label);
+            if (subqRes.ok && subqRes.count > 0) {
+              return;
+            }
+            if (extracted.text.trim()) {
+              const localOk = runAiOnText(extracted.text, extracted.sourceType, label);
+              if (localOk) {
+                showToast(
+                  subqRes.ok
+                    ? 'IA no devolvió registros; usando motor estructural predeterminado.'
+                    : `SubQ no respondió (${subqRes.error}); usando motor estructural predeterminado.`,
+                  subqRes.ok ? 'success' : 'error'
+                );
+                return;
+              }
+            }
+            if (!subqRes.ok) {
+              throw new Error(subqRes.error);
+            }
           }
         }
-        if (loaded) {
-          setTabularSourceType(extracted.sourceType);
-          setTabularFileName(fileName);
-          setSheets(extracted.sheets);
-          setActiveSheetIdx(chosenIdx);
-          setStep('preview');
-          return;
-        }
+      }
+
+      // 2) SIN API KEY CONFIGURADA (o IA desactivada) -> MOTOR PREDETERMINADO PRIMERO
+      if (extracted.sheets.length > 0) {
+        const tabRes = loadTabularPreview(extracted, fileName);
+        if (tabRes.ok) return;
         if (!extracted.text.trim()) {
-          throw lastError instanceof Error ? lastError : new Error('No se encontraron datos válidos en el archivo.');
+          throw tabRes.error instanceof Error ? tabRes.error : new Error('No se encontraron datos válidos en el archivo.');
         }
       }
 
       if (extracted.text.trim()) {
-        const label = extracted.subject ? `${fileName} (${extracted.subject})` : fileName;
-        if (preferSubqForFiles && aiConfig?.hasApiKey && aiConfig?.enabled) {
-          const okSubq = await runSubqOnText(extracted.text, extracted.sourceType, label);
-          if (okSubq) return;
-        }
         const ok = runAiOnText(extracted.text, extracted.sourceType, label);
         if (ok) return;
       }
@@ -331,8 +621,9 @@ export const ImportsView = () => {
       showToast(error instanceof Error ? error.message : 'No se pudo leer el archivo.', 'error');
     } finally {
       setIsProcessing(false);
+      setProcessingLabel('Analizando…');
     }
-  }, [applySheetMatrix, runAiOnText, runSubqOnText, preferSubqForFiles, aiConfig, showToast]);
+  }, [aiReady, preferSubqForFiles, analyzeWithSubq, workers, attendance, catalog, outlookDefaultSection, planning, runSubqChunks, loadTabularPreview, runAiOnText, showToast]);
 
   const processFile = useCallback(async (file: File) => {
     if (!/\.(xlsx|xls|csv|pdf|docx|doc|txt|eml|msg)$/i.test(file.name)) {
@@ -470,6 +761,48 @@ export const ImportsView = () => {
     }
   };
 
+  const missingWorkersToCreate = useMemo(() => {
+    if (analysis.kind !== 'attendance') return [];
+    const existingRuts = new Set(workers.map(w => cleanRut(w.rut)));
+    const map = new Map<string, { name: string; rut: string }>();
+    for (const row of analysis.rows) {
+      if (row.kind !== 'attendance' || row.workerId) continue;
+      const name = row.rawName.trim();
+      const rut = row.rawRut.trim();
+      const cr = cleanRut(rut);
+      if (name.length < 4 || !cr || existingRuts.has(cr) || map.has(cr) || getRutError(rut)) continue;
+      map.set(cr, { name, rut: formatRut(rut) });
+    }
+    return [...map.values()];
+  }, [analysis, workers]);
+
+  const handleQuickCreateAllMissingWorkers = async () => {
+    if (missingWorkersToCreate.length === 0) return;
+    setCreatingRowId('batch');
+    try {
+      const targetSection = sectionHint ?? sections[0] ?? 'Sin Sección';
+      const today = formatDateKey(new Date());
+      const created = await importWorkers(
+        missingWorkersToCreate.map(w => ({
+          name: w.name,
+          rut: w.rut,
+          section: targetSection,
+          jobTitle: 'Importado',
+          hireDate: today,
+          shift: 'Mañana',
+          active: true,
+        }))
+      );
+      if (created > 0) {
+        showToast(`${created} trabajador(es) creado(s) y vinculado(s) automáticamente.`, 'success');
+      } else {
+        showToast('No se pudieron crear los trabajadores faltantes.', 'error');
+      }
+    } finally {
+      setCreatingRowId(null);
+    }
+  };
+
   const confirmImport = async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
@@ -511,17 +844,18 @@ export const ImportsView = () => {
           rejectedCount: remainingErrors.length,
           modifiedCount: editedRows ? editedRows.length : 0,
           newWorkers: [],
-          records: valid.map(row => ({
-            workerId: row.workerId!,
-            dateKey: row.dateKey!,
-            status: row.parsedStatus!,
-            typeCode: row.parsedStatus === AttendanceStatus.ABSENT && (row.rawComment || buildImportComment(row.parsedStatus, row.rawStatus, row.rawComment))
-              ? 'ABSENT_JUSTIFIED'
-              : row.parsedStatus!,
-            section: workerSectionById.get(row.workerId!),
-            reason: row.rawStatus,
-            comment: buildImportComment(row.parsedStatus!, row.rawStatus, row.rawComment),
-          })),
+          records: valid.map(row => {
+            const official = resolveOfficialImportCode(row.rawStatus, row.parsedStatus!, row.rawComment);
+            return {
+              workerId: row.workerId!,
+              dateKey: row.dateKey!,
+              status: row.parsedStatus!,
+              typeCode: row.typeCode ?? official.typeCode,
+              section: workerSectionById.get(row.workerId!),
+              reason: row.rawStatus,
+              comment: buildImportComment(row.parsedStatus!, row.rawStatus, row.rawComment),
+            };
+          }),
         });
         if (!batch || batch.acceptedCount === 0) {
           showToast('No se pudieron aplicar los registros de asistencia.', 'error');
@@ -616,8 +950,8 @@ export const ImportsView = () => {
 
   if (step === 'ai_preview' && aiSession) {
     return (
-      <div className="p-4 sm:p-6 max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-100px)] flex flex-col">
-        {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      <div className="max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-140px)] flex flex-col">
+        {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
         <BaseModal
           isOpen={showResultModal}
@@ -664,6 +998,17 @@ export const ImportsView = () => {
           dominantPeriod={aiSession.dominantPeriod}
           aiEngineMeta={aiSession.aiEngineMeta}
           onCancel={resetFlow}
+          onSwitchToTabular={sheets.length > 0 ? () => {
+            for (let i = 0; i < sheets.length; i++) {
+              try {
+                applySheetMatrix(sheets[i].matrix, sheets[i].name);
+                setActiveSheetIdx(i);
+                setStep('preview');
+                return;
+              } catch { /* intentar siguiente hoja */ }
+            }
+            showToast('No se pudo abrir la planilla en modo tabular.', 'error');
+          } : undefined}
           onSaveUnimported={rejected => {
             const converted: AttendanceImportRow[] = rejected.map((r, i) => ({
               kind: 'attendance',
@@ -699,8 +1044,8 @@ export const ImportsView = () => {
 
   if (step === 'upload') {
     return (
-      <div className="p-6 max-w-5xl mx-auto animate-fadeIn space-y-6">
-        {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+      <div className="max-w-7xl mx-auto animate-fadeIn space-y-6 pb-10">
+        {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
         <ConfirmationModal
           isOpen={!!rollbackTargetId}
@@ -734,30 +1079,30 @@ export const ImportsView = () => {
         )}
 
         {/* Modalidades */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-2xl font-black dark:text-white">Importador Inteligente Outlook & Archivos</h2>
-            <p className="text-sm text-slate-500">Procesa correos pegados de Outlook, tablas Excel/CSV, PDF, Word y archivos de correo con validación IA y rollback transaccional.</p>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-black dark:text-white">Importador Inteligente Outlook &amp; Archivos</h2>
+            <p className="text-sm text-slate-500">Procesa correos pegados de Outlook, tablas Excel/CSV, PDF, Word y correos .eml/.msg con validación IA y rollback transaccional.</p>
           </div>
-          <div className="flex bg-slate-100 dark:bg-gray-800 p-1 rounded-xl border border-slate-200 dark:border-gray-700">
+          <div className="inline-flex flex-wrap sm:flex-nowrap items-center bg-slate-100 dark:bg-gray-800 p-1 rounded-xl border border-slate-200 dark:border-gray-700 shrink-0 self-start lg:self-auto">
             <button
               type="button"
               onClick={() => setUploadTab('files')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'files' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${uploadTab === 'files' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-700'}`}
             >
-              <Icon name="upload" className="w-4 h-4" /> Archivos (XLSX/CSV/PDF/DOC/DOCX/EML/MSG)
+              <Icon name="upload" className="w-4 h-4" /> Archivos y planillas
             </button>
             <button
               type="button"
               onClick={() => setUploadTab('outlook')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'outlook' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${uploadTab === 'outlook' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-700'}`}
             >
-              <Icon name="mail" className="w-4 h-4" /> Pegar Correo Outlook (IA)
+              <Icon name="mail" className="w-4 h-4" /> Correo Outlook
             </button>
             <button
               type="button"
               onClick={() => setUploadTab('history')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${uploadTab === 'history' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500'}`}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${uploadTab === 'history' ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-700'}`}
             >
               <Icon name="history" className="w-4 h-4" /> Auditoría ({importBatches.length})
             </button>
@@ -800,25 +1145,31 @@ export const ImportsView = () => {
                 </Button>
               </div>
             )}
-            <div className="flex flex-wrap justify-between items-center gap-3">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Badge color={aiConfig?.hasApiKey && aiConfig.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
-                  {aiConfig?.hasApiKey && aiConfig.enabled
-                    ? `SubQ ${aiConfig.model} listo (${aiConfig.keyHint})`
-                    : 'SubQ no configurado — disponible motor local'}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-gray-700">
+              <div className="flex items-center gap-2 text-xs">
+                <Badge color={aiReady ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                  {aiReady
+                    ? `Prioridad IA: SubQ ${aiConfig?.model ?? 'subq-savant-1.4'} (${aiConfig?.keyHint})`
+                    : 'Sin API Key IA — usará motor predeterminado local'}
                 </Badge>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" onClick={() => { setOutlookText(''); setSubqError(null); }} disabled={!outlookText}>Limpiar</Button>
-                <Button variant="soft" onClick={handleAnalyzeOutlookPaste} disabled={subqRunning}>
-                  Analizar estructura local
+              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+                <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => { setOutlookText(''); setSubqError(null); }} disabled={!outlookText}>
+                  Limpiar
                 </Button>
+                {aiReady && (
+                  <Button size="sm" variant="soft" className="whitespace-nowrap" onClick={handleAnalyzeOutlookPaste} disabled={subqRunning}>
+                    Motor predeterminado
+                  </Button>
+                )}
                 <Button
-                  onClick={() => void handleAnalyzeOutlookWithSubq()}
+                  size="sm"
+                  className="whitespace-nowrap"
+                  onClick={handleSmartAnalyzeOutlook}
                   isLoading={subqRunning}
-                  icon="sparkles"
+                  icon={aiReady ? 'sparkles' : 'check'}
                 >
-                  Procesar con SubQ Savant 1.4
+                  {aiReady ? 'Analizar con SubQ Savant 1.4' : 'Analizar (Motor predeterminado)'}
                 </Button>
               </div>
             </div>
@@ -834,21 +1185,25 @@ export const ImportsView = () => {
                 <p className="text-slate-500 my-3 max-w-xl mx-auto text-sm">
                   Sube planillas (<span className="font-semibold">.xlsx, .xls, .csv</span>), documentos (<span className="font-semibold">.pdf, .docx, .doc, .txt</span>) o correos exportados de Outlook (<span className="font-semibold">.eml, .msg</span> con adjuntos).
                 </p>
-                {aiConfig?.hasApiKey && aiConfig.enabled && (
+                {aiReady ? (
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-4 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={preferSubqForFiles}
                       onChange={e => setPreferSubqForFiles(e.target.checked)}
                     />
-                    Interpretar documentos y correos con SubQ Savant 1.4 ({aiConfig.keyHint})
+                    Analizar primero con SubQ Savant 1.4 ({aiConfig?.keyHint}) antes del motor predeterminado
                   </label>
+                ) : (
+                  <p className="text-xs font-semibold text-slate-500 mb-4">
+                    Sin API Key IA activa: los archivos se analizarán automáticamente con el motor predeterminado local.
+                  </p>
                 )}
                 <p className="text-xs text-slate-400 mb-6">Máx. 5 MB · Detección de hojas, encabezados, tablas, correos y adjuntos</p>
                 <label className="cursor-pointer inline-block">
                   <input type="file" className="hidden" accept=".xlsx,.xls,.csv,.pdf,.docx,.doc,.txt,.eml,.msg" onChange={handleFileChange} />
                   <span className={`inline-block px-6 py-3 rounded-xl font-bold text-white transition-colors shadow-lg shadow-indigo-500/30 ${isProcessing ? 'bg-indigo-400 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
-                    {isProcessing ? 'Analizando…' : 'Seleccionar archivo'}
+                    {isProcessing ? processingLabel : 'Seleccionar archivo'}
                   </span>
                 </label>
               </div>
@@ -945,10 +1300,14 @@ export const ImportsView = () => {
     ? dateColumnsOf(headers, periodHint).length
     : 0;
   const displayedRows = analysis.rows.filter(r => statusFilter === 'all' || r.status === statusFilter);
+  const tabularPageSize = 50;
+  const tabularTotalPages = Math.max(1, Math.ceil(displayedRows.length / tabularPageSize));
+  const safeTabularPage = Math.min(tabularPage, tabularTotalPages);
+  const pagedDisplayedRows = displayedRows.slice((safeTabularPage - 1) * tabularPageSize, safeTabularPage * tabularPageSize);
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-100px)] flex flex-col">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+    <div className="max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-140px)] flex flex-col">
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <datalist id="import-sections-list">
         {sections.map(s => <option key={s} value={s} />)}
@@ -1098,28 +1457,41 @@ export const ImportsView = () => {
         <div className="flex flex-wrap gap-2 items-center pt-1">
           <button
             type="button"
-            onClick={() => setStatusFilter('all')}
+            onClick={() => { setStatusFilter('all'); setTabularPage(1); }}
             className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'all' ? 'bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900' : 'border-slate-200 text-slate-600 dark:border-gray-700 dark:text-gray-300'}`}
           >
             Todas ({analysis.rows.length})
           </button>
           <button
             type="button"
-            onClick={() => setStatusFilter('valid')}
+            onClick={() => { setStatusFilter('valid'); setTabularPage(1); }}
             className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'valid' ? 'bg-emerald-600 text-white border-emerald-600' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'}`}
           >
             Válidas ({analysis.valid})
           </button>
           <button
             type="button"
-            onClick={() => setStatusFilter('error')}
+            onClick={() => { setStatusFilter('error'); setTabularPage(1); }}
             className={`px-3 py-1 rounded-full text-xs font-bold border ${statusFilter === 'error' ? 'bg-red-600 text-white border-red-600' : 'border-red-200 bg-red-50 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}
           >
             Con error ({analysis.error})
           </button>
 
+          {missingWorkersToCreate.length > 0 && (
+            <Button
+              size="sm"
+              variant="soft"
+              icon="user"
+              isLoading={creatingRowId === 'batch'}
+              onClick={() => void handleQuickCreateAllMissingWorkers()}
+              className="whitespace-nowrap"
+            >
+              Crear {missingWorkersToCreate.length} trabajador{missingWorkersToCreate.length === 1 ? '' : 'es'} faltante{missingWorkersToCreate.length === 1 ? '' : 's'}
+            </Button>
+          )}
+
           {analysis.error > 0 && (
-            <button onClick={downloadLog} className="ml-auto text-xs font-bold text-red-600 hover:underline">
+            <button onClick={downloadLog} className="ml-auto text-xs font-bold text-red-600 hover:underline whitespace-nowrap">
               Descargar {analysis.error} error(es) CSV
             </button>
           )}
@@ -1154,7 +1526,7 @@ export const ImportsView = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
-              {displayedRows.slice(0, 200).map(row => (
+              {pagedDisplayedRows.map(row => (
                 <tr key={row.id} className={row.status === 'error' ? 'bg-red-50/40 dark:bg-red-900/10' : ''}>
                   <td className="p-2 text-center text-slate-400">{row.index}</td>
                   <td className="p-2">
@@ -1198,12 +1570,13 @@ export const ImportsView = () => {
                       </td>
                       <td className="p-2">
                         <select
-                          value={row.rawShift === 'Tarde' ? 'Tarde' : 'Mañana'}
+                          value={row.rawShift === 'Noche' ? 'Noche' : row.rawShift === 'Tarde' ? 'Tarde' : 'Mañana'}
                           onChange={e => updateRowInActiveList(row.id, cur => (cur.kind === 'worker' ? { ...cur, rawShift: e.target.value } : cur))}
                           className="px-2 py-1 rounded border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white"
                         >
                           <option value="Mañana">Mañana</option>
                           <option value="Tarde">Tarde</option>
+                          <option value="Noche">Noche</option>
                         </select>
                       </td>
                     </>
@@ -1252,7 +1625,7 @@ export const ImportsView = () => {
                         >
                           <option value="">{row.rawStatus ? `Sin reconocer (${row.rawStatus})` : 'Seleccione…'}</option>
                           {Object.values(AttendanceStatus).map(st => (
-                            <option key={st} value={STATUS_CONFIG[st].label}>{statusLabel(st)}</option>
+                            <option key={st} value={st}>{statusLabel(st)}</option>
                           ))}
                         </select>
                       </td>
@@ -1302,8 +1675,16 @@ export const ImportsView = () => {
               ))}
             </tbody>
           </table>
-          {displayedRows.length > 200 && (
-            <div className="p-3 text-xs text-slate-400 text-center">Mostrando 200 de {displayedRows.length} filas. Usa los filtros para revisar errores.</div>
+          {tabularTotalPages > 1 && (
+            <div className="p-3 bg-slate-50/70 dark:bg-gray-900/40 border-t border-slate-100 dark:border-gray-700 flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Mostrando {(safeTabularPage - 1) * tabularPageSize + 1}–{Math.min(safeTabularPage * tabularPageSize, displayedRows.length)} de {displayedRows.length} filas (Página {safeTabularPage} de {tabularTotalPages})
+              </span>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" disabled={safeTabularPage <= 1} onClick={() => setTabularPage(p => Math.max(1, p - 1))}>Anterior</Button>
+                <Button size="sm" variant="secondary" disabled={safeTabularPage >= tabularTotalPages} onClick={() => setTabularPage(p => Math.min(tabularTotalPages, p + 1))}>Siguiente</Button>
+              </div>
+            </div>
           )}
           {displayedRows.length === 0 && (
             <div className="p-8 text-center text-slate-400 text-sm">No hay filas para mostrar en este filtro.</div>

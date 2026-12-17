@@ -114,14 +114,20 @@ describe('parseStatus', () => {
     expect(parseStatus('otra cosa')).toBeNull();
   });
 
-  it('reconoce los códigos de la carta Gantt', () => {
+  it('reconoce los códigos oficiales centralizados y variantes históricas', () => {
     expect(parseStatus('AS')).toBe('ABSENT');
     expect(parseStatus('AC')).toBe('ABSENT');
-    expect(parseStatus('V')).toBe('VACATION');
-    expect(parseStatus('PP')).toBe('PRESENT');
-    expect(parseStatus('AT')).toBe('LATE');
-    expect(parseStatus('PE')).toBe('PERMIT');
+    expect(parseStatus('LIB')).toBe('LIB');
+    expect(parseStatus('L/C')).toBe('LICENSE');
     expect(parseStatus('L')).toBe('LICENSE');
+    expect(parseStatus('P')).toBe('PRESENT');
+    expect(parseStatus('PP')).toBe('PRESENT');
+    expect(parseStatus('PE')).toBe('PERMIT');
+    expect(parseStatus('V')).toBe('VACATION');
+    expect(parseStatus('VA')).toBe('VACATION');
+    expect(parseStatus('VAC')).toBe('VACATION');
+    expect(parseStatus('AT')).toBe('LATE');
+    expect(parseStatus('PC')).toBe('PC');
   });
 });
 
@@ -301,7 +307,7 @@ describe('analyzeRows', () => {
     expect(mapping.rut).toBe(1);
     expect(suggestMode(mapping, sheet.headers, sheet.periodHint)).toBe('attendance');
 
-    // Sin trabajador aún creado: conserva las 4 marcas (omitido LIB) para poder crear y revalidar.
+    // Sin trabajador aún creado: conserva las 5 marcas (incluido LIB oficial) para crear y revalidar.
     const initial = analyzeRows({
       headers: sheet.headers,
       rows: sheet.rows,
@@ -311,20 +317,23 @@ describe('analyzeRows', () => {
       headerRowIndex: sheet.headerRowIndex,
       periodHint: sheet.periodHint,
     });
-    expect(initial.error).toBe(4);
+    expect(initial.error).toBe(5);
     expect(initial.valid).toBe(0);
 
     const updatedWorkers = [...workers, worker({ id: '3', name: 'J VILCHES FLORES', rut: '13.856.514-9', section: 'Extrusion' })];
     const revalidated = revalidateRows(initial.rows, 'attendance', updatedWorkers);
-    expect(revalidated.valid).toBe(4);
+    expect(revalidated.valid).toBe(5);
     expect(revalidated.error).toBe(0);
     if (revalidated.kind === 'attendance') {
       expect(revalidated.rows.map(r => r.parsedStatus)).toEqual([
+        AttendanceStatus.LIB,
         AttendanceStatus.PRESENT,
         AttendanceStatus.LATE,
         AttendanceStatus.LICENSE,
         AttendanceStatus.PERMIT,
       ]);
+      expect(revalidated.rows[3].typeCode).toBe('LIC');
+      expect(revalidated.rows[3].originalCode).toBe('L/M');
     }
   });
 
@@ -375,5 +384,41 @@ describe('analyzeRows', () => {
       ['Ana Díaz', '11.111.111-1'],
     ]);
     expect(detectSectionHint([], sheets[0].sheet)).toBe('Sellado');
+  });
+
+  it('ignora columnas de resumen/porcentaje (ej. PORCENTAJE DE AUSENCIA = 0.032258...) para activar formato ancho 1..31', () => {
+    const dayHeaders = Array.from({ length: 31 }, (_, i) => i + 1);
+    const brianMarks = Array.from({ length: 31 }, (_, i) => (i === 4 ? 'AS' : ''));
+    const carlosMarks = Array.from({ length: 31 }, () => '');
+    const matrix = [
+      ['', '', 'Año 2026', 'Mes : OCTUBRE', '', 'TOTAL AUSENCIAS', 'PORCENTAJE DE AUSENCIA'],
+      ['filtro', 'Trabajador / Operador', 'RUT', ...dayHeaders, 'TOTAL AUSENCIAS', 'PORCENTAJE DE AUSENCIA'],
+      [1, 'Juan Pérez', '12.345.678-5', ...brianMarks, 1, 0.03225806451612903],
+      [0, 'María José Soto', '98.765.432-5', ...carlosMarks, 0, 0],
+    ];
+    const sheet = prepareSheet(matrix, 'SELLADO OCTUBRE 2026');
+    expect(sheet.periodHint).toEqual({ year: 2026, month: 10 });
+    const mapping = guessMapping(sheet.headers, sheet.rows);
+    expect(mapping.name).toBe(1);
+    expect(mapping.rut).toBe(2);
+    expect(mapping.status).toBe(NO_COLUMN);
+    expect(suggestMode(mapping, sheet.headers, sheet.periodHint)).toBe('attendance');
+
+    const analysis = analyzeRows({
+      headers: sheet.headers,
+      rows: sheet.rows,
+      mapping,
+      mode: 'attendance',
+      workers,
+      headerRowIndex: sheet.headerRowIndex,
+      periodHint: sheet.periodHint,
+    });
+    expect(analysis.kind).toBe('attendance');
+    expect(analysis.wideFormat).toBe(true);
+    expect(analysis.valid).toBe(1);
+    if (analysis.kind === 'attendance') {
+      expect(analysis.rows[0].dateKey).toBe('2026-10-05');
+      expect(analysis.rows[0].parsedStatus).toBe(AttendanceStatus.ABSENT);
+    }
   });
 });

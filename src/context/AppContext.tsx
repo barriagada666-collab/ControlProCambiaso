@@ -1,13 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   AdminAuditSummary, AiConfigSummary, AppUserItem, AttendanceCatalogItem, AttendanceData,
-  AttendanceHistoryEntry, AttendanceStatus, ImportBatchAudit, RolePermissionsMap, SectionItem,
-  SubqParseResponse, SubqTestResult, SystemParameters, User, UserRole, Worker,
+  AttendanceHistoryEntry, AttendanceStatus, ChileanHolidayItem, ChileanHolidayType,
+  ImportBatchAudit, PlanningBootstrapPayload, RolePermissionsMap, RotatingShiftCode,
+  ScheduleExceptionItem, SectionHolidayPolicy, SectionItem,
+  SectionShiftConfig, SubqParseResponse, SubqTestResult, SystemParameters, User, UserRole,
+  WeeklyScheduleMatrix, Worker, WorkerAssignmentItem, WorkScheduleCode,
 } from '../types/domain';
 import {
   APP_CONFIG, DEFAULT_ATTENDANCE_CATALOG, DEFAULT_REASONS_CATALOG,
   DEFAULT_ROLE_PERMISSIONS, DEFAULT_SYSTEM_PARAMETERS,
 } from '../config/appConfig';
+import { computeOfficialChileanHolidayDetails } from '../utils/holidaysUtils';
+import {
+  DEFAULT_WORK_SCHEDULES,
+  getInitialSectionPreset,
+} from '../utils/scheduleEngine';
 import { getSectionColor } from '../utils/sectionColors';
 import { formatDateKey, isValidDateKey } from '../utils/dateUtils';
 import { cleanRut } from '../utils/rutUtils';
@@ -16,6 +24,7 @@ import { useSections } from '../hooks/useSections';
 import type { ImportRow } from '../features/imports/importParser';
 import {
   ApiClientError,
+  assignWorkerScheduleApi,
   type AttendanceWriteExtras,
   bulkCreateWorkersApi,
   bulkDeleteAttendanceApi,
@@ -24,12 +33,17 @@ import {
   checkBackendHealth,
   commitImportBatchApi,
   type CommitImportPayload,
+  copySectionScheduleApi,
   createCatalogApi,
+  createCustomHolidayApi,
+  createScheduleExceptionApi,
   createSectionApi,
   createUserApi,
   createWorkerApi,
   deleteAiConfigApi,
   deleteAttendanceApi,
+  deleteHolidayApi,
+  deleteScheduleExceptionApi,
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
@@ -40,6 +54,7 @@ import {
   fetchAttendanceHistoryApi,
   fetchInitialBackendData,
   fetchParametersApi,
+  fetchPlanningBootstrapApi,
   fetchSectionsApi,
   fetchUsersApi,
   parseWithSubqApi,
@@ -48,7 +63,10 @@ import {
   saveAiConfigApi,
   saveReasonsParameterApi,
   saveRolePermissionsApi,
+  saveSectionScheduleApi,
+  saveShiftConfigApi,
   saveSystemParameterApi,
+  syncChileanHolidaysApi,
   testAiConnectionApi,
   toggleCatalogApi,
   toggleUserActiveApi,
@@ -57,6 +75,7 @@ import {
   updateSectionApi,
   updateUserApi,
   updateWorkerApi,
+  updateWorkScheduleApi,
   upsertAttendanceApi,
 } from '../services/apiClient';
 import {
@@ -87,15 +106,11 @@ export interface LoginOutcome {
   message?: string;
 }
 
-export interface BulkAttendanceItem {
+export interface BulkAttendanceItem extends AttendanceWriteExtras {
   workerId: string;
   dateKey: string;
   status: AttendanceStatus;
-  typeCode?: string;
-  section?: string;
-  reason?: string;
   comment?: string;
-  documentRef?: string;
 }
 
 export interface BulkAttendanceDeleteItem {
@@ -121,6 +136,7 @@ interface AppState {
   rolePermissions: RolePermissionsMap;
   aiConfig: AiConfigSummary | null;
   adminAudit: AdminAuditSummary | null;
+  planning: PlanningBootstrapPayload;
   unimportedRows: ImportRow[];
   storageError: string | null;
   login: (role: UserRole, options?: { forceLocal?: boolean }) => Promise<LoginOutcome>;
@@ -130,7 +146,17 @@ interface AppState {
   addWorker: (w: Omit<Worker, 'id' | 'active'>) => Promise<boolean>;
   updateWorker: (w: Worker) => Promise<boolean>;
   deleteWorker: (id: string) => Promise<boolean>;
-  bulkUpdateWorkers: (ids: string[], patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }) => Promise<number>;
+  bulkUpdateWorkers: (
+    ids: string[],
+    patch: {
+      section?: string;
+      department?: string;
+      shift?: 'Mañana' | 'Tarde' | 'Noche';
+      scheduleCode?: WorkScheduleCode;
+      rotatingShiftCode?: RotatingShiftCode | null;
+      active?: boolean;
+    }
+  ) => Promise<number>;
   toggleWorkerActive: (id: string) => Promise<boolean>;
   markAttendance: (
     workerId: string,
@@ -167,6 +193,71 @@ interface AppState {
   rollbackImportBatch: (batchId: string) => Promise<boolean>;
   exportSystemBackup: () => Promise<Record<string, unknown> | null>;
   restoreSystemBackup: (payload: unknown) => Promise<{ restoredWorkers: number; restoredAttendance: number; restoredCatalog: number } | null>;
+  refreshPlanning: () => Promise<void>;
+  updateWorkSchedule: (
+    code: WorkScheduleCode,
+    patch: { startTime: string; endTime: string; enabled: boolean; color: string; validFrom?: string | null; validTo?: string | null; reason?: string }
+  ) => Promise<boolean>;
+  saveSectionSchedule: (
+    sectionName: string,
+    payload: { weeklyMatrix: WeeklyScheduleMatrix; holidayPolicy: SectionHolidayPolicy; validFrom?: string | null; validTo?: string | null; active: boolean; notes?: string; reason?: string }
+  ) => Promise<{ ok: boolean; warnings: string[] }>;
+  copySectionSchedule: (targetSection: string, sourceSection: string) => Promise<boolean>;
+  saveShiftConfig: (
+    sectionName: string,
+    shiftCode: RotatingShiftCode,
+    payload: {
+      name?: string;
+      workingDays: number[];
+      restDays: number[];
+      allowedSchedules: WorkScheduleCode[];
+      rotationCycle?: SectionShiftConfig['rotationCycle'];
+      validFrom?: string | null;
+      validTo?: string | null;
+      active: boolean;
+      notes?: string;
+      reason?: string;
+    }
+  ) => Promise<boolean>;
+  syncChileanHolidays: (year: number) => Promise<ChileanHolidayItem[] | null>;
+  createCustomHoliday: (payload: {
+    dateKey: string;
+    name: string;
+    holidayType: ChileanHolidayType;
+    territorialScope: string;
+    irrenunciable: boolean;
+    movable: boolean;
+    source: string;
+  }) => Promise<boolean>;
+  deleteChileanHoliday: (id: string) => Promise<boolean>;
+  createScheduleException: (payload: {
+    dateKey: string;
+    scope: 'SECTION' | 'WORKER';
+    sectionName?: string;
+    workerId?: string;
+    workStatus: 'WORKS' | 'RESTS';
+    allowedSchedules: WorkScheduleCode[];
+    shiftCode?: RotatingShiftCode | null;
+    reason: string;
+    legalWarningAck: boolean;
+    validFrom?: string | null;
+    validTo?: string | null;
+  }) => Promise<ScheduleExceptionItem | null>;
+  deleteScheduleException: (id: string) => Promise<boolean>;
+  assignWorkerSchedule: (
+    workerId: string,
+    payload: {
+      sectionName?: string;
+      shiftCode: RotatingShiftCode | null;
+      scheduleCode: WorkScheduleCode;
+      workingDays: number[];
+      restDays: number[];
+      validFrom: string;
+      validTo?: string | null;
+      isException: boolean;
+      reason?: string;
+    }
+  ) => Promise<WorkerAssignmentItem | null>;
   loadDemoData: () => Promise<number>;
   setUnimportedRows: (rows: ImportRow[] | ((prev: ImportRow[]) => ImportRow[])) => void;
   clearUnimportedRows: () => void;
@@ -253,6 +344,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [aiConfig, setAiConfig] = useState<AiConfigSummary | null>(null);
   const [adminAudit, setAdminAudit] = useState<AdminAuditSummary | null>(null);
+  const [planning, setPlanning] = useState<PlanningBootstrapPayload>(() => {
+    const y = new Date().getFullYear();
+    return {
+      workSchedules: DEFAULT_WORK_SCHEDULES,
+      sectionSchedules: APP_CONFIG.defaultSections.map((sec, idx) => ({
+        id: `local-sec-${idx}`,
+        sectionName: sec,
+        ...getInitialSectionPreset(sec),
+        validFrom: null,
+        validTo: null,
+        active: true,
+        notes: null,
+      })),
+      shiftConfigs: [],
+      holidays: [...computeOfficialChileanHolidayDetails(y), ...computeOfficialChileanHolidayDetails(y + 1)],
+      exceptions: [],
+      assignments: [],
+      auditLogs: [],
+    };
+  });
   const [unimportedRows, setUnimportedRows] = useState<ImportRow[]>([]);
 
   const [workers, setWorkers] = useState<Worker[]>(() => loadWorkers(DEMO_WORKERS));
@@ -306,10 +417,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loadExtrasFromBackend = useCallback(async (token: string, role: UserRole) => {
     try {
-      const params = await fetchParametersApi(token);
-      setSystemParams(params.system);
-      setReasonsCatalog(params.reasons);
-      setRolePermissions(params.rolePermissions);
+      const [params, planningRes] = await Promise.all([
+        fetchParametersApi(token).catch(() => null),
+        fetchPlanningBootstrapApi(token).catch(() => null),
+      ]);
+      if (params) {
+        setSystemParams(params.system);
+        setReasonsCatalog(params.reasons);
+        setRolePermissions(params.rolePermissions);
+      }
+      if (planningRes) {
+        setPlanning(planningRes);
+      }
     } catch {
       // Conservar valores por defecto si aún no responde el endpoint secundario.
     }
@@ -584,7 +703,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bulkUpdateWorkers = useCallback(async (
     ids: string[],
-    patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
+    patch: {
+      section?: string;
+      department?: string;
+      shift?: 'Mañana' | 'Tarde' | 'Noche';
+      scheduleCode?: WorkScheduleCode;
+      rotatingShiftCode?: RotatingShiftCode | null;
+      active?: boolean;
+    }
   ): Promise<number> => {
     if (!canWriteRole(user?.role) || ids.length === 0) return 0;
 
@@ -611,7 +737,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ...w,
           ...(patch.section !== undefined ? { section: patch.section } : {}),
+          ...(patch.department !== undefined ? { department: patch.department } : {}),
           ...(patch.shift !== undefined ? { shift: patch.shift } : {}),
+          ...(patch.scheduleCode !== undefined ? { scheduleCode: patch.scheduleCode } : {}),
+          ...(patch.rotatingShiftCode !== undefined ? { rotatingShiftCode: patch.rotatingShiftCode } : {}),
           ...(patch.active !== undefined ? { active: patch.active } : {}),
         };
       })
@@ -696,11 +825,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workerRecord[dateKey] = {
           dateKey,
           status,
-          typeCode: extras?.typeCode ?? (status === AttendanceStatus.ABSENT && comment?.trim() ? 'ABSENT_JUSTIFIED' : status),
+          typeCode: extras?.typeCode ?? (status === AttendanceStatus.ABSENT && comment?.trim() ? 'AC' : status === AttendanceStatus.ABSENT ? 'AS' : status === AttendanceStatus.PRESENT && comment?.trim() ? 'PP' : status === AttendanceStatus.PRESENT ? 'P' : status),
           section: extras?.section?.trim() || targetWorker.section,
           reason: extras?.reason?.trim() || undefined,
           comment: comment?.trim().slice(0, APP_CONFIG.limits.maxCommentLength) || undefined,
           documentRef: extras?.documentRef?.trim() || undefined,
+          scheduleCode: extras?.scheduleCode,
+          rotatingShiftCode: extras?.rotatingShiftCode,
+          periodEndDate: extras?.periodEndDate,
+          scheduledStartTime: extras?.scheduledStartTime,
+          scheduledEndTime: extras?.scheduledEndTime,
+          scheduledHours: extras?.scheduledHours,
+          workedHours: extras?.workedHours,
+          actualStartTime: extras?.actualStartTime,
+          actualEndTime: extras?.actualEndTime,
+          lateMinutes: extras?.lateMinutes,
+          earlyExitMinutes: extras?.earlyExitMinutes,
+          exitMode: extras?.exitMode,
+          crossesMidnight: extras?.crossesMidnight,
+          authorizedException: extras?.authorizedException,
+          authorizedBy: extras?.authorizedBy,
+          notifiedBy: extras?.notifiedBy,
+          notifiedAt: extras?.notifiedAt,
+          compensatoryData: extras?.compensatoryData,
           updatedAt: Date.now(),
           updatedBy: user?.username,
         };
@@ -768,11 +915,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workerRecords[item.dateKey] = {
           dateKey: item.dateKey,
           status: item.status,
-          typeCode: item.typeCode ?? (item.status === AttendanceStatus.ABSENT && item.comment?.trim() ? 'ABSENT_JUSTIFIED' : item.status),
+          typeCode: item.typeCode ?? (item.status === AttendanceStatus.ABSENT && item.comment?.trim() ? 'AC' : item.status === AttendanceStatus.ABSENT ? 'AS' : item.status === AttendanceStatus.PRESENT && item.comment?.trim() ? 'PP' : item.status === AttendanceStatus.PRESENT ? 'P' : item.status),
           section: item.section?.trim() || w?.section,
           reason: item.reason?.trim() || undefined,
           comment: item.comment?.trim().slice(0, APP_CONFIG.limits.maxCommentLength) || undefined,
           documentRef: item.documentRef?.trim() || undefined,
+          scheduleCode: item.scheduleCode,
+          rotatingShiftCode: item.rotatingShiftCode,
+          periodEndDate: item.periodEndDate,
+          scheduledStartTime: item.scheduledStartTime,
+          scheduledEndTime: item.scheduledEndTime,
+          scheduledHours: item.scheduledHours,
+          workedHours: item.workedHours,
+          actualStartTime: item.actualStartTime,
+          actualEndTime: item.actualEndTime,
+          lateMinutes: item.lateMinutes,
+          earlyExitMinutes: item.earlyExitMinutes,
+          exitMode: item.exitMode,
+          crossesMidnight: item.crossesMidnight,
+          authorizedException: item.authorizedException,
+          authorizedBy: item.authorizedBy,
+          notifiedBy: item.notifiedBy,
+          notifiedAt: item.notifiedAt,
+          compensatoryData: item.compensatoryData,
           updatedAt: now,
           updatedBy: user?.username,
         };
@@ -873,6 +1038,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const created = await createSectionApi(authToken, trimmed, color);
         setApiSections(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'es')));
         replaceSections([...sections, created.name]);
+        void fetchPlanningBootstrapApi(authToken).then(setPlanning).catch(() => {});
         return true;
       } catch (error) {
         handleApiError('addSection', error);
@@ -923,6 +1089,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (updated.name !== target.name) {
           replaceSections(sections.map(s => (s === target.name ? updated.name : s)));
           setWorkers(prev => prev.map(w => (w.section === target.name ? { ...w, section: updated.name } : w)));
+          void fetchPlanningBootstrapApi(authToken).then(setPlanning).catch(() => {});
         }
         return true;
       } catch (error) {
@@ -1421,9 +1588,248 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearUnimportedRows = useCallback(() => setUnimportedRows([]), []);
 
+  const refreshPlanning = useCallback(async (): Promise<void> => {
+    if (backendMode !== 'api' || !authToken) return;
+    try {
+      const next = await fetchPlanningBootstrapApi(authToken);
+      setPlanning(next);
+    } catch (error) {
+      handleApiError('refreshPlanning', error);
+    }
+  }, [backendMode, authToken, handleApiError]);
+
+  const updateWorkSchedule = useCallback(async (
+    code: WorkScheduleCode,
+    patch: { startTime: string; endTime: string; enabled: boolean; color: string; validFrom?: string | null; validTo?: string | null; reason?: string }
+  ): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) {
+      setStorageError('Solo Administrador puede modificar jornadas globales.');
+      return false;
+    }
+    if (backendMode === 'api' && authToken) {
+      try {
+        await updateWorkScheduleApi(authToken, code, patch);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('updateWorkSchedule', error);
+        return false;
+      }
+    }
+    setPlanning(prev => ({
+      ...prev,
+      workSchedules: prev.workSchedules.map(w => (w.code === code ? { ...w, ...patch } : w)),
+    }));
+    return true;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const saveSectionSchedule = useCallback(async (
+    sectionName: string,
+    payload: { weeklyMatrix: WeeklyScheduleMatrix; holidayPolicy: SectionHolidayPolicy; validFrom?: string | null; validTo?: string | null; active: boolean; notes?: string; reason?: string }
+  ): Promise<{ ok: boolean; warnings: string[] }> => {
+    if (!canWriteRole(user?.role)) return { ok: false, warnings: [] };
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await saveSectionScheduleApi(authToken, sectionName, payload);
+        await refreshPlanning();
+        return { ok: true, warnings: res.warnings };
+      } catch (error) {
+        handleApiError('saveSectionSchedule', error);
+        return { ok: false, warnings: [] };
+      }
+    }
+    setPlanning(prev => ({
+      ...prev,
+      sectionSchedules: [
+        ...prev.sectionSchedules.filter(s => s.sectionName.toLowerCase() !== sectionName.toLowerCase()),
+        {
+          id: `local-${sectionName}`,
+          sectionName,
+          weeklyMatrix: payload.weeklyMatrix,
+          holidayPolicy: payload.holidayPolicy,
+          validFrom: payload.validFrom ?? null,
+          validTo: payload.validTo ?? null,
+          active: payload.active,
+          notes: payload.notes ?? null,
+        },
+      ],
+    }));
+    return { ok: true, warnings: [] };
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const copySectionSchedule = useCallback(async (targetSection: string, sourceSection: string): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        await copySectionScheduleApi(authToken, targetSection, sourceSection);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('copySectionSchedule', error);
+        return false;
+      }
+    }
+    return false;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const saveShiftConfig = useCallback(async (
+    sectionName: string,
+    shiftCode: RotatingShiftCode,
+    payload: {
+      name?: string;
+      workingDays: number[];
+      restDays: number[];
+      allowedSchedules: WorkScheduleCode[];
+      rotationCycle?: SectionShiftConfig['rotationCycle'];
+      validFrom?: string | null;
+      validTo?: string | null;
+      active: boolean;
+      notes?: string;
+      reason?: string;
+    }
+  ): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        await saveShiftConfigApi(authToken, sectionName, shiftCode, payload);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('saveShiftConfig', error);
+        return false;
+      }
+    }
+    return false;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const syncChileanHolidays = useCallback(async (year: number): Promise<ChileanHolidayItem[] | null> => {
+    if (!canWriteRole(user?.role)) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const res = await syncChileanHolidaysApi(authToken, year);
+        await refreshPlanning();
+        return res.holidays;
+      } catch (error) {
+        handleApiError('syncChileanHolidays', error);
+        return null;
+      }
+    }
+    return computeOfficialChileanHolidayDetails(year);
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const createCustomHoliday = useCallback(async (payload: {
+    dateKey: string;
+    name: string;
+    holidayType: ChileanHolidayType;
+    territorialScope: string;
+    irrenunciable: boolean;
+    movable: boolean;
+    source: string;
+  }): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        await createCustomHolidayApi(authToken, payload);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('createCustomHoliday', error);
+        return false;
+      }
+    }
+    return false;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const deleteChileanHoliday = useCallback(async (id: string): Promise<boolean> => {
+    if (user?.role !== UserRole.ADMIN) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        await deleteHolidayApi(authToken, id);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('deleteChileanHoliday', error);
+        return false;
+      }
+    }
+    return false;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const createScheduleException = useCallback(async (payload: {
+    dateKey: string;
+    scope: 'SECTION' | 'WORKER';
+    sectionName?: string;
+    workerId?: string;
+    workStatus: 'WORKS' | 'RESTS';
+    allowedSchedules: WorkScheduleCode[];
+    shiftCode?: RotatingShiftCode | null;
+    reason: string;
+    legalWarningAck: boolean;
+    validFrom?: string | null;
+    validTo?: string | null;
+  }): Promise<ScheduleExceptionItem | null> => {
+    if (!canWriteRole(user?.role)) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const created = await createScheduleExceptionApi(authToken, payload);
+        await refreshPlanning();
+        return created;
+      } catch (error) {
+        handleApiError('createScheduleException', error);
+        return null;
+      }
+    }
+    return null;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const deleteScheduleException = useCallback(async (id: string): Promise<boolean> => {
+    if (!canWriteRole(user?.role)) return false;
+    if (backendMode === 'api' && authToken) {
+      try {
+        await deleteScheduleExceptionApi(authToken, id);
+        await refreshPlanning();
+        return true;
+      } catch (error) {
+        handleApiError('deleteScheduleException', error);
+        return false;
+      }
+    }
+    return false;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
+  const assignWorkerSchedule = useCallback(async (
+    workerId: string,
+    payload: {
+      sectionName?: string;
+      shiftCode: RotatingShiftCode | null;
+      scheduleCode: WorkScheduleCode;
+      workingDays: number[];
+      restDays: number[];
+      validFrom: string;
+      validTo?: string | null;
+      isException: boolean;
+      reason?: string;
+    }
+  ): Promise<WorkerAssignmentItem | null> => {
+    if (!canWriteRole(user?.role)) return null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        const assigned = await assignWorkerScheduleApi(authToken, workerId, payload);
+        const refreshed = await fetchInitialBackendData(authToken);
+        setWorkers(refreshed.workers);
+        await refreshPlanning();
+        return assigned;
+      } catch (error) {
+        handleApiError('assignWorkerSchedule', error);
+        return null;
+      }
+    }
+    return null;
+  }, [user?.role, backendMode, authToken, refreshPlanning, handleApiError]);
+
   const value = useMemo<AppState>(() => ({
     user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
-    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit,
+    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
@@ -1431,10 +1837,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
     exportSystemBackup, restoreSystemBackup,
+    refreshPlanning, updateWorkSchedule, saveSectionSchedule, copySectionSchedule, saveShiftConfig,
+    syncChileanHolidays, createCustomHoliday, deleteChileanHoliday, createScheduleException, deleteScheduleException, assignWorkerSchedule,
     loadDemoData, setUnimportedRows, clearUnimportedRows, dismissStorageError,
   }), [
     user, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
-    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit,
+    appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
     login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
@@ -1442,6 +1850,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
     exportSystemBackup, restoreSystemBackup,
+    refreshPlanning, updateWorkSchedule, saveSectionSchedule, copySectionSchedule, saveShiftConfig,
+    syncChileanHolidays, createCustomHoliday, deleteChileanHoliday, createScheduleException, deleteScheduleException, assignWorkerSchedule,
     loadDemoData, clearUnimportedRows, dismissStorageError,
   ]);
 

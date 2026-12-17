@@ -1,9 +1,11 @@
 import { APP_CONFIG } from '../config/appConfig';
 import {
   AdminAuditSummary, AiConfigSummary, AppUserItem, AttendanceCatalogItem, AttendanceData,
-  AttendanceHistoryEntry, AttendanceRecord, AttendanceStatus, ImportBatchAudit,
-  RolePermissionsMap, SectionItem, SubqParseResponse, SubqTestResult,
-  SystemParameters, UserRole, Worker,
+  AttendanceHistoryEntry, AttendanceRecord, AttendanceStatus, ChileanHolidayItem, ChileanHolidayType,
+  ImportBatchAudit, PlanningBootstrapPayload, RolePermissionsMap, RotatingShiftCode,
+  ScheduleExceptionItem, SectionHolidayPolicy, SectionItem, SectionScheduleConfig,
+  SectionShiftConfig, SubqParseResponse, SubqTestResult, SystemParameters, UserRole,
+  WeeklyScheduleMatrix, Worker, WorkerAssignmentItem, WorkScheduleCode, WorkScheduleConfig,
 } from '../types/domain';
 import { logEvent } from '../utils/logger';
 
@@ -27,7 +29,9 @@ interface ApiWorkerDto {
   hireDate: string;
   photo?: string | null;
   active: boolean;
-  shift: 'Mañana' | 'Tarde';
+  shift: 'Mañana' | 'Tarde' | 'Noche';
+  scheduleCode?: WorkScheduleCode;
+  rotatingShiftCode?: RotatingShiftCode | null;
 }
 
 interface ApiAttendanceDto {
@@ -35,10 +39,30 @@ interface ApiAttendanceDto {
   dateKey: string;
   status: AttendanceStatus;
   typeCode?: string | null;
+  originalCode?: string | null;
+  periodEndDate?: string | null;
   section?: string | null;
   reason?: string | null;
   comment?: string | null;
   documentRef?: string | null;
+  scheduleCode?: WorkScheduleCode | null;
+  rotatingShiftCode?: RotatingShiftCode | null;
+  scheduledStartTime?: string | null;
+  scheduledEndTime?: string | null;
+  scheduledMinutes?: number | null;
+  workedMinutes?: number | null;
+  actualStartTime?: string | null;
+  actualEndTime?: string | null;
+  lateMinutes?: number | null;
+  earlyExitMinutes?: number | null;
+  exitMode?: 'EARLY_EXIT' | 'TEMPORARY_EXIT' | null;
+  crossesMidnight?: boolean;
+  authorizedException?: boolean;
+  authorizedBy?: string | null;
+  notifiedBy?: string | null;
+  notifiedAt?: string | null;
+  isConfidentialMedical?: boolean;
+  compensatoryData?: AttendanceRecord['compensatoryData'] | null;
   updatedAt: string | number;
   updatedBy?: string | null;
 }
@@ -111,27 +135,57 @@ const requestJson = async <T>(
   }
 };
 
-const toWorker = (dto: ApiWorkerDto): Worker => ({
-  id: dto.id,
-  rut: dto.rut,
-  name: dto.name,
-  section: dto.section,
-  department: dto.department ?? '',
-  jobTitle: dto.jobTitle ?? '',
-  hireDate: String(dto.hireDate).slice(0, 10),
-  photo: dto.photo ?? undefined,
-  active: dto.active,
-  shift: dto.shift === 'Tarde' ? 'Tarde' : 'Mañana',
-});
+const toWorker = (dto: ApiWorkerDto): Worker => {
+  const shift: 'Mañana' | 'Tarde' | 'Noche' =
+    dto.shift === 'Noche' ? 'Noche' : dto.shift === 'Tarde' ? 'Tarde' : 'Mañana';
+  const scheduleCode: WorkScheduleCode =
+    dto.scheduleCode ?? (shift === 'Noche' ? 'NOCHE' : shift === 'Tarde' ? 'TARDE' : 'MANANA');
+  return {
+    id: dto.id,
+    rut: dto.rut,
+    name: dto.name,
+    section: dto.section,
+    department: dto.department ?? '',
+    jobTitle: dto.jobTitle ?? '',
+    hireDate: String(dto.hireDate).slice(0, 10),
+    photo: dto.photo ?? undefined,
+    active: dto.active,
+    shift,
+    scheduleCode,
+    rotatingShiftCode: dto.rotatingShiftCode ?? null,
+  };
+};
 
 const toAttendanceRecord = (dto: ApiAttendanceDto): AttendanceRecord => ({
   dateKey: String(dto.dateKey).slice(0, 10),
   status: dto.status,
   typeCode: dto.typeCode ?? undefined,
+  originalCode: dto.originalCode ?? undefined,
+  periodEndDate: dto.periodEndDate ? String(dto.periodEndDate).slice(0, 10) : undefined,
   section: dto.section ?? undefined,
   reason: dto.reason ?? undefined,
   comment: dto.comment ?? undefined,
   documentRef: dto.documentRef ?? undefined,
+  scheduleCode: dto.scheduleCode ?? undefined,
+  rotatingShiftCode: dto.rotatingShiftCode ?? undefined,
+  scheduledStartTime: dto.scheduledStartTime ?? undefined,
+  scheduledEndTime: dto.scheduledEndTime ?? undefined,
+  scheduledMinutes: dto.scheduledMinutes ?? undefined,
+  workedMinutes: dto.workedMinutes ?? undefined,
+  scheduledHours: dto.scheduledMinutes !== undefined && dto.scheduledMinutes !== null ? Math.round((dto.scheduledMinutes / 60) * 100) / 100 : undefined,
+  workedHours: dto.workedMinutes !== undefined && dto.workedMinutes !== null ? Math.round((dto.workedMinutes / 60) * 100) / 100 : undefined,
+  actualStartTime: dto.actualStartTime ?? undefined,
+  actualEndTime: dto.actualEndTime ?? undefined,
+  lateMinutes: dto.lateMinutes ?? undefined,
+  earlyExitMinutes: dto.earlyExitMinutes ?? undefined,
+  exitMode: dto.exitMode ?? undefined,
+  crossesMidnight: dto.crossesMidnight ?? undefined,
+  authorizedException: dto.authorizedException ?? undefined,
+  authorizedBy: dto.authorizedBy ?? undefined,
+  notifiedBy: dto.notifiedBy ?? undefined,
+  notifiedAt: dto.notifiedAt ?? undefined,
+  isConfidentialMedical: dto.isConfidentialMedical ?? undefined,
+  compensatoryData: dto.compensatoryData ?? undefined,
   updatedAt: typeof dto.updatedAt === 'number' ? dto.updatedAt : new Date(dto.updatedAt).getTime() || Date.now(),
   updatedBy: dto.updatedBy ?? undefined,
 });
@@ -211,6 +265,8 @@ export const createWorkerApi = async (
       hireDate: worker.hireDate,
       ...(worker.photo ? { photo: worker.photo } : {}),
       shift: worker.shift,
+      ...(worker.scheduleCode ? { scheduleCode: worker.scheduleCode } : {}),
+      ...(worker.rotatingShiftCode !== undefined ? { rotatingShiftCode: worker.rotatingShiftCode } : {}),
     }),
   });
   return toWorker(created);
@@ -241,6 +297,8 @@ export const bulkCreateWorkersApi = async (
           hireDate: w.hireDate,
           ...(w.photo ? { photo: w.photo } : {}),
           shift: w.shift || 'Mañana',
+          ...(w.scheduleCode ? { scheduleCode: w.scheduleCode } : {}),
+          ...(w.rotatingShiftCode !== undefined ? { rotatingShiftCode: w.rotatingShiftCode } : {}),
           active: w.active !== false,
         })),
       }),
@@ -263,6 +321,8 @@ export const updateWorkerApi = async (token: string, worker: Worker): Promise<Wo
       hireDate: worker.hireDate,
       photo: worker.photo ?? null,
       shift: worker.shift,
+      ...(worker.scheduleCode ? { scheduleCode: worker.scheduleCode } : {}),
+      ...(worker.rotatingShiftCode !== undefined ? { rotatingShiftCode: worker.rotatingShiftCode } : {}),
     }),
   });
   return toWorker(updated);
@@ -322,7 +382,14 @@ export const deleteWorkerApi = async (token: string, id: string): Promise<void> 
 export const bulkUpdateWorkersApi = async (
   token: string,
   ids: string[],
-  patch: { section?: string; department?: string; shift?: 'Mañana' | 'Tarde'; active?: boolean }
+  patch: {
+    section?: string;
+    department?: string;
+    shift?: 'Mañana' | 'Tarde' | 'Noche';
+    scheduleCode?: WorkScheduleCode;
+    rotatingShiftCode?: RotatingShiftCode | null;
+    active?: boolean;
+  }
 ): Promise<Worker[]> => {
   const updatedAll: Worker[] = [];
   for (const batch of chunkArray(ids, 500)) {
@@ -362,6 +429,24 @@ export interface AttendanceWriteExtras {
   section?: string;
   reason?: string;
   documentRef?: string;
+  scheduleCode?: WorkScheduleCode;
+  rotatingShiftCode?: RotatingShiftCode | null;
+  periodEndDate?: string;
+  scheduledStartTime?: string;
+  scheduledEndTime?: string;
+  scheduledHours?: number;
+  workedHours?: number;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  lateMinutes?: number;
+  earlyExitMinutes?: number;
+  exitMode?: 'EARLY_EXIT' | 'TEMPORARY_EXIT';
+  crossesMidnight?: boolean;
+  authorizedException?: boolean;
+  authorizedBy?: string;
+  notifiedBy?: string;
+  notifiedAt?: string;
+  compensatoryData?: AttendanceRecord['compensatoryData'];
   source?: string;
 }
 
@@ -383,6 +468,24 @@ export const upsertAttendanceApi = async (
       ...(extras?.reason?.trim() ? { reason: extras.reason.trim().slice(0, 300) } : {}),
       ...(comment?.trim() ? { comment: comment.trim().slice(0, APP_CONFIG.limits.maxCommentLength) } : {}),
       ...(extras?.documentRef?.trim() ? { documentRef: extras.documentRef.trim().slice(0, 250) } : {}),
+      ...(extras?.scheduleCode ? { scheduleCode: extras.scheduleCode } : {}),
+      ...(extras?.rotatingShiftCode !== undefined ? { rotatingShiftCode: extras.rotatingShiftCode } : {}),
+      ...(extras?.periodEndDate ? { periodEndDate: extras.periodEndDate } : {}),
+      ...(extras?.scheduledStartTime ? { scheduledStartTime: extras.scheduledStartTime } : {}),
+      ...(extras?.scheduledEndTime ? { scheduledEndTime: extras.scheduledEndTime } : {}),
+      ...(extras?.scheduledHours !== undefined ? { scheduledHours: extras.scheduledHours } : {}),
+      ...(extras?.workedHours !== undefined ? { workedHours: extras.workedHours } : {}),
+      ...(extras?.actualStartTime ? { actualStartTime: extras.actualStartTime } : {}),
+      ...(extras?.actualEndTime ? { actualEndTime: extras.actualEndTime } : {}),
+      ...(extras?.lateMinutes !== undefined ? { lateMinutes: extras.lateMinutes } : {}),
+      ...(extras?.earlyExitMinutes !== undefined ? { earlyExitMinutes: extras.earlyExitMinutes } : {}),
+      ...(extras?.exitMode ? { exitMode: extras.exitMode } : {}),
+      ...(extras?.crossesMidnight !== undefined ? { crossesMidnight: extras.crossesMidnight } : {}),
+      ...(extras?.authorizedException !== undefined ? { authorizedException: extras.authorizedException } : {}),
+      ...(extras?.authorizedBy?.trim() ? { authorizedBy: extras.authorizedBy.trim().slice(0, 80) } : {}),
+      ...(extras?.notifiedBy?.trim() ? { notifiedBy: extras.notifiedBy.trim().slice(0, 120) } : {}),
+      ...(extras?.notifiedAt?.trim() ? { notifiedAt: extras.notifiedAt.trim().slice(0, 40) } : {}),
+      ...(extras?.compensatoryData ? { compensatoryData: extras.compensatoryData } : {}),
       ...(extras?.source ? { source: extras.source } : {}),
     }),
   });
@@ -415,6 +518,24 @@ export const bulkUpsertAttendanceApi = async (
           ...(r.reason?.trim() ? { reason: r.reason.trim().slice(0, 300) } : {}),
           ...(r.comment?.trim() ? { comment: r.comment.trim().slice(0, APP_CONFIG.limits.maxCommentLength) } : {}),
           ...(r.documentRef?.trim() ? { documentRef: r.documentRef.trim().slice(0, 250) } : {}),
+          ...(r.scheduleCode ? { scheduleCode: r.scheduleCode } : {}),
+          ...(r.rotatingShiftCode !== undefined ? { rotatingShiftCode: r.rotatingShiftCode } : {}),
+          ...(r.periodEndDate ? { periodEndDate: r.periodEndDate } : {}),
+          ...(r.scheduledStartTime ? { scheduledStartTime: r.scheduledStartTime } : {}),
+          ...(r.scheduledEndTime ? { scheduledEndTime: r.scheduledEndTime } : {}),
+          ...(r.scheduledHours !== undefined ? { scheduledHours: r.scheduledHours } : {}),
+          ...(r.workedHours !== undefined ? { workedHours: r.workedHours } : {}),
+          ...(r.actualStartTime ? { actualStartTime: r.actualStartTime } : {}),
+          ...(r.actualEndTime ? { actualEndTime: r.actualEndTime } : {}),
+          ...(r.lateMinutes !== undefined ? { lateMinutes: r.lateMinutes } : {}),
+          ...(r.earlyExitMinutes !== undefined ? { earlyExitMinutes: r.earlyExitMinutes } : {}),
+          ...(r.exitMode ? { exitMode: r.exitMode } : {}),
+          ...(r.crossesMidnight !== undefined ? { crossesMidnight: r.crossesMidnight } : {}),
+          ...(r.authorizedException !== undefined ? { authorizedException: r.authorizedException } : {}),
+          ...(r.authorizedBy ? { authorizedBy: r.authorizedBy } : {}),
+          ...(r.notifiedBy ? { notifiedBy: r.notifiedBy } : {}),
+          ...(r.notifiedAt ? { notifiedAt: r.notifiedAt } : {}),
+          ...(r.compensatoryData ? { compensatoryData: r.compensatoryData } : {}),
         })),
       }),
     });
@@ -497,6 +618,24 @@ export interface CommitImportPayload {
     reason?: string;
     comment?: string;
     documentRef?: string;
+    scheduleCode?: WorkScheduleCode;
+    rotatingShiftCode?: RotatingShiftCode | null;
+    periodEndDate?: string;
+    scheduledStartTime?: string;
+    scheduledEndTime?: string;
+    scheduledHours?: number;
+    workedHours?: number;
+    actualStartTime?: string;
+    actualEndTime?: string;
+    lateMinutes?: number;
+    earlyExitMinutes?: number;
+    exitMode?: 'EARLY_EXIT' | 'TEMPORARY_EXIT';
+    crossesMidnight?: boolean;
+    authorizedException?: boolean;
+    authorizedBy?: string;
+    notifiedBy?: string;
+    notifiedAt?: string;
+    compensatoryData?: AttendanceRecord['compensatoryData'];
   }[];
 }
 
@@ -656,6 +795,161 @@ export const parseWithSubqApi = async (
   requestJson('/api/ai/parse', {
     method: 'POST',
     token,
-    timeoutMs: Math.max((input.timeoutMs ?? 90_000) + 10_000, 100_000),
+    timeoutMs: Math.max((input.timeoutMs ?? 120_000) + 15_000, 135_000),
     body: JSON.stringify(input),
+  });
+
+// --- Planificación: Jornadas, Turnos A/B/C/D, Feriados Chile, Excepciones y Asignaciones ---
+
+export const fetchPlanningBootstrapApi = async (token: string): Promise<PlanningBootstrapPayload> =>
+  requestJson('/api/planning/bootstrap', { token });
+
+export const updateWorkScheduleApi = async (
+  token: string,
+  code: WorkScheduleCode,
+  patch: {
+    startTime: string;
+    endTime: string;
+    enabled: boolean;
+    color: string;
+    validFrom?: string | null;
+    validTo?: string | null;
+    reason?: string;
+  }
+): Promise<WorkScheduleConfig> =>
+  requestJson(`/api/planning/work-schedules/${code}`, {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(patch),
+  });
+
+export const saveSectionScheduleApi = async (
+  token: string,
+  sectionName: string,
+  payload: {
+    weeklyMatrix: WeeklyScheduleMatrix;
+    holidayPolicy: SectionHolidayPolicy;
+    validFrom?: string | null;
+    validTo?: string | null;
+    active: boolean;
+    notes?: string;
+    reason?: string;
+  }
+): Promise<{ schedule: SectionScheduleConfig; warnings: string[] }> =>
+  requestJson(`/api/planning/sections/${encodeURIComponent(sectionName)}`, {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(payload),
+  });
+
+export const copySectionScheduleApi = async (
+  token: string,
+  targetSection: string,
+  sourceSection: string
+): Promise<SectionScheduleConfig> =>
+  requestJson(
+    `/api/planning/sections/${encodeURIComponent(targetSection)}/copy-from/${encodeURIComponent(sourceSection)}`,
+    { method: 'POST', token }
+  );
+
+export const saveShiftConfigApi = async (
+  token: string,
+  sectionName: string,
+  shiftCode: RotatingShiftCode,
+  payload: {
+    name?: string;
+    workingDays: number[];
+    restDays: number[];
+    allowedSchedules: WorkScheduleCode[];
+    rotationCycle?: SectionShiftConfig['rotationCycle'];
+    validFrom?: string | null;
+    validTo?: string | null;
+    active: boolean;
+    notes?: string;
+    reason?: string;
+  }
+): Promise<SectionShiftConfig> =>
+  requestJson(`/api/planning/shifts/${encodeURIComponent(sectionName)}/${shiftCode}`, {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(payload),
+  });
+
+export const syncChileanHolidaysApi = async (
+  token: string,
+  year: number
+): Promise<{ year: number; added: number; holidays: ChileanHolidayItem[] }> =>
+  requestJson('/api/planning/holidays/sync', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ year }),
+  });
+
+export const createCustomHolidayApi = async (
+  token: string,
+  payload: {
+    dateKey: string;
+    name: string;
+    holidayType: ChileanHolidayType;
+    territorialScope: string;
+    irrenunciable: boolean;
+    movable: boolean;
+    source: string;
+  }
+): Promise<ChileanHolidayItem> =>
+  requestJson('/api/planning/holidays', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });
+
+export const deleteHolidayApi = async (token: string, id: string): Promise<void> => {
+  await requestJson(`/api/planning/holidays/${id}`, { method: 'DELETE', token });
+};
+
+export const createScheduleExceptionApi = async (
+  token: string,
+  payload: {
+    dateKey: string;
+    scope: 'SECTION' | 'WORKER';
+    sectionName?: string;
+    workerId?: string;
+    workStatus: 'WORKS' | 'RESTS';
+    allowedSchedules: WorkScheduleCode[];
+    shiftCode?: RotatingShiftCode | null;
+    reason: string;
+    legalWarningAck: boolean;
+    validFrom?: string | null;
+    validTo?: string | null;
+  }
+): Promise<ScheduleExceptionItem> =>
+  requestJson('/api/planning/exceptions', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });
+
+export const deleteScheduleExceptionApi = async (token: string, id: string): Promise<void> => {
+  await requestJson(`/api/planning/exceptions/${id}`, { method: 'DELETE', token });
+};
+
+export const assignWorkerScheduleApi = async (
+  token: string,
+  workerId: string,
+  payload: {
+    sectionName?: string;
+    shiftCode: RotatingShiftCode | null;
+    scheduleCode: WorkScheduleCode;
+    workingDays: number[];
+    restDays: number[];
+    validFrom: string;
+    validTo?: string | null;
+    isException: boolean;
+    reason?: string;
+  }
+): Promise<WorkerAssignmentItem> =>
+  requestJson(`/api/planning/workers/${workerId}/assignments`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
   });

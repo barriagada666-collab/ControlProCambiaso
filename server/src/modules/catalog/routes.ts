@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppDb } from '../../db/client';
+import { defaultCategoryForStatus, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance';
 import { requireRole } from '../../plugins/auth';
 import { badRequest, conflict, notFound } from '../../plugins/errors';
 import {
@@ -26,9 +27,10 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
     return listAttendanceTypes(db, activeOnly);
   });
 
-  app.post('/api/catalog', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
+  app.post('/api/catalog', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
     const input = createCatalogSchema.parse(request.body);
     const baseCode = input.code ?? deriveCode(input.name);
+    const defaults = defaultCategoryForStatus(input.baseStatus);
     const created = await db.transaction(async tx => {
       if (await findAttendanceTypeByName(tx, input.name)) {
         throw conflict('Ya existe una novedad con ese nombre.');
@@ -43,6 +45,13 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
         name: input.name,
         shortCode: input.shortCode.toUpperCase(),
         baseStatus: input.baseStatus,
+        category: input.category ?? defaults.category,
+        statisticalTreatment: input.statisticalTreatment ?? defaults.treatment,
+        allowsPeriod: input.allowsPeriod,
+        requiresAuthorization: input.requiresAuthorization,
+        requiresSchedule: input.requiresSchedule,
+        isHistorical: false,
+        metadataConfig: '{}',
         color: input.color,
         requiresReason: input.requiresReason,
         requiresDocument: input.requiresDocument,
@@ -55,7 +64,7 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
     return reply.code(201).send(created);
   });
 
-  app.patch('/api/catalog/:id', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+  app.patch('/api/catalog/:id', { preHandler: requireRole('ADMIN') }, async request => {
     const { id } = catalogIdParamsSchema.parse(request.params);
     const input = updateCatalogSchema.parse(request.body);
     return db.transaction(async tx => {
@@ -64,8 +73,17 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
       if (input.name && await findAttendanceTypeByName(tx, input.name, id)) {
         throw conflict('Ya existe otro tipo de novedad con ese nombre.');
       }
-      if (existing.code === 'PRESENT' && input.active === false) {
+      if ((existing.code === 'PRESENT' || existing.code === 'P') && input.active === false) {
         throw badRequest('El tipo base "Presente" no puede desactivarse.');
+      }
+      // Los códigos oficiales del núcleo no permiten cambiar su clasificación base para preservar integridad histórica
+      if ((OFFICIAL_ATTENDANCE_CODES as readonly string[]).includes(existing.code)) {
+        if (
+          (input.baseStatus && input.baseStatus !== existing.baseStatus) ||
+          (input.countsAsAbsence !== undefined && input.countsAsAbsence !== existing.countsAsAbsence)
+        ) {
+          throw badRequest('Los códigos oficiales del catálogo mantienen su clasificación estadística oficial bloqueada.');
+        }
       }
       const updated = await updateAttendanceType(tx, id, {
         ...input,
@@ -76,13 +94,13 @@ export const registerCatalogRoutes = (app: FastifyInstance, db: AppDb): void => 
     });
   });
 
-  app.post('/api/catalog/:id/toggle', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+  app.post('/api/catalog/:id/toggle', { preHandler: requireRole('ADMIN') }, async request => {
     const { id } = catalogIdParamsSchema.parse(request.params);
     return db.transaction(async tx => {
       const existing = await findAttendanceTypeById(tx, id);
       if (!existing) throw notFound('Tipo de novedad no encontrado.');
       const nextActive = !existing.active;
-      if (existing.code === 'PRESENT' && !nextActive) {
+      if ((existing.code === 'PRESENT' || existing.code === 'P') && !nextActive) {
         throw badRequest('El tipo base "Presente" no puede desactivarse.');
       }
       const updated = await updateAttendanceType(tx, id, { active: nextActive });

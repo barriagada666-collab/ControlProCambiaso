@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { Badge, Button, Card, Toast } from '../../components/common/UiComponents';
 import { useApp } from '../../context/AppContext';
+import { getSelectableCatalogItems } from '../../domain/attendanceCatalog';
 import { useToast } from '../../hooks/useToast';
 import { downloadXlsxWorkbook } from '../../services/excelExportService';
 import { generateGerencialPdfReport } from '../../services/pdfExportService';
-import { AttendanceStatus } from '../../types/domain';
+import { AttendanceStatus, RotatingShiftCode, UserRole, WorkScheduleCode } from '../../types/domain';
 import { formatDateKey } from '../../utils/dateUtils';
+import { ROTATING_SHIFT_CODES } from '../../utils/scheduleEngine';
 import { getSectionBadgeStyle, getSectionColor } from '../../utils/sectionColors';
 import {
   DEFAULT_REPORT_FILTERS,
@@ -27,15 +29,17 @@ const escapeCsv = (val: unknown): string => {
 };
 
 export const ReportsView = () => {
-  const { workers, attendance, sections, sectionItems, catalog, user } = useApp();
+  const { workers, attendance, sections, sectionItems, catalog, planning, user } = useApp();
   const { toast, showToast, hideToast } = useToast();
   const [filters, setFilters] = useState<ReportFilters>(DEFAULT_REPORT_FILTERS);
   const [exportingPdf, setExportingPdf] = useState(false);
   const detailRef = useRef<HTMLDivElement>(null);
 
+  const selectableCatalog = useMemo(() => getSelectableCatalogItems(catalog), [catalog]);
+
   const analytics = useMemo(
-    () => computeReportAnalytics(workers, attendance, catalog, filters),
-    [workers, attendance, catalog, filters]
+    () => computeReportAnalytics(workers, attendance, catalog, filters, planning, { viewerRedaction: user?.role === UserRole.VIEWER }),
+    [workers, attendance, catalog, filters, planning, user?.role]
   );
 
   const availableYears = useMemo(() => {
@@ -81,14 +85,25 @@ export const ReportsView = () => {
           ['Total Trabajadores (filtro)', analytics.totalWorkers],
           ['Trabajadores Activos', analytics.activeWorkers],
           ['Total Registros', analytics.totalRecords],
-          ['Total Asistencias', analytics.totalAttendances],
-          ['Total Inasistencias', analytics.totalAbsences],
+          ['Registros Evaluables (excluye LIB/PC)', analytics.evaluableRecords],
+          ['Total Presentes (P normal)', analytics.totalPresentNormal],
+          ['Presentes c/ retiro o permiso (PP)', analytics.totalPresentEarlyExit],
+          ['Total Asistencias (P + PP + AT)', analytics.totalAttendances],
+          ['Inasistencias sin aviso (AS)', analytics.totalAbsencesUnnotified],
+          ['Inasistencias con aviso (AC)', analytics.totalAbsencesNotified],
+          ['Total Inasistencias (AS + AC)', analytics.totalAbsences],
+          ['Días Libres / Descanso (LIB — no es inasistencia)', analytics.totalRestLib],
+          ['Licencias Médicas (LIC)', analytics.totalLicenses],
+          ['Permisos Especiales (PE — no es inasistencia)', analytics.totalPermits],
+          ['Vacaciones (VAC)', analytics.totalVacations],
+          ['Atrasos (AT)', analytics.totalLates],
+          ['Minutos Acumulados de Atraso', analytics.totalLateMinutes],
+          ['Pactos Compensatorios (PC)', analytics.totalCompensatory],
+          ['Trabajo en Feriados Oficiales', analytics.totalHolidayWork],
+          ['Horas Programadas (hrs)', analytics.totalScheduledHours],
+          ['Horas Registradas (hrs)', analytics.totalWorkedHours],
           ['Porcentaje Asistencia (%)', analytics.attendanceRate],
           ['Porcentaje Inasistencia (%)', analytics.absenceRate],
-          ['Total Licencias Médicas', analytics.totalLicenses],
-          ['Total Permisos', analytics.totalPermits],
-          ['Total Vacaciones', analytics.totalVacations],
-          ['Total Atrasos', analytics.totalLates],
         ],
       },
       {
@@ -109,9 +124,10 @@ export const ReportsView = () => {
       },
       {
         name: 'Detalle Registros',
-        headers: ['Fecha', 'RUT', 'Trabajador', 'Sección', 'Departamento', 'Código', 'Novedad', 'Motivo', 'Observaciones', 'Documento', 'Justificado', 'Responsable'],
+        headers: ['Fecha', 'RUT', 'Trabajador', 'Sección', 'Departamento', 'Jornada', 'Turno', 'Código', 'Novedad', 'Categoría', 'Feriado', 'Hrs Prog.', 'Hrs Reg.', 'Atraso min', 'Motivo', 'Observaciones', 'Documento', 'Justificado', 'Responsable'],
         rows: analytics.rows.map(r => [
-          r.dateKey, r.workerRut, r.workerName, r.section, r.department, r.shortCode, r.typeName,
+          r.dateKey, r.workerRut, r.workerName, r.section, r.department, r.scheduleLabel, r.rotatingShiftCode ? `Turno ${r.rotatingShiftCode}` : '-',
+          r.shortCode, r.typeName, r.category, r.isHoliday ? r.holidayName : 'No', r.scheduledHours, r.workedHours, r.lateMinutes,
           r.reason, r.comment, r.documentRef, r.isJustified ? 'Sí' : 'No', r.updatedBy,
         ]),
       },
@@ -120,10 +136,12 @@ export const ReportsView = () => {
   };
 
   const handleExportCsv = () => {
-    const header = ['Fecha', 'RUT', 'Trabajador', 'Sección', 'Departamento', 'Código', 'Novedad', 'Motivo', 'Observaciones', 'Documento', 'Justificado', 'Responsable'].join(',');
+    const header = ['Fecha', 'RUT', 'Trabajador', 'Sección', 'Departamento', 'Jornada', 'Turno', 'Código', 'Novedad', 'Categoría', 'Feriado', 'Hrs Prog.', 'Hrs Reg.', 'Motivo', 'Observaciones', 'Documento', 'Justificado', 'Responsable'].join(',');
     const lines = analytics.rows.map(r => [
       escapeCsv(r.dateKey), escapeCsv(r.workerRut), escapeCsv(r.workerName), escapeCsv(r.section),
-      escapeCsv(r.department), escapeCsv(r.shortCode), escapeCsv(r.typeName), escapeCsv(r.reason),
+      escapeCsv(r.department), escapeCsv(r.scheduleLabel), escapeCsv(r.rotatingShiftCode ? `Turno ${r.rotatingShiftCode}` : ''),
+      escapeCsv(r.shortCode), escapeCsv(r.typeName), escapeCsv(r.category), escapeCsv(r.isHoliday ? r.holidayName : ''),
+      r.scheduledHours, r.workedHours, escapeCsv(r.reason),
       escapeCsv(r.comment), escapeCsv(r.documentRef), escapeCsv(r.isJustified ? 'Sí' : 'No'), escapeCsv(r.updatedBy),
     ].join(','));
     const blob = new Blob([`\uFEFF${header}\n${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
@@ -141,21 +159,26 @@ export const ReportsView = () => {
     try {
       await generateGerencialPdfReport({
         title: scopeTitle,
-        subtitle: `Registros analizados: ${analytics.totalRecords} | Trabajadores: ${analytics.totalWorkers}`,
+        subtitle: `Registros: ${analytics.totalRecords} (Evaluables excl. LIB/PC: ${analytics.evaluableRecords}) | Horas prog: ${analytics.totalScheduledHours}h / Reg: ${analytics.totalWorkedHours}h`,
         user: user?.name ?? 'Administrador',
         kpis: [
-          { label: 'Asistencia', value: `${analytics.attendanceRate}% (${analytics.totalAttendances})` },
-          { label: 'Inasistencia', value: `${analytics.absenceRate}% (${analytics.totalAbsences})` },
-          { label: 'Licencias', value: String(analytics.totalLicenses) },
-          { label: 'Permisos', value: String(analytics.totalPermits) },
-          { label: 'Vacaciones', value: String(analytics.totalVacations) },
-          { label: 'Atrasos', value: String(analytics.totalLates) },
+          { label: 'Asist.', value: `${analytics.attendanceRate}% (${analytics.totalAttendances})` },
+          { label: 'Inasist. AS/AC', value: `${analytics.absenceRate}% (${analytics.totalAbsencesUnnotified}/${analytics.totalAbsencesNotified})` },
+          { label: 'LIB', value: String(analytics.totalRestLib) },
+          { label: 'LIC', value: String(analytics.totalLicenses) },
+          { label: 'PE', value: String(analytics.totalPermits) },
+          { label: 'VAC', value: String(analytics.totalVacations) },
+          { label: 'AT', value: `${analytics.totalLates} (${analytics.totalLateMinutes}m)` },
+          { label: 'PC', value: String(analytics.totalCompensatory) },
         ],
         rows: analytics.rows.map(r => ({
           dateKey: r.dateKey,
           workerRut: r.workerRut,
           workerName: r.workerName,
           section: r.section,
+          code: r.shortCode,
+          category: r.category,
+          scheduleLabel: `${r.scheduleLabel}${r.rotatingShiftCode ? ` T-${r.rotatingShiftCode}` : ''}`,
           typeName: r.typeName,
           reason: r.reason,
           comment: r.comment,
@@ -210,8 +233,8 @@ export const ReportsView = () => {
   }, [analytics.monthlyEvolution]);
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6 animate-fadeIn">
-      {toast && <div className="fixed top-24 right-6 z-50"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div>}
+    <div className="max-w-7xl mx-auto space-y-6 animate-fadeIn pb-10">
+      {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       {/* Cabecera y botones de exportación */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -222,11 +245,11 @@ export const ReportsView = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 print:hidden">
-          <Button size="sm" variant="secondary" onClick={() => setFilters(DEFAULT_REPORT_FILTERS)}>Limpiar filtros</Button>
-          <Button size="sm" variant="soft" icon="download" onClick={handleExportXlsx} disabled={analytics.rows.length === 0}>Excel XLSX</Button>
-          <Button size="sm" variant="secondary" icon="download" onClick={handleExportCsv} disabled={analytics.rows.length === 0}>CSV</Button>
-          <Button size="sm" icon="download" onClick={() => void handleExportPdf()} isLoading={exportingPdf} disabled={analytics.rows.length === 0}>PDF</Button>
-          <Button size="sm" variant="secondary" onClick={() => window.print()}>Imprimir</Button>
+          <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => setFilters(DEFAULT_REPORT_FILTERS)}>Limpiar filtros</Button>
+          <Button size="sm" variant="soft" icon="download" className="whitespace-nowrap" onClick={handleExportXlsx} disabled={analytics.rows.length === 0}>Excel XLSX</Button>
+          <Button size="sm" variant="secondary" icon="download" className="whitespace-nowrap" onClick={handleExportCsv} disabled={analytics.rows.length === 0}>CSV</Button>
+          <Button size="sm" icon="download" className="whitespace-nowrap" onClick={() => void handleExportPdf()} isLoading={exportingPdf} disabled={analytics.rows.length === 0}>PDF</Button>
+          <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => window.print()}>Imprimir</Button>
         </div>
       </div>
 
@@ -299,7 +322,35 @@ export const ReportsView = () => {
             Tipo de novedad
             <select value={filters.typeCode} onChange={e => updateFilter('typeCode', e.target.value)} className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-normal">
               <option value="">Todos</option>
-              {catalog.map(c => <option key={c.code} value={c.code}>[{c.shortCode}] {c.name}</option>)}
+              {selectableCatalog.map(c => <option key={c.code} value={c.code}>[{c.shortCode}] {c.name}</option>)}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 font-bold text-slate-500">
+            Jornada
+            <select value={filters.scheduleCode} onChange={e => updateFilter('scheduleCode', e.target.value as '' | WorkScheduleCode)} className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-normal">
+              <option value="">Todas</option>
+              <option value="MANANA">Mañana</option>
+              <option value="TARDE">Tarde</option>
+              <option value="NOCHE">Noche</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 font-bold text-slate-500">
+            Turno (A/B/C/D)
+            <select value={filters.shiftCode} onChange={e => updateFilter('shiftCode', e.target.value as '' | 'NONE' | RotatingShiftCode)} className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-normal">
+              <option value="">Todos</option>
+              <option value="NONE">Sin turno</option>
+              {ROTATING_SHIFT_CODES.map(c => <option key={c} value={c}>Turno {c}</option>)}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 font-bold text-slate-500">
+            Feriados
+            <select value={filters.holidayOnly} onChange={e => updateFilter('holidayOnly', e.target.value as ReportFilters['holidayOnly'])} className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-normal">
+              <option value="ALL">Todos los días</option>
+              <option value="HOLIDAY_ONLY">Solo feriados Chile</option>
+              <option value="NON_HOLIDAY">Días regulares</option>
             </select>
           </label>
 
@@ -319,45 +370,99 @@ export const ReportsView = () => {
         </div>
       </Card>
 
-      {/* Tarjetas KPI Gerenciales */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Card className="p-4 cursor-pointer hover:border-indigo-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Dotación</div>
-          <div className="text-2xl font-black dark:text-white mt-1">{analytics.activeWorkers} <span className="text-xs font-normal text-slate-400">/ {analytics.totalWorkers}</span></div>
-          <div className="text-[11px] text-slate-500 mt-1">{analytics.totalRecords} marcas filtradas</div>
+      {/* Tarjetas KPI Gerenciales diferenciadas según catálogo central */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <Card className="p-3.5 cursor-pointer hover:border-indigo-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: '' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Dotación</div>
+          <div className="text-xl font-black dark:text-white mt-1">{analytics.activeWorkers} <span className="text-xs font-normal text-slate-400">/ {analytics.totalWorkers}</span></div>
+          <div className="text-[10px] text-slate-500 mt-1">{analytics.totalRecords} marcas ({analytics.evaluableRecords} eval.)</div>
         </Card>
 
-        <Card className="p-4 cursor-pointer hover:border-emerald-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.PRESENT, typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Asistencia</div>
-          <div className="text-2xl font-black text-emerald-600 mt-1">{analytics.attendanceRate}%</div>
-          <div className="text-[11px] text-emerald-600 mt-1">
-            {analytics.totalAttendances} reg.
-            {analytics.trendVariation !== null && ` (${analytics.trendVariation >= 0 ? '+' : ''}${analytics.trendVariation} pts)`}
+        <Card className="p-3.5 cursor-pointer hover:border-emerald-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.PRESENT, typeCode: '' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Asistencia</div>
+          <div className="text-xl font-black text-emerald-600 mt-1">{analytics.attendanceRate}%</div>
+          <div className="text-[10px] text-emerald-700 mt-1">
+            P: {analytics.totalPresentNormal} · PP: {analytics.totalPresentEarlyExit}
           </div>
         </Card>
 
-        <Card className="p-4 cursor-pointer hover:border-red-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.ABSENT, typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Inasistencia</div>
-          <div className="text-2xl font-black text-red-600 mt-1">{analytics.absenceRate}%</div>
-          <div className="text-[11px] text-red-500 mt-1">{analytics.totalAbsences} ausencia(s)</div>
+        <Card className="p-3.5 cursor-pointer hover:border-red-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.ABSENT, typeCode: '' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Inasistencias</div>
+          <div className="text-xl font-black text-red-600 mt-1">{analytics.absenceRate}%</div>
+          <div className="text-[10px] text-red-500 mt-1">AS: {analytics.totalAbsencesUnnotified} · AC: {analytics.totalAbsencesNotified}</div>
         </Card>
 
-        <Card className="p-4 cursor-pointer hover:border-pink-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.LICENSE, typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Licencias médicas</div>
-          <div className="text-2xl font-black text-pink-600 mt-1">{analytics.totalLicenses}</div>
-          <div className="text-[11px] text-slate-500 mt-1">Clic para ver detalle</div>
+        <Card className="p-3.5 cursor-pointer hover:border-teal-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'LIB' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Libres (LIB)</div>
+          <div className="text-xl font-black text-teal-600 mt-1">{analytics.totalRestLib}</div>
+          <div className="text-[10px] text-slate-500 mt-1">Excl. de inasistencias</div>
         </Card>
 
-        <Card className="p-4 cursor-pointer hover:border-purple-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.PERMIT, typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Permisos / Otros</div>
-          <div className="text-2xl font-black text-purple-600 mt-1">{analytics.totalPermits}</div>
-          <div className="text-[11px] text-slate-500 mt-1">Atrasos: {analytics.totalLates}</div>
+        <Card className="p-3.5 cursor-pointer hover:border-pink-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'LIC' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Licencias (LIC)</div>
+          <div className="text-xl font-black text-pink-600 mt-1">{analytics.totalLicenses}</div>
+          <div className="text-[10px] text-slate-500 mt-1">Vacaciones (VAC): {analytics.totalVacations}</div>
         </Card>
 
-        <Card className="p-4 cursor-pointer hover:border-blue-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.VACATION, typeCode: '' })}>
-          <div className="text-[11px] font-bold uppercase text-slate-400">Vacaciones</div>
-          <div className="text-2xl font-black text-blue-600 mt-1">{analytics.totalVacations}</div>
-          <div className="text-[11px] text-slate-500 mt-1">Días en período</div>
+        <Card className="p-3.5 cursor-pointer hover:border-purple-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'PE' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Permisos Esp. (PE)</div>
+          <div className="text-xl font-black text-purple-600 mt-1">{analytics.totalPermits}</div>
+          <div className="text-[10px] text-slate-500 mt-1">No es inasistencia</div>
+        </Card>
+
+        <Card className="p-3.5 cursor-pointer hover:border-orange-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'AT' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Atrasos (AT)</div>
+          <div className="text-xl font-black text-orange-600 mt-1">{analytics.totalLates}</div>
+          <div className="text-[10px] text-orange-700 mt-1">{analytics.totalLateMinutes} min acum.</div>
+        </Card>
+
+        <Card className="p-3.5 cursor-pointer hover:border-indigo-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'PC' })}>
+          <div className="text-[10px] font-bold uppercase text-slate-400">Pactos (PC) / Hrs</div>
+          <div className="text-xl font-black text-indigo-600 mt-1">{analytics.totalCompensatory}</div>
+          <div className="text-[10px] text-slate-500 mt-1">{analytics.totalWorkedHours}h / {analytics.totalScheduledHours}h</div>
+        </Card>
+      </div>
+
+      {/* Distribución por Jornada y Turnos A/B/C/D */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card className="p-4 space-y-2">
+          <h3 className="font-bold text-xs uppercase text-slate-500">Distribución por Jornada (Mañana / Tarde / Noche)</h3>
+          <div className="flex flex-wrap gap-2">
+            {analytics.distributionBySchedule.map(b => (
+              <button
+                key={b.key}
+                type="button"
+                onClick={() => drillDownToDetails({ scheduleCode: b.key as WorkScheduleCode })}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900/40 text-xs text-left hover:border-indigo-400"
+              >
+                <div className="font-black dark:text-white">{b.label}</div>
+                <div className="text-[11px] text-slate-500">{b.count} reg. · {b.absences} aus. · {b.hoursScheduled}h prog.</div>
+              </button>
+            ))}
+          </div>
+        </Card>
+        <Card className="p-4 space-y-2">
+          <div className="flex justify-between items-center">
+            <h3 className="font-bold text-xs uppercase text-slate-500">Distribución por Turno (A, B, C, D)</h3>
+            {analytics.totalHolidayWork > 0 && (
+              <button type="button" onClick={() => drillDownToDetails({ holidayOnly: 'HOLIDAY_ONLY' })} className="text-[11px] font-bold text-red-600 hover:underline">
+                Trabajo en feriados: {analytics.totalHolidayWork}
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {analytics.distributionByShift.map(b => (
+              <button
+                key={b.key}
+                type="button"
+                onClick={() => drillDownToDetails({ shiftCode: b.key as 'NONE' | RotatingShiftCode })}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900/40 text-xs text-left hover:border-indigo-400"
+              >
+                <div className="font-black dark:text-white">{b.label}</div>
+                <div className="text-[11px] text-slate-500">{b.count} reg. · {b.absences} aus.</div>
+              </button>
+            ))}
+          </div>
         </Card>
       </div>
 
@@ -552,7 +657,7 @@ export const ReportsView = () => {
                   <th className="p-3">Fecha</th>
                   <th className="p-3">RUT</th>
                   <th className="p-3">Trabajador</th>
-                  <th className="p-3">Sección</th>
+                  <th className="p-3">Sección / Jornada</th>
                   <th className="p-3">Novedad</th>
                   <th className="p-3">Motivo</th>
                   <th className="p-3">Observaciones / Doc.</th>
@@ -565,7 +670,10 @@ export const ReportsView = () => {
                     <td className="p-2.5 font-mono whitespace-nowrap dark:text-gray-200">{r.dateKey}</td>
                     <td className="p-2.5 font-mono text-slate-500 whitespace-nowrap">{r.workerRut}</td>
                     <td className="p-2.5 font-bold dark:text-white">{r.workerName}</td>
-                    <td className="p-2.5 dark:text-gray-300">{r.section}</td>
+                    <td className="p-2.5 dark:text-gray-300">
+                      <div>{r.section}</div>
+                      <div className="text-[10px] text-slate-400">{r.scheduleLabel}{r.rotatingShiftCode ? ` · T-${r.rotatingShiftCode}` : ''}</div>
+                    </td>
                     <td className="p-2.5">
                       <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold text-white" style={{ backgroundColor: r.color }}>
                         {r.shortCode} · {r.typeName}

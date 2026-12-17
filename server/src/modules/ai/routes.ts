@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppConfig } from '../../config';
 import type { AppDb } from '../../db/client';
@@ -37,7 +37,7 @@ const parseAiSchema = z.object({
   sourceType: z.string().trim().max(30).default('OUTLOOK_TEXT'),
   sourceName: z.string().trim().max(200).default('Pegado Outlook'),
   referenceYear: z.number().int().min(2000).max(2100).optional(),
-  timeoutMs: z.number().int().min(200).max(120_000).optional(),
+  timeoutMs: z.number().int().min(200).max(180_000).optional(),
 }).strict();
 
 const resolveMasterSecret = (config: AppConfig): string =>
@@ -232,11 +232,23 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
 
     const [sectionRows, catalogRows, workerRows] = await Promise.all([
       db.select({ name: sections.name }).from(sections).orderBy(asc(sections.name)),
-      db.select({ code: attendanceTypes.code, name: attendanceTypes.name, baseStatus: attendanceTypes.baseStatus })
+      db.select({
+        code: attendanceTypes.code,
+        name: attendanceTypes.name,
+        shortCode: attendanceTypes.shortCode,
+        baseStatus: attendanceTypes.baseStatus,
+        category: attendanceTypes.category,
+      })
         .from(attendanceTypes)
-        .where(eq(attendanceTypes.active, true))
+        .where(and(eq(attendanceTypes.active, true), eq(attendanceTypes.isHistorical, false)))
         .orderBy(asc(attendanceTypes.sortOrder)),
-      db.select({ rut: workers.rut, name: workers.name, section: workers.section })
+      db.select({
+        rut: workers.rut,
+        name: workers.name,
+        section: workers.section,
+        scheduleCode: workers.scheduleCode,
+        rotatingShiftCode: workers.rotatingShiftCode,
+      })
         .from(workers)
         .where(eq(workers.active, true))
         .orderBy(asc(workers.name)),
@@ -271,6 +283,7 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
         model: outcome.model,
         latencyMs: outcome.latencyMs,
         records: outcome.records,
+        codeMap: outcome.codeMap,
         rawJson: outcome.rawJson,
         warnings: outcome.warnings,
         usage: outcome.usage,

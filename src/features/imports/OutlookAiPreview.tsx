@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Badge, BaseModal, Button, ConfirmationModal, Icon } from '../../components/common/UiComponents';
 import { useApp } from '../../context/AppContext';
+import { getSelectableCatalogItems } from '../../domain/attendanceCatalog';
 import { formatDateKey } from '../../utils/dateUtils';
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { getSectionColor } from '../../utils/sectionColors';
@@ -29,6 +30,7 @@ interface OutlookAiPreviewProps {
   onCancel: () => void;
   onCommitted: (summary: { accepted: number; rejected: number; createdWorkers: number; unimportedCount: number }) => void;
   onSaveUnimported: (rows: SmartImportRow[]) => void;
+  onSwitchToTabular?: () => void;
 }
 
 const CLASSIFICATION_META: Record<ImportClassification, { label: string; badgeClass: string }> = {
@@ -51,25 +53,24 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
   onCancel,
   onCommitted,
   onSaveUnimported,
+  onSwitchToTabular,
 }) => {
-  const { workers, attendance, sections, sectionItems, catalog, commitSmartImport } = useApp();
+  const { workers, attendance, sections, sectionItems, catalog, planning, commitSmartImport } = useApp();
   const [rows, setRows] = useState<SmartImportRow[]>(initialRows);
   const [filter, setFilter] = useState<'ALL' | ImportClassification>('ALL');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [jsonModalOpen, setJsonModalOpen] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const revalidated = useMemo(
-    () => revalidateSmartRows(rows, workers, attendance, catalog),
-    [rows, workers, attendance, catalog]
+    () => revalidateSmartRows(rows, workers, attendance, catalog, planning),
+    [rows, workers, attendance, catalog, planning]
   );
 
-  const activeCatalog = useMemo(
-    () => catalog.filter(c => c.active).sort((a, b) => a.sortOrder - b.sortOrder),
-    [catalog]
-  );
+  const activeCatalog = useMemo(() => getSelectableCatalogItems(catalog), [catalog]);
 
   const updateRow = (id: string, patch: Partial<SmartImportRow>) => {
     setRows(prev => prev.map(r => (r.id === id ? { ...r, ...patch, modified: true } : r)));
@@ -181,6 +182,8 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
           status: r.status,
           typeCode: r.typeCode,
           section: r.section,
+          scheduleCode: r.scheduleCode,
+          rotatingShiftCode: r.shiftCode,
           reason: r.reason || undefined,
           comment: r.comment || undefined,
           documentRef: r.documentRef || undefined,
@@ -218,10 +221,19 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
         r.rut.toLowerCase().includes(q) ||
         r.section.toLowerCase().includes(q) ||
         r.dateKey.includes(q) ||
+        r.typeCode.toLowerCase().includes(q) ||
         r.comment.toLowerCase().includes(q)
       );
     });
   }, [revalidated.rows, filter, search]);
+
+  const pageSize = 50;
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedVisibleRows = useMemo(
+    () => visibleRows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [visibleRows, safePage]
+  );
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
@@ -298,16 +310,21 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" icon="file" onClick={() => setJsonModalOpen(true)}>
+            {onSwitchToTabular && (
+              <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={onSwitchToTabular}>
+                Editor tabular clásico
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" className="whitespace-nowrap" icon="file" onClick={() => setJsonModalOpen(true)}>
               Ver JSON
             </Button>
-            <Button size="sm" variant="soft" onClick={applyAllAiSuggestions}>Aplicar sugerencias IA</Button>
+            <Button size="sm" variant="soft" className="whitespace-nowrap" onClick={applyAllAiSuggestions}>Aplicar sugerencias IA</Button>
             {revalidated.summary.NEW > 0 && (
-              <Button size="sm" variant="secondary" onClick={enableAllNewWorkers}>
+              <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={enableAllNewWorkers}>
                 Habilitar crear nuevos ({revalidated.summary.NEW})
               </Button>
             )}
-            <Button size="sm" variant="secondary" onClick={approveValidOnly}>Solo válidos</Button>
+            <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={approveValidOnly}>Solo válidos</Button>
           </div>
         </div>
 
@@ -325,7 +342,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
               <button
                 key={cls}
                 type="button"
-                onClick={() => setFilter(cls)}
+                onClick={() => { setFilter(cls); setPage(1); }}
                 className={`px-3 py-1 rounded-full text-xs font-bold border ${filter === cls ? 'ring-2 ring-indigo-500 ' + CLASSIFICATION_META[cls].badgeClass : CLASSIFICATION_META[cls].badgeClass + ' border-transparent opacity-85 hover:opacity-100'}`}
               >
                 {CLASSIFICATION_META[cls].label} ({revalidated.summary[cls]})
@@ -336,7 +353,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
           <input
             type="text"
             value={search}
-            onChange={e => setSearch(e.target.value)}
+            onChange={e => { setSearch(e.target.value); setPage(1); }}
             placeholder="Filtrar trabajador, RUT o fecha..."
             className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900 dark:text-white text-xs w-60"
           />
@@ -367,7 +384,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
-            {visibleRows.slice(0, 250).map(row => {
+            {pagedVisibleRows.map(row => {
               const meta = CLASSIFICATION_META[row.classification];
               return (
                 <tr key={row.id} className={!row.accepted ? 'opacity-70 bg-slate-50/40 dark:bg-gray-900/20' : ''}>
@@ -479,6 +496,11 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
                         <option key={c.code} value={c.code}>[{c.shortCode}] {c.name}</option>
                       ))}
                     </select>
+                    {row.originalCode && (
+                      <div className="text-[10px] font-mono text-indigo-600 dark:text-indigo-300 mt-0.5">
+                        Orig: {row.originalCode} → {row.typeCode}
+                      </div>
+                    )}
                   </td>
                   <td className="p-2 min-w-[140px]">
                     <input
@@ -545,6 +567,21 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
                 </tr>
               );
             })}
+            {totalPages > 1 && (
+              <tr>
+                <td colSpan={10} className="p-2.5 bg-slate-50/70 dark:bg-gray-900/40">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      Mostrando {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, visibleRows.length)} de {visibleRows.length} registros (Página {safePage} de {totalPages})
+                    </span>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="secondary" disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Anterior</Button>
+                      <Button size="sm" variant="secondary" disabled={safePage >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Siguiente</Button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            )}
             {visibleRows.length === 0 && (
               <tr>
                 <td colSpan={10} className="p-10 text-center text-slate-400">No hay registros en este filtro.</td>
