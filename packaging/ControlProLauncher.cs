@@ -199,18 +199,36 @@ namespace ControlProCambiaso.Launcher
 
         public bool SignalStop()
         {
+            bool signaled = false;
             try
             {
                 using (EventWaitHandle ev = EventWaitHandle.OpenExisting("Local\\ControlProStop_" + _instanceKey))
                 {
                     ev.Set();
-                    return true;
+                    signaled = true;
                 }
             }
             catch
             {
                 return false;
             }
+
+            // Esperar a que la instancia cierre PGlite y libere el mutex de instancia antes de retornar
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                try
+                {
+                    bool freeNow;
+                    using (Mutex probe = new Mutex(false, "Local\\ControlProCambiaso_" + _instanceKey, out freeNow))
+                    {
+                        if (freeNow) break;
+                    }
+                }
+                catch { }
+                Thread.Sleep(100);
+            }
+            return signaled;
         }
 
         public void WaitForStopSignal(CancellationToken token)

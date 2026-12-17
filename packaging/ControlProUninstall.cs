@@ -22,6 +22,7 @@ namespace ControlProCambiaso.Uninstall
         public static void Execute(string installDir, bool purgeData, Action<string> log)
         {
             string normalizedDir = Path.GetFullPath(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            try { Directory.SetCurrentDirectory(Path.GetTempPath()); } catch { }
 
             // 1. Detener instancia activa si existe
             string launcherExe = Path.Combine(normalizedDir, "ControlProCambiaso.exe");
@@ -34,15 +35,16 @@ namespace ControlProCambiaso.Uninstall
                     {
                         FileName = launcherExe,
                         Arguments = "--stop",
+                        WorkingDirectory = Path.GetTempPath(),
                         UseShellExecute = false,
                         CreateNoWindow = true
                     }))
                     {
-                        if (stopProc != null) stopProc.WaitForExit(4000);
+                        if (stopProc != null) stopProc.WaitForExit(12000);
                     }
                 }
                 catch { }
-                Thread.Sleep(500);
+                Thread.Sleep(400);
             }
 
             // 2. Eliminar accesos directos
@@ -70,15 +72,18 @@ namespace ControlProCambiaso.Uninstall
                 TryDeleteDirectory(Path.Combine(normalizedDir, "logs"));
             }
 
-            // 5. Programar eliminación diferida de Uninstall.exe (sin usar cmd.exe)
+            // 5. Programar eliminación diferida de Uninstall.exe (sin usar cmd.exe ni retener handles en installDir)
             string selfExe = Application.ExecutablePath;
             try
             {
                 string escapedDir = normalizedDir.Replace("'", "''");
                 string escapedSelf = selfExe.Replace("'", "''");
                 string psScript =
-                    "Start-Sleep -Milliseconds 800; " +
-                    "Remove-Item -LiteralPath '" + escapedSelf + "' -Force -ErrorAction SilentlyContinue; " +
+                    "Start-Sleep -Milliseconds 500; " +
+                    "for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath '" + escapedSelf + "'); $i++) { " +
+                    "  Remove-Item -LiteralPath '" + escapedSelf + "' -Force -ErrorAction SilentlyContinue; " +
+                    "  if (Test-Path -LiteralPath '" + escapedSelf + "') { Start-Sleep -Milliseconds 250 } " +
+                    "} " +
                     "if (Test-Path -LiteralPath '" + escapedDir + "') { " +
                     "  $left = Get-ChildItem -LiteralPath '" + escapedDir + "' -Force -ErrorAction SilentlyContinue; " +
                     "  if (-not $left) { Remove-Item -LiteralPath '" + escapedDir + "' -Force -ErrorAction SilentlyContinue } " +
@@ -87,6 +92,7 @@ namespace ControlProCambiaso.Uninstall
                 {
                     FileName = "powershell.exe",
                     Arguments = "-NoProfile -WindowStyle Hidden -Command \"" + psScript + "\"",
+                    WorkingDirectory = Path.GetTempPath(),
                     UseShellExecute = false,
                     CreateNoWindow = true
                 });
@@ -98,12 +104,36 @@ namespace ControlProCambiaso.Uninstall
 
         private static void TryDeleteFile(string path)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(path)) return;
+                    File.Delete(path);
+                    return;
+                }
+                catch
+                {
+                    if (attempt < 5) Thread.Sleep(200);
+                }
+            }
         }
 
         private static void TryDeleteDirectory(string path)
         {
-            try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch { }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    if (!Directory.Exists(path)) return;
+                    Directory.Delete(path, true);
+                    return;
+                }
+                catch
+                {
+                    if (attempt < 5) Thread.Sleep(250);
+                }
+            }
         }
     }
 

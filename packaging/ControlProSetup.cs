@@ -61,11 +61,11 @@ namespace ControlProCambiaso.Setup
                         CreateNoWindow = true
                     }))
                     {
-                        if (stopProc != null) stopProc.WaitForExit(5000);
+                        if (stopProc != null) stopProc.WaitForExit(12000);
                     }
                 }
                 catch { }
-                Thread.Sleep(500);
+                Thread.Sleep(400);
             }
 
             long totalExtractedBytes = 0;
@@ -108,10 +108,27 @@ namespace ControlProCambiaso.Setup
                         {
                             string parent = Path.GetDirectoryName(destPath);
                             if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                            using (Stream inStream = entry.Open())
-                            using (FileStream outStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                            for (int attempt = 0; attempt < 6; attempt++)
                             {
-                                inStream.CopyTo(outStream);
+                                try
+                                {
+                                    using (Stream inStream = entry.Open())
+                                    using (FileStream outStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                                    {
+                                        inStream.CopyTo(outStream);
+                                    }
+                                    break;
+                                }
+                                catch (IOException)
+                                {
+                                    if (attempt >= 5) throw;
+                                    Thread.Sleep(200);
+                                }
+                                catch (UnauthorizedAccessException)
+                                {
+                                    if (attempt >= 5) throw;
+                                    Thread.Sleep(200);
+                                }
                             }
                             totalExtractedBytes += entry.Length;
                         }

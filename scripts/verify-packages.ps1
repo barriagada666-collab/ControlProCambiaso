@@ -19,20 +19,24 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Assert-True {
   param([bool]$Condition, [string]$Message)
-  if (-not $Condition) { throw "ASSERT FAILED: $Message" }
+  if (-not $Condition) {
+    Write-Host "::error::ASSERT FAILED: $Message"
+    throw "ASSERT FAILED: $Message"
+  }
   Write-Host "  [OK] $Message" -ForegroundColor Green
 }
 
 function Wait-Http200 {
-  param([string]$Url, [int]$TimeoutSec = 25)
+  param([string]$Url, [int]$TimeoutSec = 45)
   $deadline = (Get-Date).AddSeconds($TimeoutSec)
   while ((Get-Date) -lt $deadline) {
     try {
-      $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 2
+      $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
       if ($r.StatusCode -eq 200) { return $r }
     } catch { }
     Start-Sleep -Milliseconds 300
   }
+  Write-Host "::error::Timeout esperando HTTP 200 en $Url"
   throw "Timeout esperando HTTP 200 en $Url"
 }
 
@@ -120,7 +124,9 @@ try {
   } finally {
     $stopProc = Start-Process -FilePath $portExe -ArgumentList "--stop" -WorkingDirectory $portDir -Wait -PassThru -WindowStyle Hidden
     Assert-True ($stopProc.ExitCode -eq 0) "ControlProCambiaso.exe --stop detuvo Portable limpiamente"
-    if ($p1 -and -not $p1.HasExited) { $p1.WaitForExit(5000) | Out-Null }
+    if ($p1 -and -not $p1.HasExited) {
+      Assert-True ($p1.WaitForExit(15000)) "Proceso launcher Portable p1 finalizó tras --stop"
+    }
   }
 
   $portLogs = @(Get-ChildItem (Join-Path $portDir "logs") -Filter "*.log")
@@ -137,7 +143,9 @@ try {
     Assert-True (@($list2.data).Count -eq 1 -and @($list2.data)[0].name -eq "Prueba Portable Clean") "Persistencia verificada tras reinicio completo de Portable"
   } finally {
     Start-Process -FilePath $portExe -ArgumentList "--stop" -WorkingDirectory $portDir -Wait -WindowStyle Hidden | Out-Null
-    if ($p2 -and -not $p2.HasExited) { $p2.WaitForExit(5000) | Out-Null }
+    if ($p2 -and -not $p2.HasExited) {
+      Assert-True ($p2.WaitForExit(15000)) "Proceso launcher Portable p2 finalizó tras --stop"
+    }
   }
 
   Write-Host "`n=== 4. VERIFICANDO INSTALADOR SETUP ZERO DEPENDENCIES Y DESINSTALADOR ===" -ForegroundColor Cyan
@@ -160,7 +168,9 @@ try {
     Assert-True ($true) "Trabajador registrado en instancia instalada por Setup"
   } finally {
     Start-Process -FilePath $instExe -ArgumentList "--stop" -WorkingDirectory $instDir -Wait -WindowStyle Hidden | Out-Null
-    if ($p3 -and -not $p3.HasExited) { $p3.WaitForExit(5000) | Out-Null }
+    if ($p3 -and -not $p3.HasExited) {
+      Assert-True ($p3.WaitForExit(15000)) "Proceso launcher Setup p3 finalizó tras --stop"
+    }
   }
 
   $upgProc = Start-Process -FilePath $setupExe -ArgumentList @("/S", "--dir=$instDir", "--no-shortcuts") -Wait -PassThru -WindowStyle Hidden
@@ -174,13 +184,21 @@ try {
     Assert-True (@($list4.data).Count -eq 1 -and @($list4.data)[0].name -eq "Prueba Upgrade Persistente") "Base de datos conservada intacta tras reinstalación/actualización"
   } finally {
     Start-Process -FilePath $instExe -ArgumentList "--stop" -WorkingDirectory $instDir -Wait -WindowStyle Hidden | Out-Null
-    if ($p4 -and -not $p4.HasExited) { $p4.WaitForExit(5000) | Out-Null }
+    if ($p4 -and -not $p4.HasExited) {
+      Assert-True ($p4.WaitForExit(15000)) "Proceso launcher Setup p4 finalizó tras --stop"
+    }
   }
 
   $uninstExe = Join-Path $instDir "Uninstall.exe"
-  $unProc = Start-Process -FilePath $uninstExe -ArgumentList @("/S", "--purge-data") -WorkingDirectory $instDir -Wait -PassThru -WindowStyle Hidden
+  $unProc = Start-Process -FilePath $uninstExe -ArgumentList @("/S", "--purge-data") -WorkingDirectory $tempRoot -Wait -PassThru -WindowStyle Hidden
   Assert-True ($unProc.ExitCode -eq 0) "Uninstall.exe /S --purge-data finalizó con código 0"
-  Start-Sleep -Milliseconds 1500
+  $cleanDeadline = (Get-Date).AddSeconds(10)
+  while ((Get-Date) -lt $cleanDeadline) {
+    if ((-not (Test-Path $regPath)) -and (-not (Test-Path $instExe)) -and (-not (Test-Path (Join-Path $instDir "runtime"))) -and (-not (Test-Path $uninstExe))) {
+      break
+    }
+    Start-Sleep -Milliseconds 300
+  }
   Assert-True (-not (Test-Path $regPath)) "Entrada de registro eliminada al desinstalar"
   Assert-True (-not (Test-Path $instExe)) "Binarios de instalación eliminados limpiamente"
   Assert-True (-not (Test-Path (Join-Path $instDir "runtime"))) "Carpeta runtime eliminada al desinstalar"
@@ -189,6 +207,13 @@ try {
   Assert-True (@($zombies).Count -eq 0) "Cero procesos node.exe huérfanos tras pruebas"
 
   Write-Host "`nTODAS LAS VALIDACIONES DE ENTORNO LIMPIO PASARON EXITOSAMENTE." -ForegroundColor Green
+} catch {
+  Write-Host "::error::$($_.Exception.Message)"
+  Get-ChildItem -Path $tempRoot -Filter "*.log" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "=== LOG TAIL: $($_.FullName) ==="
+    Get-Content $_.FullName -Tail 40 -ErrorAction SilentlyContinue
+  }
+  throw
 } finally {
   if (Test-Path $tempRoot) {
     Start-Sleep -Milliseconds 600
