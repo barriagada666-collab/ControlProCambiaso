@@ -2,6 +2,12 @@
 
 Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
 
+## [1.2.2] — 2026-12-17
+
+### Releases Visibles en GitHub y Descargas Directas
+- Generación automática de cuerpo conciso (`release_body.md`) en `.github/workflows/ci-release.yml` con enlaces directos en 1 clic a `SETUP_ZERO_DEPENDENCIES.exe`, `PORTABLE_ZERO_DEPENDENCIES.zip`, `DEBUG.zip` y `checksums_sha256.txt`, `make_latest: true`, tamaños reales de CI y SHA-256 sin ocultar la sección nativa `Assets` debajo del historial largo.
+- Incorporación de badges de descarga directa (`SETUP.exe`, `PORTABLE.zip`, `DEBUG.zip`, `SHA-256`) y tabla con enlaces directos en la portada de `README.md`.
+
 ## [1.2.1] — 2026-12-17
 
 ### Consolidación en `main`, Identidad Corporativa y Badges

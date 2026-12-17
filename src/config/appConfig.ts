@@ -6,7 +6,7 @@ import { OFFICIAL_ATTENDANCE_CATALOG, PE_INITIAL_REASONS } from '../domain/atten
  * Configuración Global de la Aplicación
  */
 export const APP_CONFIG = {
-  version: '1.2.1',
+  version: '1.2.2',
   brandName: 'Cambiaso — ControlPro',
   apiBaseUrl: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '') : '',
   logoDimensions: { width: 150, height: 50 },

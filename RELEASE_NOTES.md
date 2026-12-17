@@ -1,3 +1,25 @@
+# Release Notes — ControlPro Cambiaso v1.2.2
+
+**Fecha:** 2026-12-17  
+**Rama:** `main`  
+**Etiqueta previa:** `v1.2.1`
+
+## Qué cambia en v1.2.2
+
+- **Descargas directas visibles en 1 clic (`README.md` y GitHub Releases):**
+  - Se añadieron badges de descarga directa (`.exe`, `.zip` Portable, `.zip` Debug y `checksums_sha256.txt`) en la parte superior de `README.md`, junto con nota aclaratoria diferenciando **GitHub Releases → Assets** del panel lateral *Packages*.
+  - El workflow `.github/workflows/ci-release.yml` ahora genera `${{ runner.temp }}/release_body.md` con una tabla compacta de enlaces CDN directos, tamaños reales en MB y sumas SHA-256 reales de CI (`make_latest: true`), manteniendo visibles de inmediato los **Assets** descargables en la página del Release sin quedar ocultos tras el historial acumulado.
+- **Verificación integral v1.2.2:**
+  - **Backend (`@controlpro/api` v1.2.2):** `tsc --noEmit`, `39/39` pruebas Vitest OK, `tsc -p tsconfig.build.json` y `npm audit --omit=dev --audit-level=moderate` con `0` vulnerabilidades.
+  - **Frontend (`controlpro-cambiaso` v1.2.2):** `tsc --noEmit`, `105/105` pruebas Vitest OK (`17` archivos), `vite build` limpio en `2.47s` y `npm audit --omit=dev --audit-level=moderate` con `0` vulnerabilidades.
+  - **Artefactos locales Windows x64 (Node `v26.14.0`) verificados en entorno limpio aislado:**
+    - `ControlProCambiaso_v1.2.2_DEBUG.zip` (`15.77 MB` / `16,540,262 B`) — SHA-256 `8fe1f9c00786c9e33e24b8cb45940c247c84626de9573b2162dd3654c8fdface`
+    - `ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip` (`53.67 MB` / `56,279,294 B`) — SHA-256 `31f0e406f0399fdf5178c8934080bfd38d64952572e9d1d3534133120516a750`
+    - `ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe` (`54.36 MB` / `57,003,008 B`) — SHA-256 `33f9464f570e4486ae97d57bb48a779912c7b9d89c3ed8523ea9f4e0a1e41eb9`
+  - **Nota:** Los binarios publicados en GitHub Releases los genera GitHub Actions `windows-latest` sobre Node `22`, acompañados siempre de su `checksums_sha256.txt` verificado directamente en la misma página de Release.
+
+---
+
 # Release Notes — ControlPro Cambiaso v1.2.1
 
 **Fecha:** 2026-12-17  

@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versión para empaquetado (por ej. 1.2.1)'
+        description: 'Versión para empaquetado (por ej. 1.2.2)'
         required: false
-        default: '1.2.1'
+        default: '1.2.2'
 
 permissions:
   contents: write
@@ -113,11 +113,46 @@ jobs:
             release/v${{ steps.meta.outputs.version }}/ControlProCambiaso_*
             release/v${{ steps.meta.outputs.version }}/checksums_sha256.txt
 
+      - name: Preparar cuerpo de Release con descargas directas y SHA-256 reales
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $repo = "${{ github.repository }}"
+          $relDir = "release/v$ver"
+          $rows = @()
+          foreach ($line in (Get-Content "$relDir/checksums_sha256.txt")) {
+            if (-not $line.Trim()) { continue }
+            $parts = $line -split '\s+', 2
+            $hash = $parts[0]
+            $file = $parts[1].Trim()
+            $sizeMb = [Math]::Round((Get-Item "$relDir/$file").Length / 1MB, 2)
+            $dlUrl = "https://github.com/$repo/releases/download/v$ver/$file"
+            $rows += "| [$file]($dlUrl) | $sizeMb MB | ``$hash`` |"
+          }
+          $shaUrl = "https://github.com/$repo/releases/download/v$ver/checksums_sha256.txt"
+          $body = @(
+            "## Descargas Directas — ControlPro Cambiaso v$ver",
+            "",
+            "| Archivo / Instalador | Tamaño | SHA-256 |",
+            "|---|---|---|",
+            ($rows -join "`n"),
+            "| [checksums_sha256.txt]($shaUrl) | < 1 KB | Verificación íntegra |",
+            "",
+            "> **Instalación recomendada Windows:** Descarga **SETUP_ZERO_DEPENDENCIES.exe** (instalador guiado y silencioso ``/S``) o **PORTABLE_ZERO_DEPENDENCIES.zip** (descomprimir y ejecutar ``ControlProCambiaso.exe`` sin Node.js ni PostgreSQL).",
+            "",
+            "---",
+            "Ver detalle completo en [CHANGELOG.md](https://github.com/$repo/blob/main/CHANGELOG.md) y [RELEASE_NOTES.md](https://github.com/$repo/blob/main/RELEASE_NOTES.md)."
+          ) -join "`n"
+          [System.IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP "release_body.md"), $body, (New-Object System.Text.UTF8Encoding $false))
+
       - name: Publicar GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          body_path: RELEASE_NOTES.md
+          name: ControlPro Cambiaso v${{ steps.meta.outputs.version }}
+          make_latest: true
+          body_path: ${{ runner.temp }}/release_body.md
           files: |
             release/v${{ steps.meta.outputs.version }}/ControlProCambiaso_*
             release/v${{ steps.meta.outputs.version }}/checksums_sha256.txt
