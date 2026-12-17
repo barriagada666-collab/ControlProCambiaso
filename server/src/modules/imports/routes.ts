@@ -1,17 +1,17 @@
 import type { FastifyInstance } from 'fastify';
-import { count, desc, eq } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
-import { attendanceRecords, importBatches } from '../../db/schema';
-import type { AttendanceStatus } from '../../domain/attendance';
-import { formatRut } from '../../domain/rut';
-import { requireRole } from '../../plugins/auth';
-import { badRequest, conflict, notFound } from '../../plugins/errors';
-import { ensureSection } from '../sections/repository';
+import { and, count, desc, eq } from 'drizzle-orm';
+import type { AppDb } from '../../db/client.js';
+import { attendanceRecords, importBatches } from '../../db/schema.js';
+import type { AttendanceStatus } from '../../domain/attendance.js';
+import { formatRut } from '../../domain/rut.js';
+import { requireRole } from '../../plugins/auth.js';
+import { badRequest, conflict, notFound } from '../../plugins/errors.js';
+import { ensureSection } from '../sections/repository.js';
 import {
   deleteAttendanceBulk, findExistingRecordsByKeys, upsertAttendanceBulk,
-} from '../attendance/repository';
-import { createWorker, deleteWorker, findByRut, findWorkerIdsIn } from '../workers/repository';
-import { commitImportSchema, importBatchIdParamsSchema } from './schemas';
+} from '../attendance/repository.js';
+import { createWorker, deleteWorker, findByRut, findWorkerIdsIn } from '../workers/repository.js';
+import { commitImportSchema, importBatchIdParamsSchema } from './schemas.js';
 
 interface RollbackSnapshot {
   createdWorkerIds: string[];
@@ -35,7 +35,7 @@ const stripSnapshot = <T extends { snapshotJson?: string }>(row: T) => {
 };
 
 export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
-  app.get('/api/imports', async () => {
+  app.get('/api/imports', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async () => {
     const rows = await db
       .select()
       .from(importBatches)
@@ -191,13 +191,23 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
     const actor = request.user?.username;
 
     return db.transaction(async tx => {
-      const [batch] = await tx.select().from(importBatches).where(eq(importBatches.id, id)).limit(1);
-      if (!batch) throw notFound('Lote de importación no encontrado.');
-      if (batch.status === 'ROLLED_BACK') {
+      // Toma atómica del lote en APPLIED para evitar doble reversión concurrente.
+      const [claimed] = await tx
+        .update(importBatches)
+        .set({
+          status: 'ROLLED_BACK',
+          rolledBackAt: new Date(),
+          rolledBackBy: actor ? actor.slice(0, 80) : null,
+        })
+        .where(and(eq(importBatches.id, id), eq(importBatches.status, 'APPLIED')))
+        .returning();
+      if (!claimed) {
+        const [exists] = await tx.select({ status: importBatches.status }).from(importBatches).where(eq(importBatches.id, id)).limit(1);
+        if (!exists) throw notFound('Lote de importación no encontrado.');
         throw conflict('Este lote ya fue revertido anteriormente.');
       }
 
-      const snapshot = JSON.parse(batch.snapshotJson || '{}') as Partial<RollbackSnapshot>;
+      const snapshot = JSON.parse(claimed.snapshotJson || '{}') as Partial<RollbackSnapshot>;
       const previousRecords = Array.isArray(snapshot.previousRecords) ? snapshot.previousRecords : [];
       const insertedKeys = Array.isArray(snapshot.insertedKeys) ? snapshot.insertedKeys : [];
       const createdWorkerIds = Array.isArray(snapshot.createdWorkerIds) ? snapshot.createdWorkerIds : [];
@@ -238,18 +248,10 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
         }
       }
 
-      const [updatedBatch] = await tx
-        .update(importBatches)
-        .set({
-          status: 'ROLLED_BACK',
-          rolledBackAt: new Date(),
-          rolledBackBy: actor ? actor.slice(0, 80) : null,
-        })
-        .where(eq(importBatches.id, id))
-        .returning();
+      const [updatedBatch] = await tx.select().from(importBatches).where(eq(importBatches.id, id)).limit(1);
 
       return {
-        batch: stripSnapshot(updatedBatch),
+        batch: stripSnapshot(updatedBatch ?? claimed),
         restoredCount: previousRecords.length,
         deletedRecordsCount,
         removedWorkersCount,

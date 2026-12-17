@@ -389,11 +389,10 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                   <tr>
                     <td
                       colSpan={dayMeta.length + 6}
-                      className="font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-l-4"
+                      className="font-black text-[11px] uppercase tracking-wide px-3 py-2 border-b border-l-4 text-slate-800 dark:text-slate-100"
                       style={{
                         borderLeftColor: secColor,
-                        backgroundColor: `${secColor}14`,
-                        color: secColor,
+                        backgroundColor: `${secColor}18`,
                         borderBottomColor: `${secColor}33`,
                       }}
                     >
@@ -443,6 +442,18 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                             <td
                               key={meta.day}
                               onClick={clickable ? () => onCellClick(worker.id, meta.dateKey) : undefined}
+                              onKeyDown={
+                                clickable
+                                  ? e => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onCellClick(worker.id, meta.dateKey);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              role={clickable ? 'button' : undefined}
+                              tabIndex={clickable ? 0 : undefined}
                               style={visual?.customColor ? { backgroundColor: visual.customColor, color: '#ffffff' } : undefined}
                               title={[
                                 label,
@@ -451,7 +462,7 @@ export const AttendanceGantt: React.FC<AttendanceGanttProps> = ({ canEdit = fals
                                 !redactMedical && record?.documentRef ? `Doc: ${record.documentRef}` : undefined,
                               ].filter(Boolean).join(' · ')}
                               aria-label={label}
-                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${visual?.className ?? (!visual ? meta.emptyBg : '')} ${!matchesStatusFilter ? 'opacity-20' : ''} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500' : ''}`}
+                              className={`w-9 min-w-9 h-9 text-center font-black text-[10px] border-b border-r border-slate-100 dark:border-gray-700/60 ${visual?.className ?? (!visual ? meta.emptyBg : '')} ${!matchesStatusFilter ? 'opacity-20' : ''} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-inset hover:ring-indigo-500 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500' : ''}`}
                             >
                               {visual?.shortCode ?? (daySched?.isRestDay ? <span className="text-[8px] font-semibold text-teal-600/70 dark:text-teal-300/60">lib</span> : '')}
                             </td>

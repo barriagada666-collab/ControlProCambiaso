@@ -59,7 +59,7 @@ services:
       HOST: 0.0.0.0
       DATABASE_URL: postgres://${POSTGRES_USER:-controlpro}:${POSTGRES_PASSWORD:-controlpro}@postgres:5432/${POSTGRES_DB:-controlpro}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
-      AUTH_ALLOW_DEV_LOGIN: ${AUTH_ALLOW_DEV_LOGIN:-true}
+      AUTH_ALLOW_DEV_LOGIN: ${AUTH_ALLOW_DEV_LOGIN:-false}
       AUTH_SECRET: ${AUTH_SECRET:-local-dev-secret-change-in-production-32chars}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
       AUTH_ISSUER: ${AUTH_ISSUER:-}

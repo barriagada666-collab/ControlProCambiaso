@@ -3,11 +3,11 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { SignJWT } from 'jose';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../app';
-import { loadConfig } from '../config';
-import type { AppDb } from '../db/client';
-import { runMigrations } from '../db/migrate';
-import * as schema from '../db/schema';
+import { buildApp } from '../app.js';
+import { loadConfig } from '../config.js';
+import type { AppDb } from '../db/client.js';
+import { runMigrations } from '../db/migrate.js';
+import * as schema from '../db/schema.js';
 
 export const TEST_SECRET = 'test-secret-with-enough-length-123';
 
@@ -18,7 +18,7 @@ export interface TestContext {
   reset: () => Promise<void>;
 }
 
-export const createTestContext = async (): Promise<TestContext> => {
+export const createTestContext = async (envOverrides: Record<string, string> = {}): Promise<TestContext> => {
   const client = new PGlite();
   await client.waitReady;
 
@@ -37,6 +37,7 @@ export const createTestContext = async (): Promise<TestContext> => {
     AUTH_SECRET: TEST_SECRET,
     CORS_ORIGIN: 'http://localhost:3000',
     LOG_LEVEL: 'silent',
+    ...envOverrides,
   });
   const app = await buildApp({ db: db as unknown as AppDb, config });
   await app.ready();

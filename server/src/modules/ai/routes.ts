@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AppConfig } from '../../config';
-import type { AppDb } from '../../db/client';
-import { aiIntegrations, attendanceTypes, sections, workers, type AiIntegrationRow } from '../../db/schema';
-import { requireRole } from '../../plugins/auth';
-import { badRequest, HttpError } from '../../plugins/errors';
-import { decryptSecret, encryptSecret, maskSecret } from '../../plugins/secretBox';
+import type { AppConfig } from '../../config.js';
+import type { AppDb } from '../../db/client.js';
+import { aiIntegrations, attendanceTypes, sections, workers, type AiIntegrationRow } from '../../db/schema.js';
+import { requireRole } from '../../plugins/auth.js';
+import { badRequest, HttpError } from '../../plugins/errors.js';
+import { decryptSecret, encryptSecret, maskSecret } from '../../plugins/secretBox.js';
 import {
   analyzeAttendanceTextWithSubq,
   SUBQ_DEFAULT_ENDPOINT,
@@ -14,7 +14,7 @@ import {
   SubqApiError,
   testSubqConnection,
   validateSubqEndpointUrl,
-} from './subqClient';
+} from './subqClient.js';
 
 const AI_PROVIDER = 'subq';
 
@@ -40,12 +40,18 @@ const parseAiSchema = z.object({
   timeoutMs: z.number().int().min(200).max(180_000).optional(),
 }).strict();
 
-const resolveMasterSecret = (config: AppConfig): string =>
-  config.AI_ENCRYPTION_SECRET ??
-  config.AUTH_SECRET ??
-  process.env.AI_ENCRYPTION_SECRET ??
-  process.env.AUTH_SECRET ??
-  'controlpro-local-dev-ai-secret-v1';
+const resolveMasterSecret = (config: AppConfig): string => {
+  const secret =
+    config.AI_ENCRYPTION_SECRET ??
+    config.AUTH_SECRET ??
+    process.env.AI_ENCRYPTION_SECRET ??
+    process.env.AUTH_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (config.NODE_ENV === 'production') {
+    throw badRequest('AI_ENCRYPTION_SECRET o AUTH_SECRET es obligatorio en producción para cifrar API Keys.');
+  }
+  return 'controlpro-local-dev-ai-secret-v1';
+};
 
 const toSafeView = (row?: AiIntegrationRow) => ({
   provider: row?.provider ?? AI_PROVIDER,
@@ -182,6 +188,10 @@ export const registerAiRoutes = (app: FastifyInstance, db: AppDb, config: AppCon
       targetEndpoint = validateSubqEndpointUrl(input.endpointUrl ?? row.endpointUrl, allowLocalInTest);
     } catch (err) {
       throw badRequest(err instanceof Error ? err.message : 'Endpoint SubQ inválido.');
+    }
+
+    if (!input.apiKey && input.endpointUrl && targetEndpoint !== row.endpointUrl.replace(/\/+$/, '')) {
+      throw badRequest('Por seguridad, debes ingresar explícitamente la API Key al probar un endpoint distinto al guardado.');
     }
 
     const targetModel = input.model ?? row.model ?? SUBQ_DEFAULT_MODEL;

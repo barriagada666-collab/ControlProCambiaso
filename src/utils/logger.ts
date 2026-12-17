@@ -6,12 +6,20 @@ export interface LogEntry {
   module: string;
   operation: string;
   message: string;
+  correlationId?: string;
   context?: Record<string, unknown>;
 }
 
 const MAX_LOG_ENTRIES = 100;
-const SENSITIVE_KEYS = new Set(['token', 'password', 'secret', 'authorization', 'photo', 'avatar']);
+const SENSITIVE_KEYS = new Set(['token', 'password', 'secret', 'authorization', 'photo', 'avatar', 'apikey']);
 const history: LogEntry[] = [];
+
+export const createCorrelationId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
 
 const sanitizeContext = (context?: Record<string, unknown>): Record<string, unknown> | undefined => {
   if (!context) return undefined;
@@ -35,13 +43,16 @@ export const logEvent = (
   message: string,
   context?: Record<string, unknown>
 ): void => {
+  const cleanCtx = sanitizeContext(context);
+  const correlationId = typeof cleanCtx?.requestId === 'string' ? cleanCtx.requestId : undefined;
   const entry: LogEntry = {
     timestamp: new Date().toISOString(),
     level,
     module,
     operation,
     message,
-    context: sanitizeContext(context),
+    ...(correlationId ? { correlationId } : {}),
+    context: cleanCtx,
   };
 
   history.push(entry);

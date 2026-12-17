@@ -323,6 +323,7 @@ export const scheduleExceptions = pgTable('schedule_exceptions', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   index('schedule_exceptions_date_idx').on(table.dateKey, table.sectionName),
+  index('schedule_exceptions_worker_id_idx').on(table.workerId),
   check('schedule_exceptions_scope_check', sql`${table.scope} in ('SECTION', 'WORKER')`),
   check('schedule_exceptions_work_status_check', sql`${table.workStatus} in ('WORKS', 'RESTS')`),
   check('schedule_exceptions_shift_check', sql`${table.shiftCode} IS NULL OR ${table.shiftCode} in ('A', 'B', 'C', 'D')`),
@@ -343,6 +344,15 @@ export const configurationAuditLogs = pgTable('configuration_audit_logs', {
 }, table => [
   index('config_audit_changed_at_idx').on(table.changedAt),
 ]);
+
+/** Archivo histórico de referencias heredadas al turno TOD migradas en 0004 sin permitir nuevas asignaciones. */
+export const legacyTodArchive = pgTable('legacy_tod_archive', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sourceTable: varchar('source_table', { length: 40 }).notNull(),
+  sourceId: varchar('source_id', { length: 80 }).notNull(),
+  originalShift: varchar('original_shift', { length: 30 }).notNull(),
+  archivedAt: timestamp('archived_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export type SectionRow = typeof sections.$inferSelect;
 export type AttendanceTypeRow = typeof attendanceTypes.$inferSelect;

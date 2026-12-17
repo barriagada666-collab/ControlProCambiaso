@@ -1,16 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AppDb } from '../../db/client';
+import type { AppDb } from '../../db/client.js';
 import {
   appParameters,
   appUsers,
   attendanceHistory,
   importBatches,
   type AppUserRow,
-} from '../../db/schema';
-import { ROLES, requireRole } from '../../plugins/auth';
-import { badRequest, conflict, notFound } from '../../plugins/errors';
+} from '../../db/schema.js';
+import { ROLES, requireRole } from '../../plugins/auth.js';
+import { badRequest, conflict, notFound } from '../../plugins/errors.js';
 
 const DEFAULT_SYSTEM_PARAMS = {
   minAttendanceThreshold: 0.85,
@@ -141,43 +141,47 @@ export const registerAdminRoutes = (app: FastifyInstance, db: AppDb): void => {
     const { id } = userIdParamsSchema.parse(request.params);
     const input = updateUserSchema.parse(request.body);
 
-    const [existing] = await db.select().from(appUsers).where(eq(appUsers.id, id)).limit(1);
-    if (!existing) throw notFound('Usuario no encontrado.');
+    return db.transaction(async tx => {
+      const [existing] = await tx.select().from(appUsers).where(eq(appUsers.id, id)).limit(1);
+      if (!existing) throw notFound('Usuario no encontrado.');
 
-    const removesAdmin =
-      existing.role === 'ADMIN' &&
-      existing.active &&
-      ((input.role !== undefined && input.role !== 'ADMIN') || input.active === false);
-    if (removesAdmin && (await countActiveAdmins(db)) <= 1) {
-      throw badRequest('Debe permanecer al menos un administrador activo en el sistema.');
-    }
+      const removesAdmin =
+        existing.role === 'ADMIN' &&
+        existing.active &&
+        ((input.role !== undefined && input.role !== 'ADMIN') || input.active === false);
+      if (removesAdmin && (await countActiveAdmins(tx)) <= 1) {
+        throw badRequest('Debe permanecer al menos un administrador activo en el sistema.');
+      }
 
-    const [updated] = await db
-      .update(appUsers)
-      .set({ ...input, updatedAt: new Date() })
-      .where(eq(appUsers.id, id))
-      .returning();
-    if (!updated) throw notFound('Usuario no encontrado.');
-    return serializeUser(updated);
+      const [updated] = await tx
+        .update(appUsers)
+        .set({ ...input, updatedAt: new Date() })
+        .where(eq(appUsers.id, id))
+        .returning();
+      if (!updated) throw notFound('Usuario no encontrado.');
+      return serializeUser(updated);
+    });
   });
 
   app.post('/api/users/:id/toggle', { preHandler: requireRole('ADMIN') }, async request => {
     const { id } = userIdParamsSchema.parse(request.params);
-    const [existing] = await db.select().from(appUsers).where(eq(appUsers.id, id)).limit(1);
-    if (!existing) throw notFound('Usuario no encontrado.');
+    return db.transaction(async tx => {
+      const [existing] = await tx.select().from(appUsers).where(eq(appUsers.id, id)).limit(1);
+      if (!existing) throw notFound('Usuario no encontrado.');
 
-    const nextActive = !existing.active;
-    if (existing.role === 'ADMIN' && !nextActive && (await countActiveAdmins(db)) <= 1) {
-      throw badRequest('No puedes desactivar al último administrador activo.');
-    }
+      const nextActive = !existing.active;
+      if (existing.role === 'ADMIN' && !nextActive && (await countActiveAdmins(tx)) <= 1) {
+        throw badRequest('No puedes desactivar al último administrador activo.');
+      }
 
-    const [updated] = await db
-      .update(appUsers)
-      .set({ active: nextActive, updatedAt: new Date() })
-      .where(eq(appUsers.id, id))
-      .returning();
-    if (!updated) throw notFound('Usuario no encontrado.');
-    return serializeUser(updated);
+      const [updated] = await tx
+        .update(appUsers)
+        .set({ active: nextActive, updatedAt: new Date() })
+        .where(eq(appUsers.id, id))
+        .returning();
+      if (!updated) throw notFound('Usuario no encontrado.');
+      return serializeUser(updated);
+    });
   });
 
   /** Parámetros globales (umbral asistencia, motivos frecuentes y permisos por rol). */

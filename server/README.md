@@ -1,112 +1,62 @@
-# API de ControlProCambiaso
+# API de ControlProCambiaso (`@controlpro/api` v1.0.0)
 
-Backend HTTP del sistema de asistencia: **Fastify 5 + TypeScript + Drizzle ORM + PostgreSQL**.
+Backend HTTP del sistema de control de asistencia: **Fastify 5 + TypeScript ESM (`NodeNext`) + Drizzle ORM + PostgreSQL / PGlite**.
 
 ## Requisitos
 
-- Node.js `20.19+` o `22.12+`
-- PostgreSQL 15+ (para producción). Las pruebas usan **PGlite**, un PostgreSQL real embebido, sin instalar nada.
+- Node.js `22.12+` (verificado en `v26.14.0`).
+- PostgreSQL `15+` para despliegue multiusuario en servidor, o ejecución autónoma mediante `standalone.js` con **PGlite** persistente en disco.
 
-## Instalación y ejecución
+## Instalación y scripts principales
 
-```sh
+```powershell
 cd server
-npm install
-cp .env.example .env    # ajusta DATABASE_URL y AUTH_SECRET
+npm ci
+cp .env.example .env      # Ajustar DATABASE_URL, AUTH_SECRET y AI_ENCRYPTION_SECRET
 
-npm run db:migrate     # crea las tablas
-npm run db:seed        # datos demo (opcional)
-npm run dev            # http://localhost:3001
+npm run db:migrate        # Aplica migraciones transaccionales (pg_advisory_lock)
+npm run db:seed           # Datos iniciales opcionales
+npm run dev:memory        # Arranca API en memoria con PGlite (http://127.0.0.1:3001)
+npm run check             # typecheck + vitest (39 tests) + build ESM (dist/)
+npm run standalone        # Inicia build compilado autónomo (API + web estático + PGlite)
 ```
 
 ## Variables de entorno
 
 | Variable | Descripción | Default |
 |---|---|---|
-| `PORT` | Puerto HTTP | `3001` |
-| `HOST` | Interfaz de escucha | `0.0.0.0` |
-| `DATABASE_URL` | Conexión PostgreSQL | `postgres://controlpro:controlpro@localhost:5432/controlpro` |
-| `CORS_ORIGIN` | Orígenes permitidos (separados por coma) | `http://localhost:3000` |
-| `AUTH_SECRET` | Secreto HS256 (mín. 16 chars en dev; mín. 32 en producción) | — |
-| `AUTH_ALLOW_DEV_LOGIN` | Habilita `/api/auth/dev-login` (`true`/`false`) | `true` fuera de prod |
-| `APP_TIMEZONE` | Zona horaria para cálculo de fecha actual | `America/Santiago` |
-| `AUTH_JWKS_URL` | JWKS de Keycloak (producción) | — |
-| `AUTH_ISSUER` / `AUTH_AUDIENCE` | Validación del token | — |
+| `PORT` | Puerto HTTP | `3001` (`4173` en `standalone`) |
+| `HOST` | Interfaz de escucha | `0.0.0.0` (`127.0.0.1` en `standalone`) |
+| `DATABASE_URL` | Cadena de conexión PostgreSQL | `postgres://controlpro:controlpro@localhost:5432/controlpro` |
+| `PGLITE_DATA_DIR` | Carpeta persistente PGlite en modo autónomo | `../../data/pglite` |
+| `STATIC_WEB_DIR` | Carpeta del build estático Vite servido por Fastify | `../web` en `standalone` |
+| `CORS_ORIGIN` | Orígenes permitidos separados por coma | `http://localhost:3000` |
+| `AUTH_SECRET` | Secreto JWT HS256 (mín. 32 chars en producción) | Autogenerado en `standalone` (`0o600`) |
+| `AUTH_ALLOW_DEV_LOGIN` | Habilita `/api/auth/dev-login` (`true`\|`false`) | `false` en producción Docker |
+| `AI_ENCRYPTION_SECRET` | Clave maestra AES-256-GCM para cifrar API Key IA | Autogenerado en `standalone` (`0o600`) |
+| `APP_TIMEZONE` | Zona horaria operativa | `America/Santiago` |
+| `TRUST_PROXY` | Habilita confianza de cabecera proxy (`true`\|`false`) | `false` |
 | `LOG_LEVEL` | `fatal`…`silent` | `info` |
 
-La configuración se valida con Zod al arrancar: si falta algo, el proceso falla con un mensaje claro.
+## Módulos y endpoints principales
 
-## Autenticación
+Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`. El servidor valida en base de datos (`app_users`) el estado activo y rol vigente del usuario y asigna/propaga la cabecera `X-Request-Id`.
 
-- **Desarrollo:** `POST /api/auth/dev-login` con `{ "role": "ADMIN" | "SUPERVISOR" | "VIEWER" }` devuelve un JWT.
-- **Producción:** Keycloak (u otro OIDC) emite el token; la API valida firma con `AUTH_JWKS_URL`, más `issuer`/`audience`. Los roles se leen de `realm_access.roles` o `roles`.
+- **`/health`**: estado de API y verificación real `select 1` sobre base de datos.
+- **`/api/workers`**: CRUD completo, validación estricta de RUT módulo-11 y fecha, búsqueda insensible a acentos/puntos/guiones, paginación y operaciones masivas (`bulk`).
+- **`/api/sections`**: mantenedor con color corporativo, renombrado en cascada transaccional (`workers`, `attendance_records`, `section_schedules`, `worker_assignments`, `schedule_exceptions`, audit logs) y bloqueo de eliminación cuando existen referencias activas.
+- **`/api/schedules`**: jornadas (`MANANA`, `TARDE`, `NOCHE` con soporte nocturno `crossesMidnight`), turnos rotativos (`A`, `B`, `C`, `D`, prohibiendo explícitamente `TOD`), matriz semanal por sección, asignaciones individuales, feriados chilenos y excepciones.
+- **`/api/attendance`**: registro individual/masivo con historial completo, catálogo de 10 códigos oficiales (`AS`, `AC`, `LIB`, `LIC`, `P`, `PP`, `PE`, `VAC`, `AT`, `PC`), metadata específica y redacción automática de información médica confidencial para rol `VIEWER`.
+- **`/api/imports`**: registro transaccional de lotes (`OUTLOOK_TEXT`, archivos) y rollback atómico exclusivo para `ADMIN`.
+- **`/api/ai`**: configuración cifrada de SubQ Savant 1.4 (`subq-savant-1.4`), protección anti-SSRF en `endpointUrl`, prueba de conectividad y análisis estructurado con límite por minuto.
+- **`/api/backup`**: exportación e importación transaccional de respaldos JSON (`controlpro-backup-v1`), protegiendo definiciones oficiales del catálogo.
+- **`/api/admin`**: administración de usuarios (`app_users`), permisos de menú por rol, parámetros del sistema y resumen de auditoría.
 
-Roles: `ADMIN`, `SUPERVISOR`, `VIEWER`.
+## Esquema y migraciones SQL (`drizzle/`)
 
-## Endpoints
-
-Todas las rutas `/api/*` requieren `Authorization: Bearer <token>`.
-
-| Método | Ruta | Roles | Descripción |
-|---|---|---|---|
-| GET | `/health` | público | Estado de la API y la base de datos |
-| POST | `/api/auth/dev-login` | público (no producción) | Token de desarrollo |
-| GET | `/api/workers?active=&section=&search=&page=&pageSize=` | todos | Lista paginada |
-| GET | `/api/workers/:id` | todos | Detalle |
-| POST | `/api/workers` | Admin, Supervisor | Crear (valida RUT y duplicados) |
-| POST | `/api/workers/bulk` | Admin, Supervisor | Importación masiva transaccional (hasta 2.000) |
-| PATCH | `/api/workers/bulk` | Admin, Supervisor | Actualización masiva de sección, turno o estado (hasta 500) |
-| PATCH | `/api/workers/:id` | Admin, Supervisor | Actualizar |
-| DELETE | `/api/workers/:id` | Admin | Eliminar trabajador definitivamente (cascada asistencia) |
-| POST | `/api/workers/:id/archive` | Admin, Supervisor | Archivar |
-| POST | `/api/workers/:id/restore` | Admin, Supervisor | Restaurar |
-| GET | `/api/sections` | todos | Secciones |
-| POST | `/api/sections` | Admin, Supervisor | Crear sección |
-| PATCH | `/api/sections/:id` | Admin, Supervisor | Renombrar sección (cascada en trabajadores) |
-| DELETE | `/api/sections/:id` | Admin | Eliminar si no está en uso |
-| GET | `/api/attendance?from=&to=&workerId=` | todos | Registros por rango (incluye tipo, sección, motivo y doc.) |
-| GET | `/api/attendance/history?workerId=&dateKey=&limit=` | todos | Bitácora de cambios en asistencia |
-| GET | `/api/attendance/summary?date=` | todos | KPIs del día |
-| PUT | `/api/attendance/bulk` | Admin, Supervisor | Registro masivo transaccional (hasta 5.000) |
-| DELETE | `/api/attendance/bulk` | Admin, Supervisor | Borrado masivo transaccional (hasta 2.000) |
-| PUT | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Crear/actualizar marca (registra historial) |
-| DELETE | `/api/attendance/:workerId/:dateKey` | Admin, Supervisor | Borrar marca (registra historial) |
-| GET | `/api/catalog?active=` | todos | Catálogo administrable de novedades |
-| POST | `/api/catalog` | Admin, Supervisor | Crear tipo de novedad |
-| PATCH | `/api/catalog/:id` | Admin, Supervisor | Actualizar tipo de novedad |
-| POST | `/api/catalog/:id/toggle` | Admin, Supervisor | Activar/desactivar novedad |
-| GET | `/api/imports` | todos | Auditoría e historial de lotes importados |
-| POST | `/api/imports/commit` | Admin, Supervisor | Importación transaccional con snapshot de rollback |
-| POST | `/api/imports/:id/rollback` | Admin | Revertir lote importado en transacción |
-| GET | `/api/backup/export` | Admin | Exportar respaldo completo JSON |
-| POST | `/api/backup/restore` | Admin | Restaurar respaldo JSON en transacción |
-
-Errores: `{ "error": "mensaje", "details": ... }` con códigos 400, 401, 403, 404, 409, 429 y 500.
-
-## Base de datos
-
-- Esquema: `src/db/schema.ts` (Drizzle).
-- Migraciones SQL: `drizzle/` (`0000_fixed_paibok.sql`, `0001_integrity_and_indexes.sql`, `0002_catalog_audit_outlook.sql`).
-- Se aplican con un runner transaccional e idempotente (`pg_advisory_lock`) y se registran en `_migrations`.
-
-## Pruebas
-
-```sh
-npm test
-```
-
-Pruebas de configuración e integración con PGlite (PostgreSQL real en memoria): migraciones, auth, roles, concurrencia, búsqueda, lotes, CRUD de trabajadores, duplicados, asistencia, resumen y secciones.
-
-## Estructura
-
-```
-src/
-  app.ts                Construcción de Fastify
-  index.ts              Arranque y cierre ordenado
-  config.ts             Variables de entorno validadas con Zod
-  db/                   Cliente, esquema, migraciones y seed
-  domain/               RUT, fechas y estados
-  modules/              workers, sections, attendance (rutas + repositorio)
-  plugins/              auth (JWT/Keycloak) y manejo de errores
-  test/                 Helpers y pruebas de integración
-```
+1. `0000_fixed_paibok.sql` — Tablas base de trabajadores, secciones y asistencia.
+2. `0001_integrity_and_indexes.sql` — Índices y claves foráneas iniciales.
+3. `0002_catalog_audit_outlook.sql` — Catálogo de novedades, historial de cambios e importaciones con rollback.
+4. `0003_menus_ai_sections_colors.sql` — Usuarios, permisos, parámetros, configuración IA cifrada y color por sección.
+5. `0004_schedules_shifts_holidays.sql` — Jornadas, turnos rotativos, feriados chilenos, excepciones y asignaciones.
+6. `0005_audit_integrity_security.sql` — Tabla de respaldo `legacy_tod_archive`, restricciones `CHECK` adicionales e índices funcionales y de historial/excepciones.

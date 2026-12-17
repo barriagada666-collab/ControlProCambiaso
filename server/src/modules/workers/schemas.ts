@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { getRutError } from '../../domain/rut';
-import { isValidDateKey, MIN_DATE_KEY, todayKey } from '../../domain/dates';
+import { getRutError } from '../../domain/rut.js';
+import { isValidDateKey, MIN_DATE_KEY, todayKey } from '../../domain/dates.js';
 import {
   assertNotForbiddenShift,
   ROTATING_SHIFT_CODES,
   SCHEDULE_CODE_TO_WORKER_SHIFT,
   WORK_SCHEDULE_CODES,
   WORKER_SHIFT_TO_SCHEDULE_CODE,
-} from '../../domain/scheduleEngine';
+} from '../../domain/scheduleEngine.js';
 
 const rutSchema = z.string().trim().min(8).max(20).superRefine((value, ctx) => {
   const error = getRutError(value);
@@ -128,7 +128,7 @@ export const listWorkersQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(20),
-});
+}).strict();
 
 export type CreateWorkerInput = z.infer<typeof createWorkerSchema>;
 export type UpdateWorkerInput = z.infer<typeof updateWorkerSchema>;

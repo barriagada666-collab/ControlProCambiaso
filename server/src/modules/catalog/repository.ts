@@ -1,7 +1,7 @@
 import { and, asc, eq, ne, sql, type SQL } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
-import { attendanceTypes, type AttendanceTypeRow, type NewAttendanceTypeRow } from '../../db/schema';
-import { DEFAULT_ATTENDANCE_TYPES } from '../../domain/attendance';
+import type { AppDb } from '../../db/client.js';
+import { attendanceTypes, type AttendanceTypeRow, type NewAttendanceTypeRow } from '../../db/schema.js';
+import { DEFAULT_ATTENDANCE_TYPES } from '../../domain/attendance.js';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update'>;
 

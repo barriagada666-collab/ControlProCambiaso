@@ -1,12 +1,14 @@
 import type { FastifyInstance } from 'fastify';
+import { count, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AppDb } from '../../db/client';
-import { requireRole } from '../../plugins/auth';
-import { conflict, notFound } from '../../plugins/errors';
-import { countWorkersBySection } from '../workers/repository';
+import type { AppDb } from '../../db/client.js';
+import { scheduleExceptions, workerAssignments } from '../../db/schema.js';
+import { requireRole } from '../../plugins/auth.js';
+import { conflict, notFound } from '../../plugins/errors.js';
+import { countWorkersBySection } from '../workers/repository.js';
 import {
   createSection, deleteSection, findSectionById, findSectionByName, listSections, updateSection,
-} from './repository';
+} from './repository.js';
 
 const hexColorRegex = /^#[0-9a-fA-F]{6}$/;
 const sectionBodySchema = z.object({
@@ -58,6 +60,20 @@ export const registerSectionRoutes = (app: FastifyInstance, db: AppDb): void => 
       if (!section) throw notFound('Sección no encontrada.');
       const inUse = await countWorkersBySection(tx, section.name);
       if (inUse > 0) throw conflict(`No se puede eliminar: ${inUse} trabajador(es) usan esta sección.`);
+      const [assignRef] = await tx
+        .select({ value: count() })
+        .from(workerAssignments)
+        .where(sql`lower(${workerAssignments.sectionName}) = lower(${section.name})`);
+      if (Number(assignRef?.value ?? 0) > 0) {
+        throw conflict('No se puede eliminar: existen asignaciones de turno asociadas a esta sección.');
+      }
+      const [excRef] = await tx
+        .select({ value: count() })
+        .from(scheduleExceptions)
+        .where(sql`lower(${scheduleExceptions.sectionName}) = lower(${section.name})`);
+      if (Number(excRef?.value ?? 0) > 0) {
+        throw conflict('No se puede eliminar: existen excepciones de calendario asociadas a esta sección.');
+      }
       await deleteSection(tx, id);
     });
     return reply.code(204).send();

@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SignJWT } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { authHeaders, createTestContext, TEST_SECRET, type TestContext } from './helpers';
+import { authHeaders, createTestContext, TEST_SECRET, type TestContext } from './helpers.js';
 
 let ctx: TestContext;
 
@@ -285,6 +288,9 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
 
     const noAccent = await ctx.app.inject({ method: 'GET', url: '/api/workers?search=perez', headers });
     expect(noAccent.json<{ data: { name: string }[] }>().data.map(w => w.name)).toEqual(['María José Pérez']);
+
+    const dotlessRut = await ctx.app.inject({ method: 'GET', url: '/api/workers?search=12345678', headers });
+    expect(dotlessRut.json<{ data: { name: string }[] }>().data.map(w => w.name)).toEqual(['María José Pérez']);
 
     const wildcard = await ctx.app.inject({ method: 'GET', url: '/api/workers?search=%25', headers });
     expect(wildcard.json<{ data: unknown[] }>().data).toHaveLength(0);
@@ -584,16 +590,56 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
     expect(rec.comment).toBe('Previo original');
   });
 
-  it('exporta y restaura respaldo JSON por Admin', async () => {
+  it('exporta y restaura respaldo JSON por Admin preservando campos extendidos de jornada, turno y PC', async () => {
     const adminHeaders = await authHeaders('ADMIN');
-    await createWorker({ rut: '12.345.678-5', name: 'Backup Uno', section: 'Sellado' });
+    const createdWorkerRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/workers',
+      headers: adminHeaders,
+      payload: {
+        rut: '12.345.678-5',
+        name: 'Backup Uno',
+        section: 'Extrusión',
+        hireDate: '2025-01-01',
+        shift: 'Noche',
+        scheduleCode: 'NOCHE',
+        rotatingShiftCode: 'C',
+      },
+    });
+    expect(createdWorkerRes.statusCode).toBe(201);
+    const workerId = createdWorkerRes.json<{ id: string }>().id;
+
+    const attRes = await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/attendance/${workerId}/2026-11-10`,
+      headers: adminHeaders,
+      payload: {
+        status: 'PC',
+        typeCode: 'PC',
+        compensatoryData: { agreedHours: 8, fulfillmentStatus: 'CUMPLIDO' },
+        reason: 'Acuerdo compensatorio turno noche',
+      },
+    });
+    expect(attRes.statusCode).toBe(200);
 
     const expRes = await ctx.app.inject({ method: 'GET', url: '/api/backup/export', headers: adminHeaders });
     expect(expRes.statusCode).toBe(200);
-    const backup = expRes.json<{ version: string; workers: unknown[]; catalog: unknown[] }>();
+    const backup = expRes.json<{
+      version: string;
+      workers: Array<{ rut: string; scheduleCode?: string; rotatingShiftCode?: string | null }>;
+      attendance: Array<{ workerRut: string; typeCode?: string; compensatoryData?: { fulfillmentStatus?: string } | null }>;
+      catalog: unknown[];
+    }>();
     expect(backup.version).toBe('controlpro-backup-v1');
-    expect(backup.workers.length).toBeGreaterThanOrEqual(1);
-    expect(backup.catalog.length).toBeGreaterThanOrEqual(12);
+    expect(backup.workers.find(w => w.rut === '12.345.678-5')).toMatchObject({
+      scheduleCode: 'NOCHE',
+      rotatingShiftCode: 'C',
+    });
+    expect(backup.attendance.find(a => a.workerRut === '12.345.678-5')).toMatchObject({
+      typeCode: 'PC',
+      compensatoryData: { fulfillmentStatus: 'CUMPLIDO' },
+    });
+    expect(backup.catalog.length).toBeGreaterThanOrEqual(10);
 
     const restRes = await ctx.app.inject({
       method: 'POST',
@@ -602,6 +648,61 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
       payload: backup,
     });
     expect(restRes.statusCode).toBe(200);
-    expect(restRes.json<{ restoredWorkers: number }>().restoredWorkers).toBeGreaterThanOrEqual(1);
+    expect(restRes.json<{ restoredWorkers: number; restoredAttendance: number }>().restoredWorkers).toBeGreaterThanOrEqual(1);
+    expect(restRes.json<{ restoredAttendance: number }>().restoredAttendance).toBeGreaterThanOrEqual(1);
+
+    // VIEWER no debe recibir motivos ni comentarios en licencias médicas legacy
+    await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/attendance/${workerId}/2026-11-12`,
+      headers: adminHeaders,
+      payload: { status: 'LICENSE', comment: 'Diagnóstico reservado', reason: 'Reposo médico' },
+    });
+    const viewerHeaders = await authHeaders('VIEWER');
+    const viewerAtt = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/attendance?workerId=${workerId}`,
+      headers: viewerHeaders,
+    });
+    expect(viewerAtt.statusCode).toBe(200);
+    const licRec = viewerAtt.json<Array<{ dateKey: string; comment?: string; reason?: string }>>().find(r => r.dateKey === '2026-11-12');
+    expect(licRec?.comment).toBe('[Información médica restringida]');
+    expect(licRec?.reason).toBe('[Confidencial médico]');
+  });
+
+  it('sirve frontend SPA estático con STATIC_WEB_DIR sin colisión de NotFoundHandler y protege path traversal', async () => {
+    const tempWeb = mkdtempSync(join(tmpdir(), 'cpc-spa-'));
+    mkdirSync(join(tempWeb, 'assets'), { recursive: true });
+    writeFileSync(join(tempWeb, 'index.html'), '<!doctype html><html><body>ControlPro SPA</body></html>');
+    writeFileSync(join(tempWeb, 'assets', 'app.js'), 'console.log("ok");');
+
+    const spaCtx = await createTestContext({ STATIC_WEB_DIR: tempWeb });
+    try {
+      const rootRes = await spaCtx.app.inject({ method: 'GET', url: '/' });
+      expect(rootRes.statusCode).toBe(200);
+      expect(rootRes.headers['content-type']).toContain('text/html');
+      expect(rootRes.body).toContain('ControlPro SPA');
+
+      const jsRes = await spaCtx.app.inject({ method: 'GET', url: '/assets/app.js' });
+      expect(jsRes.statusCode).toBe(200);
+      expect(jsRes.headers['content-type']).toContain('application/javascript');
+      expect(jsRes.headers['cache-control']).toContain('immutable');
+
+      const routeFallback = await spaCtx.app.inject({ method: 'GET', url: '/calendario' });
+      expect(routeFallback.statusCode).toBe(200);
+      expect(routeFallback.body).toContain('ControlPro SPA');
+
+      const traversal = await spaCtx.app.inject({ method: 'GET', url: '/../../package.json' });
+      expect(traversal.statusCode).toBe(200);
+      expect(traversal.body).toContain('ControlPro SPA');
+
+      const headers = await authHeaders('ADMIN');
+      const api404 = await spaCtx.app.inject({ method: 'GET', url: '/api/inexistente', headers });
+      expect(api404.statusCode).toBe(404);
+      expect(api404.json<{ error: string; requestId: string }>()).toMatchObject({ error: 'Ruta no encontrada' });
+    } finally {
+      await spaCtx.close();
+      rmSync(tempWeb, { recursive: true, force: true });
+    }
   });
 });

@@ -7,7 +7,7 @@ import {
   SectionShiftConfig, SubqParseResponse, SubqTestResult, SystemParameters, UserRole,
   WeeklyScheduleMatrix, Worker, WorkerAssignmentItem, WorkScheduleCode, WorkScheduleConfig,
 } from '../types/domain';
-import { logEvent } from '../utils/logger';
+import { createCorrelationId, logEvent } from '../utils/logger';
 
 export class ApiClientError extends Error {
   constructor(
@@ -83,17 +83,20 @@ const requestJson = async <T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const requestId = createCorrelationId();
 
   try {
     const response = await fetch(apiUrl(path), {
       ...init,
       signal: controller.signal,
       headers: {
+        'x-request-id': requestId,
         ...(init.body ? { 'content-type': 'application/json' } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(headers ?? {}),
       },
     });
+    const serverReqId = response.headers.get('X-Request-Id') ?? requestId;
 
     if (response.status === 204) {
       return undefined as T;
@@ -114,13 +117,13 @@ const requestJson = async <T>(
         parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
           ? (parsed as { error: string }).error
           : `Error HTTP ${response.status}`;
-      logEvent('warn', 'apiClient', path, msg, { status: response.status });
+      logEvent('warn', 'apiClient', path, msg, { status: response.status, requestId: serverReqId });
       throw new ApiClientError(response.status, msg);
     }
 
     const durationMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt) * 100) / 100;
     if (init.method && init.method !== 'GET') {
-      logEvent('info', 'apiClient', `${init.method} ${path}`, 'OK', { durationMs });
+      logEvent('info', 'apiClient', `${init.method} ${path}`, 'OK', { durationMs, requestId: serverReqId });
     }
     return parsed as T;
   } catch (error) {
@@ -128,7 +131,7 @@ const requestJson = async <T>(
     const message = error instanceof Error && error.name === 'AbortError'
       ? 'La solicitud al servidor superó el tiempo límite.'
       : 'No fue posible conectar con el servidor.';
-    logEvent('error', 'apiClient', path, message, { err: error });
+    logEvent('error', 'apiClient', path, message, { err: error, requestId });
     throw new ApiClientError(0, message);
   } finally {
     clearTimeout(timer);

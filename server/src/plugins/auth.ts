@@ -1,8 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { eq } from 'drizzle-orm';
 import { SignJWT, createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { z } from 'zod';
-import type { AppConfig } from '../config';
-import { forbidden, tooManyRequests, unauthorized } from './errors';
+import type { AppConfig } from '../config.js';
+import type { AppDb } from '../db/client.js';
+import { appUsers } from '../db/schema.js';
+import { forbidden, tooManyRequests, unauthorized } from './errors.js';
 
 export const ROLES = ['ADMIN', 'SUPERVISOR', 'VIEWER'] as const;
 export type Role = (typeof ROLES)[number];
@@ -48,7 +51,7 @@ const requestPathname = (rawUrl: string): string => {
   return qIndex === -1 ? rawUrl : rawUrl.slice(0, qIndex);
 };
 
-export const registerAuth = async (app: FastifyInstance, config: AppConfig): Promise<void> => {
+export const registerAuth = async (app: FastifyInstance, config: AppConfig, db?: AppDb): Promise<void> => {
   let key: JWTVerifyGetKey | Uint8Array | null = null;
   if (config.AUTH_JWKS_URL) {
     key = createRemoteJWKSet(new URL(config.AUTH_JWKS_URL));
@@ -72,12 +75,26 @@ export const registerAuth = async (app: FastifyInstance, config: AppConfig): Pro
     const id = typeof payload.sub === 'string' ? payload.sub : '';
     if (!id) throw unauthorized('Token sin sujeto.');
     const rawName = typeof payload.preferred_username === 'string' && payload.preferred_username.trim()
-      ? payload.preferred_username.trim()
-      : id;
+      ? payload.preferred_username.trim().slice(0, 80)
+      : id.slice(0, 80);
+    let resolvedRole = extractRole(payload as Record<string, unknown>);
+    if (db) {
+      const [dbUser] = await db
+        .select({ role: appUsers.role, active: appUsers.active })
+        .from(appUsers)
+        .where(eq(appUsers.username, rawName.toLowerCase()))
+        .limit(1);
+      if (dbUser) {
+        if (!dbUser.active) {
+          throw unauthorized('El usuario se encuentra desactivado.');
+        }
+        if (isRole(dbUser.role)) resolvedRole = dbUser.role;
+      }
+    }
     return {
       id,
-      username: rawName.slice(0, 80),
-      role: extractRole(payload as Record<string, unknown>),
+      username: rawName,
+      role: resolvedRole,
     };
   };
 
@@ -90,7 +107,10 @@ export const registerAuth = async (app: FastifyInstance, config: AppConfig): Pro
     if (!header?.startsWith('Bearer ')) throw unauthorized();
     try {
       request.user = await verifyToken(header.slice('Bearer '.length).trim());
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message === 'El usuario se encuentra desactivado.') {
+        throw err;
+      }
       throw unauthorized('Token inválido o expirado.');
     }
   });
@@ -102,7 +122,12 @@ export const registerAuth = async (app: FastifyInstance, config: AppConfig): Pro
     }
 
     const now = Date.now();
-    if (loginHits.size > 500) loginHits.clear();
+    if (loginHits.size > 500) {
+      for (const [k, v] of loginHits.entries()) {
+        if (v.resetAt <= now) loginHits.delete(k);
+      }
+      if (loginHits.size > 1000) loginHits.clear();
+    }
     const ip = request.ip || 'unknown';
     const entry = loginHits.get(ip);
     if (!entry || entry.resetAt <= now) {

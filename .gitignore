@@ -29,3 +29,8 @@ dist-ssr
 !.env.example
 server/.pglite-data/
 .pglite-data/
+.instance-secrets.json
+
+# Artefactos empaquetados y staging de compilación
+release/
+packaging/out/

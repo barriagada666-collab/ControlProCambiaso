@@ -1,7 +1,7 @@
 import { and, asc, count, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
-import { workers, type NewWorkerRow, type WorkerRow } from '../../db/schema';
-import type { ListWorkersQuery } from './schemas';
+import type { AppDb } from '../../db/client.js';
+import { workers, type NewWorkerRow, type WorkerRow } from '../../db/schema.js';
+import type { ListWorkersQuery } from './schemas.js';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
@@ -27,10 +27,14 @@ export const listWorkers = async (db: DbExecutor, query: ListWorkersQuery): Prom
   if (query.section) conditions.push(sql`lower(${workers.section}) = lower(${query.section})`);
   if (query.department) conditions.push(sql`lower(${workers.department}) = lower(${query.department})`);
   if (query.search) {
-    const term = `%${escapeLike(normalizeForSearch(query.search))}%`;
+    const normalized = normalizeForSearch(query.search);
+    const term = `%${escapeLike(normalized)}%`;
+    const compactRut = normalized.replace(/[^0-9k]/g, '');
+    const rutTerm = compactRut ? `%${escapeLike(compactRut)}%` : null;
     const searchCondition = or(
       sql`translate(lower(${workers.name}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`,
       sql`lower(${workers.rut}) LIKE ${term} ESCAPE '\\'`,
+      ...(rutTerm ? [sql`replace(replace(lower(${workers.rut}), '.', ''), '-', '') LIKE ${rutTerm} ESCAPE '\\'`] : []),
       sql`translate(lower(${workers.section}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`,
       sql`translate(lower(${workers.department}), ${ACCENTED_CHARS}, ${PLAIN_CHARS}) LIKE ${term} ESCAPE '\\'`
     );

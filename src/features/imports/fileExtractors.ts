@@ -492,9 +492,9 @@ const extractLegacyDocContent = async (
 };
 
 const extractPdfText = async (buffer: ArrayBuffer): Promise<string> => {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdfjs = await import('pdfjs-dist');
   if (typeof window !== 'undefined' && !pdfjs.GlobalWorkerOptions.workerSrc) {
-    const workerModule = await import('pdfjs-dist/legacy/build/pdf.worker.mjs?url');
+    const workerModule = await import('pdfjs-dist/build/pdf.worker.mjs?url');
     pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
   }
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer) });

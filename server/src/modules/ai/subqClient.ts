@@ -4,7 +4,7 @@ import {
   OFFICIAL_ATTENDANCE_CATALOG,
   type AttendanceStatus,
   normalizeOfficialCode,
-} from '../../domain/attendance';
+} from '../../domain/attendance.js';
 
 export const SUBQ_DEFAULT_ENDPOINT = 'https://api.subq.ai/v1';
 export const SUBQ_DEFAULT_MODEL = 'subq-savant-1.4';
@@ -217,9 +217,11 @@ const normalizeFullRecord = (
   };
 };
 
-const BLOCKED_HOSTS_REGEX = /^(169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0$|\[::)/i;
+const BLOCKED_HOSTS_REGEX =
+  /^(localhost$|127\.|169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|0x[0-9a-f]+$|^\d+$|\[?(::1|::|fe80:|fc00:|fd[0-9a-f]{2}:))/i;
+const INTERNAL_HOSTNAMES_REGEX = /^(postgres|keycloak|minio|valkey|redis|metadata(?:\.google\.internal)?)$|\.(local|internal|localhost)$/i;
 
-/** Valida que el endpoint IA use HTTPS seguro (o localhost solo en NODE_ENV=test). */
+/** Valida que el endpoint IA use HTTPS público seguro (localhost permitido solo en NODE_ENV=test). */
 export const validateSubqEndpointUrl = (rawUrl: string, allowLocalInTest: boolean): string => {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
   let parsed: URL;
@@ -229,14 +231,14 @@ export const validateSubqEndpointUrl = (rawUrl: string, allowLocalInTest: boolea
     throw new Error('URL de endpoint SubQ inválida.');
   }
   const hostname = parsed.hostname.toLowerCase();
-  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1';
   if (parsed.protocol !== 'https:') {
-    if (!(allowLocalInTest && parsed.protocol === 'http:' && isLocal)) {
+    if (!(allowLocalInTest && parsed.protocol === 'http:' && isLoopback)) {
       throw new Error('El endpoint de SubQ debe usar protocolo HTTPS.');
     }
   }
-  if (!isLocal && BLOCKED_HOSTS_REGEX.test(hostname)) {
-    throw new Error('Host no permitido para integración externa.');
+  if (!allowLocalInTest && (isLoopback || BLOCKED_HOSTS_REGEX.test(hostname) || INTERNAL_HOSTNAMES_REGEX.test(hostname) || /^\d+$/.test(hostname))) {
+    throw new Error('Host privado o interno no permitido para integración externa.');
   }
   return trimmed;
 };
@@ -302,6 +304,7 @@ export const testSubqConnection = async (options: SubqClientOptions): Promise<Su
   try {
     const modelsRes = await fetch(`${endpoint}/models`, {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${options.apiKey}`,
         Accept: 'application/json',
@@ -359,6 +362,7 @@ export const testSubqConnection = async (options: SubqClientOptions): Promise<Su
     }
     const chatRes = await fetch(`${endpoint}/chat/completions`, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${options.apiKey}`,
         'Content-Type': 'application/json',
@@ -521,6 +525,7 @@ export const analyzeAttendanceTextWithSubq = async (
   try {
     response = await fetch(`${endpoint}/chat/completions`, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${input.apiKey}`,
         'Content-Type': 'application/json',
@@ -584,10 +589,10 @@ export const analyzeAttendanceTextWithSubq = async (
     ...rawCompactRows.map(r => normalizeCompactRowToRecord(r, input.catalog)),
   ];
   const rawCodeMap = data.codeMap ?? data.m ?? {};
-  const normalizedCodeMap: Record<string, string> = {};
+  const normalizedCodeMap = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(rawCodeMap)) {
     const cleanKey = k.trim();
-    if (!cleanKey) continue;
+    if (!cleanKey || cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') continue;
     normalizedCodeMap[cleanKey] = resolveCatalogMeta(String(v), '', '', input.catalog).typeCode;
   }
 

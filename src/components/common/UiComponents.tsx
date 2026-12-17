@@ -190,18 +190,48 @@ export interface BaseModalProps {
   title?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  maxWidthClass?: string;
 }
 
-export const BaseModal = ({ isOpen, onClose, title, children, footer }: BaseModalProps) => {
+const getFocusableElements = (root: HTMLElement | null): HTMLElement[] => {
+  if (!root) return [];
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter(el => el.offsetParent !== null || root === document.activeElement);
+};
+
+const trapTabNavigation = (event: KeyboardEvent, container: HTMLElement | null) => {
+  if (event.key !== 'Tab' || !container) return;
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+};
+
+export const BaseModal = ({ isOpen, onClose, title, children, footer, maxWidthClass = 'max-w-lg' }: BaseModalProps) => {
   const dialogRef = useRef<HTMLDivElement>(null);
-  // Ref para no reinstalar el efecto en cada render por un onClose inline.
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCloseRef.current();
+      else trapTabNavigation(event, dialogRef.current);
     };
     document.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -210,6 +240,7 @@ export const BaseModal = ({ isOpen, onClose, title, children, footer }: BaseModa
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      prevFocused?.focus?.();
     };
   }, [isOpen]);
 
@@ -225,7 +256,7 @@ export const BaseModal = ({ isOpen, onClose, title, children, footer }: BaseModa
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : 'Diálogo'}
         tabIndex={-1}
-        className="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden outline-none"
+        className={`bg-white dark:bg-gray-800 rounded-3xl shadow-2xl w-full ${maxWidthClass} overflow-hidden outline-none`}
       >
         <div className="p-5 border-b border-slate-100 dark:border-gray-700 flex justify-between items-center">
           <h3 className="font-bold text-lg dark:text-white">{title}</h3>
@@ -263,16 +294,26 @@ export const ConfirmationModal = ({
   cancelText = 'Cancelar',
   isLoading = false,
 }: ConfirmationModalProps) => {
+  const alertRef = useRef<HTMLDivElement>(null);
   const onCancelRef = useRef(onCancel);
   useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
   useEffect(() => {
     if (!isOpen) return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCancelRef.current();
+      else trapTabNavigation(event, alertRef.current);
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    alertRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      prevFocused?.focus?.();
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -285,7 +326,7 @@ export const ConfirmationModal = ({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-      <div role="alertdialog" aria-modal="true" aria-label={title} className="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl max-w-sm w-full overflow-hidden animate-fadeIn">
+      <div ref={alertRef} role="alertdialog" aria-modal="true" aria-label={title} tabIndex={-1} className="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl max-w-sm w-full overflow-hidden animate-fadeIn outline-none">
         <div className="p-6 text-center">
           <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${styles.bg}`}>
             <Icon name="alert" className={`w-8 h-8 ${styles.text}`} />

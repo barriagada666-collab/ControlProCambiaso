@@ -1,6 +1,14 @@
 import { asc, eq, sql } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
-import { attendanceHistory, attendanceRecords, sections, type SectionRow } from '../../db/schema';
+import type { AppDb } from '../../db/client.js';
+import {
+  attendanceHistory,
+  attendanceRecords,
+  configurationAuditLogs,
+  scheduleExceptions,
+  sections,
+  workerAssignments,
+  type SectionRow,
+} from '../../db/schema.js';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
@@ -114,13 +122,22 @@ export const updateSection = async (
       .update(attendanceHistory)
       .set({ section: row.name })
       .where(sql`lower(${attendanceHistory.section}) = lower(${patch.previousName})`);
+    await db
+      .update(workerAssignments)
+      .set({ sectionName: row.name })
+      .where(sql`lower(${workerAssignments.sectionName}) = lower(${patch.previousName})`);
+    await db
+      .update(scheduleExceptions)
+      .set({ sectionName: row.name })
+      .where(sql`lower(${scheduleExceptions.sectionName}) = lower(${patch.previousName})`);
+    await db
+      .update(configurationAuditLogs)
+      .set({ sectionName: row.name })
+      .where(sql`lower(${configurationAuditLogs.sectionName}) = lower(${patch.previousName})`);
   }
 
   return row;
 };
-
-export const updateSectionName = async (db: DbExecutor, id: string, name: string): Promise<SectionRow | undefined> =>
-  updateSection(db, id, { name });
 
 export const deleteSection = async (db: DbExecutor, id: string): Promise<SectionRow | undefined> => {
   const [row] = await db.delete(sections).where(eq(sections.id, id)).returning();

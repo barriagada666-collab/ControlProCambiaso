@@ -3,6 +3,8 @@ import { z } from 'zod';
 const INSECURE_DEFAULT_SECRETS = new Set([
   'dev-only-secret-change-me-123456',
   'cambia-este-secreto-de-al-menos-32-caracteres',
+  'local-dev-secret-change-in-production-32chars',
+  'controlpro-local-dev-ai-secret-v1',
 ]);
 
 const EnvSchema = z.object({
@@ -13,6 +15,10 @@ const EnvSchema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   APP_TIMEZONE: z.string().min(1).default('America/Santiago'),
+  TRUST_PROXY: z.enum(['true', 'false']).optional(),
+  STATIC_WEB_DIR: z.string().min(1).optional(),
+  PGLITE_DATA_DIR: z.string().min(1).optional(),
+  STANDALONE_MODE: z.enum(['true', 'false']).optional(),
   /** Habilita explícitamente /api/auth/dev-login (por defecto solo fuera de producción). */
   AUTH_ALLOW_DEV_LOGIN: z.enum(['true', 'false']).optional(),
   /** Secreto HS256 para desarrollo/pruebas (en producción usa Keycloak + JWKS). */
@@ -37,6 +43,13 @@ const EnvSchema = z.object({
         code: 'custom',
         path: ['AUTH_SECRET'],
         message: 'En producción AUTH_SECRET debe tener al menos 32 caracteres y no usar el valor de ejemplo.',
+      });
+    }
+    if (env.AI_ENCRYPTION_SECRET && (env.AI_ENCRYPTION_SECRET.length < 32 || INSECURE_DEFAULT_SECRETS.has(env.AI_ENCRYPTION_SECRET))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_ENCRYPTION_SECRET'],
+        message: 'En producción AI_ENCRYPTION_SECRET debe tener al menos 32 caracteres y no usar un valor por defecto.',
       });
     }
   }

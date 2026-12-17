@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
+import { and, asc, count, desc, eq, isNull } from 'drizzle-orm';
+import { ensureSection } from '../sections/repository.js';
+import type { AppDb } from '../../db/client.js';
 import {
   chileanHolidays,
   configurationAuditLogs,
@@ -17,8 +18,8 @@ import {
   type SectionShiftConfigRow,
   type WorkerAssignmentRow,
   type WorkScheduleRow,
-} from '../../db/schema';
-import { generateOfficialChileanHolidays } from '../../domain/chileanHolidays';
+} from '../../db/schema.js';
+import { generateOfficialChileanHolidays } from '../../domain/chileanHolidays.js';
 import {
   DEFAULT_WORK_SCHEDULES,
   getInitialSectionSchedulePreset,
@@ -28,7 +29,7 @@ import {
   type SectionHolidayPolicy,
   type WeeklyScheduleMatrix,
   type WorkScheduleCode,
-} from '../../domain/scheduleEngine';
+} from '../../domain/scheduleEngine.js';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
@@ -312,11 +313,20 @@ export const ensureOfficialChileanHolidays = async (db: DbExecutor, years: numbe
   return synced;
 };
 
-export const getPlanningBootstrap = async (db: DbExecutor) => {
-  await ensureDefaultWorkSchedules(db);
+export const getPlanningBootstrap = async (db: DbExecutor, includeAudit = true) => {
+  const [wsCountRow] = await db.select({ value: count() }).from(workSchedules);
+  if (Number(wsCountRow?.value ?? 0) === 0) {
+    await ensureDefaultWorkSchedules(db);
+  }
   await ensureAllSectionSchedules(db);
   const currentYear = new Date().getFullYear();
-  await ensureOfficialChileanHolidays(db, [currentYear - 1, currentYear, currentYear + 1]);
+  const [holidayCountRow] = await db
+    .select({ value: count() })
+    .from(chileanHolidays)
+    .where(eq(chileanHolidays.year, currentYear));
+  if (Number(holidayCountRow?.value ?? 0) === 0) {
+    await ensureOfficialChileanHolidays(db, [currentYear - 1, currentYear, currentYear + 1]);
+  }
 
   const [wsRows, ssRows, scRows, holidayRows, exRows, assignRows, auditRows] = await Promise.all([
     db.select().from(workSchedules).orderBy(asc(workSchedules.startTime)),
@@ -325,7 +335,9 @@ export const getPlanningBootstrap = async (db: DbExecutor) => {
     db.select().from(chileanHolidays).orderBy(asc(chileanHolidays.dateKey)),
     db.select().from(scheduleExceptions).orderBy(desc(scheduleExceptions.dateKey)),
     db.select().from(workerAssignments).orderBy(desc(workerAssignments.validFrom)),
-    db.select().from(configurationAuditLogs).orderBy(desc(configurationAuditLogs.changedAt)).limit(150),
+    includeAudit
+      ? db.select().from(configurationAuditLogs).orderBy(desc(configurationAuditLogs.changedAt)).limit(150)
+      : Promise.resolve([]),
   ]);
 
   return {
@@ -358,7 +370,8 @@ export const upsertWorkerAssignmentTx = async (
   const [worker] = await tx.select().from(workers).where(eq(workers.id, params.workerId)).limit(1);
   if (!worker) return null;
 
-  const targetSection = params.sectionName?.trim() || worker.section;
+  const rawSection = params.sectionName?.trim() || worker.section;
+  const targetSection = await ensureSection(tx, rawSection);
 
   // Cerrar asignación previa abierta sin tocar registros históricos de asistencia
   const prevOpen = await tx

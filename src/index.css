@@ -2,6 +2,9 @@
 
 /* Dark mode por clase (.dark) */
 @custom-variant dark (&:where(.dark, .dark *));
+.dark {
+	color-scheme: dark;
+}
 
 @theme {
 	--color-gray-850: #1f2937;

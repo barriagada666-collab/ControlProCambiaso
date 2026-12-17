@@ -1,15 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import type { AppDb } from '../../db/client';
-import { defaultCategoryForStatus, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance';
-import { requireRole } from '../../plugins/auth';
-import { badRequest, conflict, notFound } from '../../plugins/errors';
+import type { AppDb } from '../../db/client.js';
+import { defaultCategoryForStatus, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance.js';
+import { requireRole } from '../../plugins/auth.js';
+import { badRequest, conflict, notFound } from '../../plugins/errors.js';
 import {
   createAttendanceType, findAttendanceTypeByCode, findAttendanceTypeById,
   findAttendanceTypeByName, listAttendanceTypes, updateAttendanceType,
-} from './repository';
+} from './repository.js';
 import {
   catalogIdParamsSchema, createCatalogSchema, listCatalogQuerySchema, updateCatalogSchema,
-} from './schemas';
+} from './schemas.js';
 
 const deriveCode = (name: string): string =>
   name

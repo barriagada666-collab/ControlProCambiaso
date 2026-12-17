@@ -1,37 +1,77 @@
 import type { FastifyInstance } from 'fastify';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AppDb } from '../../db/client';
-import { attendanceRecords, attendanceTypes, sections, workers } from '../../db/schema';
-import { ATTENDANCE_STATUSES } from '../../domain/attendance';
-import { isValidDateKey } from '../../domain/dates';
-import { formatRut } from '../../domain/rut';
-import { requireRole } from '../../plugins/auth';
-import { createCatalogSchema } from '../catalog/schemas';
-import { ensureSection } from '../sections/repository';
-import { upsertAttendanceBulk } from '../attendance/repository';
-import { createWorker, findByRut } from '../workers/repository';
-import { createWorkerSchema } from '../workers/schemas';
+import type { AppDb } from '../../db/client.js';
+import {
+  attendanceRecords,
+  attendanceTypes,
+  sections,
+  workers,
+} from '../../db/schema.js';
+import { ATTENDANCE_STATUSES, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance.js';
+import { isValidDateKey } from '../../domain/dates.js';
+import { formatRut, getRutError } from '../../domain/rut.js';
+import { WORK_SCHEDULE_CODES } from '../../domain/scheduleEngine.js';
+import { requireRole } from '../../plugins/auth.js';
+import { createCatalogSchema } from '../catalog/schemas.js';
+import { ensureSection } from '../sections/repository.js';
+import { upsertAttendanceBulk } from '../attendance/repository.js';
+import { createWorker, findByRut } from '../workers/repository.js';
+import { createWorkerSchema } from '../workers/schemas.js';
+
+const OFFICIAL_CODE_SET = new Set<string>(OFFICIAL_ATTENDANCE_CODES);
+const hhMmOptional = z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/).optional();
+
+const restoreAttendanceItemSchema = z.object({
+  workerRut: z.string().trim().min(7).max(20).refine(v => !getRutError(v), 'RUT inválido en asistencia.'),
+  dateKey: z.string().refine(isValidDateKey, 'Fecha inválida'),
+  status: z.enum(ATTENDANCE_STATUSES),
+  typeCode: z.string().trim().toUpperCase().max(30).optional(),
+  section: z.string().trim().max(80).optional(),
+  reason: z.string().trim().max(300).optional(),
+  comment: z.string().trim().max(500).optional(),
+  documentRef: z.string().trim().max(250).optional(),
+  scheduleCode: z.enum(WORK_SCHEDULE_CODES).optional(),
+  rotatingShiftCode: z.enum(['A', 'B', 'C', 'D']).nullable().optional(),
+  periodEndDate: z.string().refine(isValidDateKey).optional(),
+  scheduledStartTime: hhMmOptional,
+  scheduledEndTime: hhMmOptional,
+  scheduledHours: z.coerce.number().min(0).max(24).optional(),
+  workedHours: z.coerce.number().min(0).max(24).optional(),
+  actualStartTime: hhMmOptional,
+  actualEndTime: hhMmOptional,
+  lateMinutes: z.coerce.number().int().min(0).max(1440).optional(),
+  earlyExitMinutes: z.coerce.number().int().min(0).max(1440).optional(),
+  exitMode: z.enum(['EARLY_EXIT', 'TEMPORARY_EXIT']).optional(),
+  crossesMidnight: z.boolean().optional(),
+  authorizedBy: z.string().trim().max(80).optional(),
+  notifiedBy: z.string().trim().max(120).optional(),
+  notifiedAt: z.string().trim().max(40).optional(),
+  compensatoryData: z.record(z.string(), z.unknown()).optional(),
+}).strict();
 
 const restoreSchema = z.object({
-  sections: z.array(z.string().trim().min(1).max(80)).default([]),
+  version: z.string().max(40).optional(),
+  exportedAt: z.string().max(60).optional(),
+  sections: z.array(z.string().trim().min(1).max(80)).max(200).default([]),
   catalog: z.array(
     createCatalogSchema.extend({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{1,30}$/) })
-  ).default([]),
-  workers: z.array(createWorkerSchema).default([]),
-  attendance: z.array(
-    z.object({
-      workerRut: z.string().trim().min(7).max(20),
-      dateKey: z.string().refine(isValidDateKey, 'Fecha inválida'),
-      status: z.enum(ATTENDANCE_STATUSES),
-      typeCode: z.string().trim().toUpperCase().max(30).optional(),
-      section: z.string().trim().max(80).optional(),
-      reason: z.string().trim().max(300).optional(),
-      comment: z.string().trim().max(500).optional(),
-      documentRef: z.string().trim().max(250).optional(),
-    })
-  ).default([]),
-});
+  ).max(200).default([]),
+  workers: z.array(createWorkerSchema).max(5000).default([]),
+  attendance: z.array(restoreAttendanceItemSchema).max(50000).default([]),
+}).strict();
+
+const safeParseComp = (raw?: string | null): Record<string, unknown> | undefined => {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.get('/api/backup/export', { preHandler: requireRole('ADMIN') }, async () => {
@@ -52,6 +92,11 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
         name: c.name,
         shortCode: c.shortCode,
         baseStatus: c.baseStatus,
+        category: c.category,
+        statisticalTreatment: c.statisticalTreatment,
+        allowsPeriod: c.allowsPeriod,
+        requiresAuthorization: c.requiresAuthorization,
+        requiresSchedule: c.requiresSchedule,
         color: c.color,
         requiresReason: c.requiresReason,
         requiresDocument: c.requiresDocument,
@@ -80,6 +125,23 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
         reason: a.reason ?? undefined,
         comment: a.comment ?? undefined,
         documentRef: a.documentRef ?? undefined,
+        scheduleCode: a.scheduleCode ?? undefined,
+        rotatingShiftCode: (a.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? undefined,
+        periodEndDate: a.periodEndDate ? String(a.periodEndDate).slice(0, 10) : undefined,
+        scheduledStartTime: a.scheduledStartTime ?? undefined,
+        scheduledEndTime: a.scheduledEndTime ?? undefined,
+        scheduledHours: a.scheduledMinutes != null ? Math.round((a.scheduledMinutes / 60) * 100) / 100 : undefined,
+        workedHours: a.workedMinutes != null ? Math.round((a.workedMinutes / 60) * 100) / 100 : undefined,
+        actualStartTime: a.actualStartTime ?? undefined,
+        actualEndTime: a.actualEndTime ?? undefined,
+        lateMinutes: a.lateMinutes ?? undefined,
+        earlyExitMinutes: a.earlyExitMinutes ?? undefined,
+        exitMode: a.exitMode ?? undefined,
+        crossesMidnight: a.crossesMidnight || undefined,
+        authorizedBy: a.authorizedBy ?? undefined,
+        notifiedBy: a.notifiedBy ?? undefined,
+        notifiedAt: a.notifiedAt ?? undefined,
+        compensatoryData: safeParseComp(a.compensatoryData),
       })).filter(a => a.workerRut),
     };
   });
@@ -93,16 +155,28 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
         await ensureSection(tx, name);
       }
 
+      let restoredCatalog = 0;
       for (const item of input.catalog) {
+        // Proteger definiciones oficiales centrales de ser degradadas durante restauración.
+        if (OFFICIAL_CODE_SET.has(item.code.toUpperCase())) continue;
         await tx
           .insert(attendanceTypes)
-          .values({ ...item, isSystem: false })
+          .values({
+            ...item,
+            shortCode: item.shortCode.toUpperCase(),
+            isSystem: false,
+          })
           .onConflictDoUpdate({
             target: attendanceTypes.code,
             set: {
               name: item.name,
               shortCode: item.shortCode.toUpperCase(),
               baseStatus: item.baseStatus,
+              category: item.category ?? 'Otro',
+              statisticalTreatment: item.statisticalTreatment ?? 'ASISTENCIA_NORMAL',
+              allowsPeriod: item.allowsPeriod,
+              requiresAuthorization: item.requiresAuthorization,
+              requiresSchedule: item.requiresSchedule,
               color: item.color,
               requiresReason: item.requiresReason,
               requiresDocument: item.requiresDocument,
@@ -112,6 +186,7 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
               updatedAt: new Date(),
             },
           });
+        restoredCatalog++;
       }
 
       const rutToId = new Map<string, string>();
@@ -130,6 +205,8 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
               jobTitle: w.jobTitle,
               hireDate: w.hireDate,
               shift: w.shift,
+              scheduleCode: w.scheduleCode ?? existing.scheduleCode,
+              rotatingShiftCode: w.rotatingShiftCode !== undefined ? w.rotatingShiftCode : existing.rotatingShiftCode,
               active: w.active,
               updatedAt: new Date(),
             })
@@ -143,6 +220,7 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
       }
 
       const toUpsert = [];
+      let skippedAttendance = 0;
       for (const a of input.attendance) {
         const rut = formatRut(a.workerRut);
         let workerId = rutToId.get(rut);
@@ -163,9 +241,28 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
             reason: a.reason,
             comment: a.comment,
             documentRef: a.documentRef,
+            scheduleCode: a.scheduleCode,
+            rotatingShiftCode: a.rotatingShiftCode,
+            periodEndDate: a.periodEndDate,
+            scheduledStartTime: a.scheduledStartTime,
+            scheduledEndTime: a.scheduledEndTime,
+            scheduledHours: a.scheduledHours,
+            workedHours: a.workedHours,
+            actualStartTime: a.actualStartTime,
+            actualEndTime: a.actualEndTime,
+            lateMinutes: a.lateMinutes,
+            earlyExitMinutes: a.earlyExitMinutes,
+            exitMode: a.exitMode,
+            crossesMidnight: a.crossesMidnight,
+            authorizedBy: a.authorizedBy,
+            notifiedBy: a.notifiedBy,
+            notifiedAt: a.notifiedAt,
+            compensatoryData: a.compensatoryData,
             updatedBy: actor,
-            source: 'MANUAL',
+            source: 'MANUAL' as const,
           });
+        } else {
+          skippedAttendance++;
         }
       }
 
@@ -173,7 +270,8 @@ export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
       return {
         restoredWorkers,
         restoredAttendance: restoredAttendance.length,
-        restoredCatalog: input.catalog.length,
+        skippedAttendance,
+        restoredCatalog,
       };
     });
   });

@@ -634,8 +634,13 @@ export const ImportsView = () => {
       showToast('El archivo supera los 5 MB.', 'error');
       return;
     }
-    const buffer = await readAsArrayBuffer(file);
-    await processBuffer(file.name, buffer);
+    try {
+      const buffer = await readAsArrayBuffer(file);
+      await processBuffer(file.name, buffer);
+    } catch (error) {
+      logEvent('warn', 'ImportsView', 'processFile', 'Error leyendo bytes del archivo', { err: error });
+      showToast(error instanceof Error ? error.message : 'No se pudo leer el archivo desde disco.', 'error');
+    }
   }, [processBuffer, showToast]);
 
   const handleSheetChange = (idx: number) => {
@@ -950,7 +955,7 @@ export const ImportsView = () => {
 
   if (step === 'ai_preview' && aiSession) {
     return (
-      <div className="max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-140px)] flex flex-col">
+      <div className="max-w-7xl mx-auto animate-fadeIn min-h-[520px] lg:h-[calc(100vh-140px)] flex flex-col">
         {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
         <BaseModal
@@ -1306,7 +1311,7 @@ export const ImportsView = () => {
   const pagedDisplayedRows = displayedRows.slice((safeTabularPage - 1) * tabularPageSize, safeTabularPage * tabularPageSize);
 
   return (
-    <div className="max-w-7xl mx-auto animate-fadeIn h-[calc(100vh-140px)] flex flex-col">
+    <div className="max-w-7xl mx-auto animate-fadeIn min-h-[520px] lg:h-[calc(100vh-140px)] flex flex-col">
       {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       <datalist id="import-sections-list">

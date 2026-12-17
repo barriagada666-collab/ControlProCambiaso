@@ -50,6 +50,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {allowedRoutes.map(route => (
           <button
             key={route.path}
+            type="button"
+            title={!isOpen ? route.label : undefined}
+            aria-label={route.label}
             onClick={() => setView(route.path)}
             aria-current={currentView === route.path ? 'page' : undefined}
             className={`w-full flex items-center gap-4 px-3 py-3 rounded-xl font-bold transition-all ${currentView === route.path ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/30' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-gray-800 hover:text-indigo-600 dark:hover:text-indigo-300'}`}
@@ -71,6 +74,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         )}
         <button
+          type="button"
+          title={!isOpen ? 'Salir' : undefined}
+          aria-label="Cerrar sesión"
           onClick={onLogout}
           className="w-full flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 transition-colors font-bold text-sm text-slate-600 dark:text-gray-400 justify-center"
         >

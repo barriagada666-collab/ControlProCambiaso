@@ -1,3 +1,5 @@
+import { logEvent } from './logger';
+
 /**
  * Acceso seguro a almacenamiento local.
  * - Nunca lanza: modo privado, cuota llena o JSON corrupto devuelven el fallback.
@@ -18,11 +20,6 @@ const getLocalStorage = (): KeyValueStorage | null => {
     return null;
   }
 };
-
-export interface StorageResult<T> {
-  value: T;
-  recovered: boolean;
-}
 
 export const readJson = <T>(
   key: string,
@@ -52,7 +49,7 @@ export const writeJson = (
     storage.setItem(key, JSON.stringify(value));
     return true;
   } catch (error) {
-    console.error(`No se pudo guardar "${key}" en localStorage`, error);
+    logEvent('warn', 'storage', 'writeJson', `No se pudo guardar "${key}" en localStorage`, { err: error });
     return false;
   }
 };
@@ -80,7 +77,7 @@ export const writeString = (
     storage.setItem(key, value);
     return true;
   } catch (error) {
-    console.error(`No se pudo guardar "${key}" en localStorage`, error);
+    logEvent('warn', 'storage', 'writeString', `No se pudo guardar "${key}" en localStorage`, { err: error });
     return false;
   }
 };

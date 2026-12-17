@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ATTENDANCE_STATUSES } from '../../domain/attendance';
+import { ATTENDANCE_STATUSES } from '../../domain/attendance.js';
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 const CODE_PATTERN = /^[A-Z0-9_]{1,30}$/;
@@ -10,7 +10,7 @@ export const catalogIdParamsSchema = z.object({
 
 export const listCatalogQuerySchema = z.object({
   active: z.enum(['true', 'false']).optional(),
-});
+}).strict();
 
 export const createCatalogSchema = z.object({
   code: z.string().trim().toUpperCase().regex(CODE_PATTERN, 'Código inválido (usa letras mayúsculas, números o _).').optional(),

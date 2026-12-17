@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { ATTENDANCE_STATUSES } from '../../domain/attendance';
-import { isValidDateKey } from '../../domain/dates';
-import { createWorkerSchema } from '../workers/schemas';
+import { ATTENDANCE_STATUSES } from '../../domain/attendance.js';
+import { isValidDateKey } from '../../domain/dates.js';
+import { createWorkerSchema } from '../workers/schemas.js';
 
 const dateKeySchema = z.string().refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).');
 const typeCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_/]{1,30}$/, 'Código de novedad inválido.');

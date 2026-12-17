@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG, STATUS_CONFIG } from '../../config/appConfig';
@@ -131,9 +131,14 @@ export const AttendanceCalendar = () => {
   const [modalExceptionAuthAck, setModalExceptionAuthAck] = useState(false);
   const [cellHistory, setCellHistory] = useState<AttendanceHistoryEntry[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const historyReqIdRef = useRef(0);
   const [comment, setComment] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [rollCallDate, rollCallSection, rollCallShift, rollCallRotShift, rollCallSearch, view]);
 
   const activeWorkers = useMemo(() => workers.filter(w => w.active), [workers]);
   const visibleWorkers = useMemo(() => {
@@ -273,10 +278,18 @@ export const AttendanceCalendar = () => {
     setValidationError(null);
     setIsModalOpen(true);
 
+    const reqId = ++historyReqIdRef.current;
     setIsLoadingHistory(true);
     void loadAttendanceHistory({ workerId: targetWorker.id, dateKey, limit: 25 })
-      .then(entries => setCellHistory(entries))
-      .finally(() => setIsLoadingHistory(false));
+      .then(entries => {
+        if (historyReqIdRef.current === reqId) setCellHistory(entries);
+      })
+      .catch(() => {
+        if (historyReqIdRef.current === reqId) setCellHistory([]);
+      })
+      .finally(() => {
+        if (historyReqIdRef.current === reqId) setIsLoadingHistory(false);
+      });
   };
 
   const executeSave = async (status: AttendanceStatus | null, text: string) => {
@@ -490,7 +503,7 @@ export const AttendanceCalendar = () => {
   const currentRecord = modalWorker && selectedDate ? attendance[modalWorker.id]?.[selectedDate] : undefined;
 
   return (
-    <div className="flex flex-col gap-4 h-[calc(100vh-140px)] relative animate-fadeIn">
+    <div className="flex flex-col gap-4 min-h-[520px] lg:h-[calc(100vh-140px)] relative animate-fadeIn">
       {toast && <div className="fixed bottom-6 right-6 z-50 pointer-events-none"><div className="pointer-events-auto"><Toast message={toast.message} type={toast.type} onClose={hideToast} /></div></div>}
 
       {pendingConfirmation && (
@@ -1076,17 +1089,17 @@ export const AttendanceCalendar = () => {
                 <div className="p-3 rounded-xl bg-teal-50/60 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800 space-y-2 text-xs">
                   <div className="font-bold text-teal-800 dark:text-teal-200">Detalle PP (Presente con retiro anticipado / salida con permiso)</div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Entrada</span><input type="time" value={modalActualStart} onChange={e => setModalActualStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Salida real</span><input type="time" value={modalActualEnd} onChange={e => setModalActualEnd(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Término prog.</span><input type="time" value={modalScheduledEnd} onChange={e => setModalScheduledEnd(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Modalidad</span>
-                      <select value={modalExitMode} onChange={e => setModalExitMode(e.target.value as 'EARLY_EXIT' | 'TEMPORARY_EXIT')} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900 font-bold">
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Entrada</span><input type="time" value={modalActualStart} onChange={e => setModalActualStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Salida real</span><input type="time" value={modalActualEnd} onChange={e => setModalActualEnd(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Término prog.</span><input type="time" value={modalScheduledEnd} onChange={e => setModalScheduledEnd(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Modalidad</span>
+                      <select value={modalExitMode} onChange={e => setModalExitMode(e.target.value as 'EARLY_EXIT' | 'TEMPORARY_EXIT')} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-bold">
                         <option value="EARLY_EXIT">Retiro anticipado</option>
                         <option value="TEMPORARY_EXIT">Salida temporal c/regreso</option>
                       </select>
                     </label>
                   </div>
-                  <input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} placeholder="Autorizado por..." className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" />
+                  <input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} placeholder="Autorizado por..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" />
                 </div>
               )}
 
@@ -1096,24 +1109,24 @@ export const AttendanceCalendar = () => {
                     Detalle AT (Atrasado){modalScheduledStart && modalActualStart ? ` · Atraso calculado: ${diffMinutesClock(modalScheduledStart, modalActualStart) ?? 0} min` : ''}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Entrada programada</span><input type="time" value={modalScheduledStart} onChange={e => setModalScheduledStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Entrada real</span><input type="time" value={modalActualStart} onChange={e => setModalActualStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Autorizado por (opc.)</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Entrada programada</span><input type="time" value={modalScheduledStart} onChange={e => setModalScheduledStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Entrada real</span><input type="time" value={modalActualStart} onChange={e => setModalActualStart(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Autorizado por (opc.)</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
                   </div>
                 </div>
               )}
 
               {modalTypeCode === 'AC' && (
                 <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <label className="block"><span className="text-[10px] font-bold text-slate-500">Quién informó el aviso</span><input type="text" value={modalNotifiedBy} onChange={e => setModalNotifiedBy(e.target.value)} placeholder="Ej: Trabajador vía llamada/WhatsApp" className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                  <label className="block"><span className="text-[10px] font-bold text-slate-500">Fecha / hora del aviso</span><input type="text" value={modalNotifiedAt} onChange={e => setModalNotifiedAt(e.target.value)} placeholder="Ej: 07:10 hrs" className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
+                  <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Quién informó el aviso</span><input type="text" value={modalNotifiedBy} onChange={e => setModalNotifiedBy(e.target.value)} placeholder="Ej: Trabajador vía llamada/WhatsApp" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                  <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Fecha / hora del aviso</span><input type="text" value={modalNotifiedAt} onChange={e => setModalNotifiedAt(e.target.value)} placeholder="Ej: 07:10 hrs" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
                 </div>
               )}
 
               {['LIC', 'VAC', 'PE'].includes(modalTypeCode) && (
                 <div className="p-3 rounded-xl bg-purple-50/60 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <label className="block"><span className="text-[10px] font-bold text-slate-500">Fecha término período ({modalTypeCode})</span><input type="date" min={selectedDate ?? undefined} value={modalPeriodEndDate} onChange={e => setModalPeriodEndDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                  <label className="block"><span className="text-[10px] font-bold text-slate-500">Responsable autorización</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} placeholder="Jefatura / RRHH" className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
+                  <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Fecha término período ({modalTypeCode})</span><input type="date" min={selectedDate ?? undefined} value={modalPeriodEndDate} onChange={e => setModalPeriodEndDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                  <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Responsable autorización</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} placeholder="Jefatura / RRHH" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
                   {modalTypeCode === 'LIC' && <p className="sm:col-span-2 text-[11px] text-pink-700 dark:text-pink-300 font-semibold">Licencia médica confidencial: restringida al rol autorizado; L/C y L se normalizan a LIC.</p>}
                 </div>
               )}
@@ -1122,21 +1135,21 @@ export const AttendanceCalendar = () => {
                 <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 space-y-2 text-xs">
                   <div className="font-bold text-indigo-800 dark:text-indigo-200">Acuerdo de Pacto Compensatorio (PC — nunca se auto-convierte en LIB ni inasistencia)</div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Fecha acuerdo</span><input type="date" value={modalPcAgreementDate} onChange={e => setModalPcAgreementDate(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Fecha compensación</span><input type="date" value={modalPcCompensationDate} onChange={e => setModalPcCompensationDate(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Horas pactadas</span><input type="number" step="0.5" min="0" value={modalPcAgreedHours} onChange={e => setModalPcAgreedHours(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Período relacionado</span><input type="text" value={modalPcCompensablePeriod} onChange={e => setModalPcCompensablePeriod(e.target.value)} placeholder="Ej: Nov 2026" className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Estado cumplimiento</span>
-                      <select value={modalPcStatus} onChange={e => setModalPcStatus(e.target.value as 'PENDIENTE' | 'PARCIAL' | 'CUMPLIDO' | 'ANULADO')} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900 font-bold">
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Fecha acuerdo</span><input type="date" value={modalPcAgreementDate} onChange={e => setModalPcAgreementDate(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Fecha compensación</span><input type="date" value={modalPcCompensationDate} onChange={e => setModalPcCompensationDate(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Horas pactadas</span><input type="number" step="0.5" min="0" value={modalPcAgreedHours} onChange={e => setModalPcAgreedHours(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Período relacionado</span><input type="text" value={modalPcCompensablePeriod} onChange={e => setModalPcCompensablePeriod(e.target.value)} placeholder="Ej: Nov 2026" className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Estado cumplimiento</span>
+                      <select value={modalPcStatus} onChange={e => setModalPcStatus(e.target.value as 'PENDIENTE' | 'PARCIAL' | 'CUMPLIDO' | 'ANULADO')} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-bold">
                         <option value="PENDIENTE">Pendiente</option>
                         <option value="PARCIAL">Parcial</option>
                         <option value="CUMPLIDO">Cumplido</option>
                         <option value="ANULADO">Anulado</option>
                       </select>
                     </label>
-                    <label className="block"><span className="text-[10px] font-bold text-slate-500">Autorizó</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-gray-900" /></label>
+                    <label className="block"><span className="text-[10px] font-bold text-slate-500 dark:text-gray-400">Autorizó</span><input type="text" value={modalAuthorizedBy} onChange={e => setModalAuthorizedBy(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" /></label>
                   </div>
-                  <input type="text" value={modalPcConditions} onChange={e => setModalPcConditions(e.target.value)} placeholder="Condiciones del acuerdo compensatorio (Art. 32 / Ley laboral)..." className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-gray-900" />
+                  <input type="text" value={modalPcConditions} onChange={e => setModalPcConditions(e.target.value)} placeholder="Condiciones del acuerdo compensatorio (Art. 32 / Ley laboral)..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white" />
                 </div>
               )}
 

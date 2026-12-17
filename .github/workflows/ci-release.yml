@@ -1,0 +1,123 @@
+name: CI & Release — ControlPro Cambiaso
+
+on:
+  push:
+    branches: [main, audit/integral]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión para empaquetado (por ej. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  verify-ubuntu:
+    name: Verificación TypeScript, Tests y Build (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Instalar dependencias (raíz y servidor)
+        run: |
+          npm ci
+          npm --prefix server ci
+
+      - name: Auditoría de dependencias de producción
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm --prefix server audit --omit=dev --audit-level=high
+
+      - name: Verificación completa servidor (typecheck, test, build)
+        run: npm --prefix server run check
+
+      - name: Verificación completa frontend (typecheck, test, build)
+        run: npm run check
+
+  package-windows:
+    name: Empaquetado Zero Dependencies y Pruebas Limpias (Windows x64)
+    needs: verify-ubuntu
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Configurar npm shell pwsh e instalar dependencias
+        shell: pwsh
+        run: |
+          $env:npm_config_script_shell = "pwsh"
+          npm ci
+          Push-Location server; npm ci; Pop-Location
+
+      - name: Ejecutar checks completos antes de empaquetar
+        shell: pwsh
+        run: |
+          $env:npm_config_script_shell = "pwsh"
+          Push-Location server; npm run check; $c1 = $LASTEXITCODE; Pop-Location
+          if ($c1 -ne 0) { exit $c1 }
+          npm run check
+
+      - name: Resolver versión de release
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            "${{ github.ref_name }}".TrimStart('v')
+          } elseif ("${{ github.event.inputs.version }}") {
+            "${{ github.event.inputs.version }}"
+          } else {
+            "1.0.0"
+          }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Construir paquetes DEBUG, PORTABLE y SETUP
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version "${{ steps.meta.outputs.version }}" -SkipBuild
+
+      - name: Validar paquetes en entorno aislado limpio
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-packages.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Subir artefactos de compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: ControlProCambiaso-v${{ steps.meta.outputs.version }}
+          path: |
+            release/v${{ steps.meta.outputs.version }}/ControlProCambiaso_*
+            release/v${{ steps.meta.outputs.version }}/checksums_sha256.txt
+
+      - name: Publicar GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: RELEASE_NOTES.md
+          files: |
+            release/v${{ steps.meta.outputs.version }}/ControlProCambiaso_*
+            release/v${{ steps.meta.outputs.version }}/checksums_sha256.txt

@@ -170,7 +170,7 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
     setConfirmSave(false);
     setSaving(true);
     try {
-      const ok = await saveSectionSchedule(selectedSection, {
+      const res = await saveSectionSchedule(selectedSection, {
         weeklyMatrix: matrix,
         holidayPolicy,
         validFrom: validFrom || null,
@@ -179,8 +179,9 @@ export const SectionScheduleMatrixTab: React.FC<NotifyProps> = ({ showToast }) =
         notes: notes.trim() || undefined,
         reason: changeReason.trim() || undefined,
       });
-      if (ok) {
-        showToast(`Programación de ${selectedSection} guardada correctamente`, 'success');
+      if (res.ok) {
+        const warnNote = res.warnings.length > 0 ? ` (${res.warnings.join(' · ')})` : '';
+        showToast(`Programación de ${selectedSection} guardada${warnNote}`, 'success');
         setChangeReason('');
       } else {
         showToast('No se pudo guardar la programación de la sección.', 'error');
@@ -889,8 +890,12 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const added = await syncChileanHolidays(year);
-      showToast(`Feriados ${year} sincronizados (${added} nuevos registros añadidos).`, 'success');
+      const holidays = await syncChileanHolidays(year);
+      if (holidays) {
+        showToast(`Feriados ${year} sincronizados (${holidays.length} feriados cargados).`, 'success');
+      } else {
+        showToast(`No se pudieron sincronizar los feriados de ${year}.`, 'error');
+      }
     } finally {
       setSyncing(false);
     }

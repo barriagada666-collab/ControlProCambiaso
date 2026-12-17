@@ -1,15 +1,15 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
-import type { AppDb } from '../../db/client';
+import type { AppDb } from '../../db/client.js';
 import {
   attendanceHistory, attendanceRecords, attendanceTypes, workers,
   type AttendanceHistoryRow, type AttendanceRow,
-} from '../../db/schema';
+} from '../../db/schema.js';
 import {
   ATTENDANCE_STATUSES,
   fallbackCodeFromStatus,
   normalizeOfficialCode,
   type AttendanceStatus,
-} from '../../domain/attendance';
+} from '../../domain/attendance.js';
 
 type DbExecutor = Pick<AppDb, 'select' | 'insert' | 'delete'>;
 

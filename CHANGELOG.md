@@ -1,0 +1,37 @@
+# Changelog — ControlPro Cambiaso
+
+Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
+
+## [1.0.0] — 2026-12-17
+
+### Seguridad y Control de Acceso
+- Validación activa de usuarios y sincronización de degradación de rol contra `app_users` en la verificación JWT (`server/src/plugins/auth.ts`), además de expiración limpia de contadores de intentos fallidos (`loginHits`).
+- Bloqueo SSRF reforzado en el cliente de SubQ (`server/src/modules/ai/subqClient.ts`), rechazando rangos loopback, CGNAT `100.64/10`, ULA IPv6, link-local, hostnames numéricos/internos y deshabilitando redirecciones automáticas (`redirect: 'manual'`).
+- Protección de secreto IA en producción (prohíbe secreto de desarrollo fijo), validación contra cambio de `endpointUrl` al probar claves almacenadas y guardas contra polución de prototipo (`__proto__`) en mapeo de respuestas IA.
+- Redacción consistente de información médica confidencial para el rol `VIEWER`, incluyendo registros legacy `LICENSE` tanto en consultas de asistencia como en el historial.
+- Acceso restringido de `GET /api/imports` a roles `ADMIN` y `SUPERVISOR`; ocultamiento de `auditLogs` de planificación para rol `VIEWER`; restricción exclusiva a `ADMIN` para eliminar feriados irrenunciables.
+- Redacción automática de `res.headers["set-cookie"]` y `req.body.apiKey` en logs del servidor; `trustProxy` deshabilitado por defecto salvo `TRUST_PROXY=true`; `AUTH_ALLOW_DEV_LOGIN=${AUTH_ALLOW_DEV_LOGIN:-false}` en `docker-compose.yml`.
+
+### Integridad de Base de Datos y Lógica de Negocio
+- Migración `server/drizzle/0005_audit_integrity_security.sql`: integra formalmente `legacy_tod_archive` al esquema Drizzle, incorpora restricciones `CHECK` e índices faltantes (`schedule_exceptions_worker_id_idx`, `attendance_history_date_changed_idx`, índices funcionales `lower(section)` y `lower(department)`).
+- Lock distribuido `pg_advisory_lock` y transacción compartidos sobre un único `PoolClient` en `server/src/db/migrate-cli.ts`.
+- Unificación de `setNotFoundHandler` en `server/src/app.ts` (eliminando colisión al habilitar `STATIC_WEB_DIR` para ejecución autónoma).
+- Cascada transaccional completa al renombrar secciones (`workers`, `attendance_records`, `section_schedules`, `worker_assignments`, `schedule_exceptions`, `configuration_audit_logs`) y validación referencial antes de eliminar secciones.
+- Bloqueo atómico `UPDATE ... WHERE status='APPLIED' RETURNING *` en rollback de importaciones y transacciones de protección de último administrador activo en `server/src/modules/admin/routes.ts`.
+- Búsqueda de trabajadores en backend compatible con RUT ingresado con o sin puntos/guiones (`workers/repository.ts`).
+- Cierre ordenado de `standalone.ts` y `PGlite` mediante señal `SHUTDOWN` / `STDIN_EOF` desde el lanzador Windows para garantizar persistencia completa de transacciones en disco.
+- Preservación íntegra de campos extendidos (`scheduleCode`, `rotatingShiftCode`, `typeCode`, metadata `PP`/`AT`/`AC`/`PC`) en `GET /api/backup/export` y `POST /api/backup/restore`.
+
+### Arquitectura, Rendimiento y Calidad
+- Compilación nativa backend a JavaScript ESM (`server/tsconfig.build.json`, `tsc -p tsconfig.build.json`), ejecución multi-stage en `server/Dockerfile`, y eliminación de `@electric-sql/pglite` desde `devDependencies` hacia `dependencies` para soportar modo autónomo sin dependencias externas.
+- Optimización de bundle frontend mediante división de módulos en `vite.config.ts` (`react-vendor`, `spreadsheet-vendor`, `pdf-vendor`) e importación dinámica tipada de `pdfjs-dist`, logrando construcción en ~1.4–1.6s sin fragmentos propios superiores a 500 kB y cero advertencias de Vite.
+- Eliminación de archivo huérfano `cambiaso-logo-light.jpg`, código muerto (`getEffectiveWorkDaysInMonth`, `StorageResult`, `removeSection`, `resetSections`, `updateSectionName`), y configuración estricta en `tsconfig.json`.
+- Trazabilidad de extremo a extremo con `X-Request-Id` entre `apiClient.ts` y Fastify + captura global de errores no controlados (`window` `error` / `unhandledrejection`).
+
+### Experiencia de Usuario (UX/UI) y Accesibilidad
+- Prevención de condiciones de carrera al cerrar sesión (`sessionEpochRef` en `AppContext.tsx`) y al cambiar de trabajador en historial diario (`historyReqIdRef` en `AttendanceCalendar.tsx`).
+- Reseteo automático de selecciones masivas obsoletas al cambiar filtros o pestañas en `WorkersHubView.tsx` y `AttendanceCalendar.tsx`.
+- Accesibilidad de teclado (`role="button"`, `tabIndex`, `Enter`/`Space`), foco encapsulado en modales con restauración de foco al cerrar (`BaseModal` y `ConfirmationModal`), atributos `aria-label` / `htmlFor` y mejoras de contraste en modo oscuro (`Gantt`, `Dashboard`, `ReportsView`, `WorkersHubView`, `AdminView`, `ImportsView`, `OutlookAiPreview`).
+
+### Empaquetado y CI/CD
+- Creación de suite nativa Windows Zero Dependencies (`ControlProLauncher.cs`, `ControlProSetup.cs`, `ControlProUninstall.cs`), scripts `scripts/package-release.ps1` y `scripts/verify-packages.ps1`, artefactos `DEBUG`, `PORTABLE_ZERO_DEPENDENCIES`, `SETUP_ZERO_DEPENDENCIES.exe`, `checksums_sha256.txt` y pipeline `.github/workflows/ci-release.yml`.

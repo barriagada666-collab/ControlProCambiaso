@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   BaseModal,
@@ -104,6 +104,10 @@ export const WorkersHubView: React.FC = () => {
   const [isBulkBusy, setIsBulkBusy] = useState(false);
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [search, sectionFilter, shiftFilter, rotShiftFilter, statusFilter, tab]);
 
   const scheduleMetaByCode = useMemo(() => {
     const list = planning.workSchedules.length > 0 ? planning.workSchedules : DEFAULT_WORK_SCHEDULES;
@@ -456,6 +460,8 @@ export const WorkersHubView: React.FC = () => {
                     type="button"
                     onClick={() => setViewMode('grid')}
                     title="Vista tarjetas"
+                    aria-label="Vista tarjetas"
+                    aria-pressed={viewMode === 'grid'}
                     className={`p-2 rounded-lg border ${viewMode === 'grid' ? 'bg-indigo-50 border-indigo-300 text-indigo-600' : 'border-slate-200 text-slate-400'}`}
                   >
                     <Icon name="grid" className="w-4 h-4" />
@@ -464,6 +470,8 @@ export const WorkersHubView: React.FC = () => {
                     type="button"
                     onClick={() => setViewMode('list')}
                     title="Vista tabla"
+                    aria-label="Vista tabla"
+                    aria-pressed={viewMode === 'list'}
                     className={`p-2 rounded-lg border ${viewMode === 'list' ? 'bg-indigo-50 border-indigo-300 text-indigo-600' : 'border-slate-200 text-slate-400'}`}
                   >
                     <Icon name="list" className="w-4 h-4" />
@@ -896,14 +904,15 @@ export const WorkersHubView: React.FC = () => {
               error={formErrors.hireDate}
             />
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Jornada</label>
+              <label htmlFor="worker-schedule-select" className="block text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1.5">Jornada</label>
               <select
+                id="worker-schedule-select"
                 value={editingWorker.scheduleCode ?? workerShiftToScheduleCode(editingWorker.shift)}
                 onChange={e => {
                   const sc = e.target.value as WorkScheduleCode;
                   setEditingWorker(prev => ({ ...prev, scheduleCode: sc, shift: scheduleCodeToWorkerShift(sc) }));
                 }}
-                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
               >
                 <option value="MANANA">Mañana ({scheduleMetaByCode.get('MANANA')?.startTime ?? '07:00'}–{scheduleMetaByCode.get('MANANA')?.endTime ?? '15:00'})</option>
                 <option value="TARDE">Tarde ({scheduleMetaByCode.get('TARDE')?.startTime ?? '15:00'}–{scheduleMetaByCode.get('TARDE')?.endTime ?? '23:00'})</option>
@@ -911,11 +920,12 @@ export const WorkersHubView: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Turno Rotativo (A–D)</label>
+              <label htmlFor="worker-rot-shift-select" className="block text-xs font-bold text-slate-500 dark:text-gray-400 uppercase mb-1.5">Turno Rotativo (A–D)</label>
               <select
+                id="worker-rot-shift-select"
                 value={editingWorker.rotatingShiftCode ?? ''}
                 onChange={e => setEditingWorker(prev => ({ ...prev, rotatingShiftCode: (e.target.value || null) as RotatingShiftCode | null }))}
-                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
+                className="w-full px-3 py-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white text-sm font-bold"
               >
                 <option value="">Sin turno asignado</option>
                 {ROTATING_SHIFT_CODES.map(c => (
@@ -937,6 +947,7 @@ export const WorkersHubView: React.FC = () => {
         isOpen={Boolean(profileWorker)}
         onClose={() => setProfileWorker(null)}
         title={profileWorker ? `Ficha Individual — ${profileWorker.name}` : ''}
+        maxWidthClass="max-w-3xl"
       >
         {profileWorker && profileStats && (() => {
           const schedCode = profileWorker.scheduleCode ?? workerShiftToScheduleCode(profileWorker.shift);
@@ -981,15 +992,15 @@ export const WorkersHubView: React.FC = () => {
                   </label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-                  <select value={assignSection} onChange={e => setAssignSection(e.target.value)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                  <select aria-label="Sección asignada" value={assignSection} onChange={e => setAssignSection(e.target.value)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-bold">
                     {sections.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
-                  <select value={assignSchedule} onChange={e => setAssignSchedule(e.target.value as WorkScheduleCode)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                  <select aria-label="Jornada asignada" value={assignSchedule} onChange={e => setAssignSchedule(e.target.value as WorkScheduleCode)} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-bold">
                     <option value="MANANA">Jornada Mañana</option>
                     <option value="TARDE">Jornada Tarde</option>
                     <option value="NOCHE">Jornada Noche</option>
                   </select>
-                  <select value={assignRotShift} onChange={e => setAssignRotShift(e.target.value as RotatingShiftCode | '')} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-bold">
+                  <select aria-label="Turno rotativo asignado" value={assignRotShift} onChange={e => setAssignRotShift(e.target.value as RotatingShiftCode | '')} className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 dark:text-white font-bold">
                     <option value="">Sin turno rotativo</option>
                     {ROTATING_SHIFT_CODES.map(c => <option key={c} value={c}>Turno {c}</option>)}
                   </select>

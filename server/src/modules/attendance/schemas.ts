@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { isValidDateKey } from '../../domain/dates';
-import { ATTENDANCE_STATUSES } from '../../domain/attendance';
-import { assertNotForbiddenShift, ROTATING_SHIFT_CODES, WORK_SCHEDULE_CODES } from '../../domain/scheduleEngine';
+import { isValidDateKey } from '../../domain/dates.js';
+import { ATTENDANCE_STATUSES } from '../../domain/attendance.js';
+import { assertNotForbiddenShift, ROTATING_SHIFT_CODES, WORK_SCHEDULE_CODES } from '../../domain/scheduleEngine.js';
 
 const dateKeySchema = z.string().refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).');
 const typeCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_/]{1,30}$/, 'Código de novedad inválido.');
@@ -39,7 +39,7 @@ export const listAttendanceQuerySchema = z.object({
   from: dateKeySchema.optional(),
   to: dateKeySchema.optional(),
   workerId: z.string().uuid().optional(),
-}).refine(
+}).strict().refine(
   query => !query.from || !query.to || query.from <= query.to,
   { message: 'La fecha desde no puede ser mayor que la fecha hasta.', path: ['from'] }
 );
@@ -50,7 +50,7 @@ export const listHistoryQuerySchema = z.object({
   from: dateKeySchema.optional(),
   to: dateKeySchema.optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
-});
+}).strict();
 
 export const upsertAttendanceSchema = z.object({
   status: z.enum(ATTENDANCE_STATUSES).optional(),
@@ -126,4 +126,4 @@ export const bulkDeleteAttendanceSchema = z.object({
 
 export const attendanceSummaryQuerySchema = z.object({
   date: dateKeySchema.optional(),
-});
+}).strict();

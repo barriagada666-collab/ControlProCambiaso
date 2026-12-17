@@ -23,7 +23,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    logEvent('error', 'ErrorBoundary', 'render', error.message, { componentStack: info.componentStack });
+    logEvent('error', 'ErrorBoundary', 'render', error.message, {
+      stack: error.stack?.slice(0, 1200),
+      componentStack: info.componentStack,
+    });
   }
 
   override componentDidUpdate(prevProps: ErrorBoundaryProps): void {

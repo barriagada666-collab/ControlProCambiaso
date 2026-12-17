@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Card, Toast } from '../../components/common/UiComponents';
 import { useApp } from '../../context/AppContext';
 import { getSelectableCatalogItems } from '../../domain/attendanceCatalog';
@@ -372,55 +372,99 @@ export const ReportsView = () => {
 
       {/* Tarjetas KPI Gerenciales diferenciadas según catálogo central */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-        <Card className="p-3.5 cursor-pointer hover:border-indigo-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: '' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Dotación</div>
-          <div className="text-xl font-black dark:text-white mt-1">{analytics.activeWorkers} <span className="text-xs font-normal text-slate-400">/ {analytics.totalWorkers}</span></div>
-          <div className="text-[10px] text-slate-500 mt-1">{analytics.totalRecords} marcas ({analytics.evaluableRecords} eval.)</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-emerald-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.PRESENT, typeCode: '' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Asistencia</div>
-          <div className="text-xl font-black text-emerald-600 mt-1">{analytics.attendanceRate}%</div>
-          <div className="text-[10px] text-emerald-700 mt-1">
-            P: {analytics.totalPresentNormal} · PP: {analytics.totalPresentEarlyExit}
-          </div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-red-400" onClick={() => drillDownToDetails({ baseStatus: AttendanceStatus.ABSENT, typeCode: '' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Inasistencias</div>
-          <div className="text-xl font-black text-red-600 mt-1">{analytics.absenceRate}%</div>
-          <div className="text-[10px] text-red-500 mt-1">AS: {analytics.totalAbsencesUnnotified} · AC: {analytics.totalAbsencesNotified}</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-teal-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'LIB' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Libres (LIB)</div>
-          <div className="text-xl font-black text-teal-600 mt-1">{analytics.totalRestLib}</div>
-          <div className="text-[10px] text-slate-500 mt-1">Excl. de inasistencias</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-pink-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'LIC' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Licencias (LIC)</div>
-          <div className="text-xl font-black text-pink-600 mt-1">{analytics.totalLicenses}</div>
-          <div className="text-[10px] text-slate-500 mt-1">Vacaciones (VAC): {analytics.totalVacations}</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-purple-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'PE' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Permisos Esp. (PE)</div>
-          <div className="text-xl font-black text-purple-600 mt-1">{analytics.totalPermits}</div>
-          <div className="text-[10px] text-slate-500 mt-1">No es inasistencia</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-orange-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'AT' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Atrasos (AT)</div>
-          <div className="text-xl font-black text-orange-600 mt-1">{analytics.totalLates}</div>
-          <div className="text-[10px] text-orange-700 mt-1">{analytics.totalLateMinutes} min acum.</div>
-        </Card>
-
-        <Card className="p-3.5 cursor-pointer hover:border-indigo-400" onClick={() => drillDownToDetails({ baseStatus: '', typeCode: 'PC' })}>
-          <div className="text-[10px] font-bold uppercase text-slate-400">Pactos (PC) / Hrs</div>
-          <div className="text-xl font-black text-indigo-600 mt-1">{analytics.totalCompensatory}</div>
-          <div className="text-[10px] text-slate-500 mt-1">{analytics.totalWorkedHours}h / {analytics.totalScheduledHours}h</div>
-        </Card>
+        {([
+          {
+            hover: 'hover:border-indigo-400',
+            filter: { baseStatus: '' as const, typeCode: '' },
+            label: 'Dotación',
+            value: <>{analytics.activeWorkers} <span className="text-xs font-normal text-slate-400">/ {analytics.totalWorkers}</span></>,
+            valueClass: 'dark:text-white',
+            sub: `${analytics.totalRecords} marcas (${analytics.evaluableRecords} eval.)`,
+            subClass: 'text-slate-500',
+          },
+          {
+            hover: 'hover:border-emerald-400',
+            filter: { baseStatus: AttendanceStatus.PRESENT, typeCode: '' },
+            label: 'Asistencia',
+            value: `${analytics.attendanceRate}%`,
+            valueClass: 'text-emerald-600 dark:text-emerald-400',
+            sub: `P: ${analytics.totalPresentNormal} · PP: ${analytics.totalPresentEarlyExit}`,
+            subClass: 'text-emerald-700 dark:text-emerald-300',
+          },
+          {
+            hover: 'hover:border-red-400',
+            filter: { baseStatus: AttendanceStatus.ABSENT, typeCode: '' },
+            label: 'Inasistencias',
+            value: `${analytics.absenceRate}%`,
+            valueClass: 'text-red-600 dark:text-red-400',
+            sub: `AS: ${analytics.totalAbsencesUnnotified} · AC: ${analytics.totalAbsencesNotified}`,
+            subClass: 'text-red-500 dark:text-red-300',
+          },
+          {
+            hover: 'hover:border-teal-400',
+            filter: { baseStatus: '' as const, typeCode: 'LIB' },
+            label: 'Libres (LIB)',
+            value: analytics.totalRestLib,
+            valueClass: 'text-teal-600 dark:text-teal-400',
+            sub: 'Excl. de inasistencias',
+            subClass: 'text-slate-500',
+          },
+          {
+            hover: 'hover:border-pink-400',
+            filter: { baseStatus: '' as const, typeCode: 'LIC' },
+            label: 'Licencias (LIC)',
+            value: analytics.totalLicenses,
+            valueClass: 'text-pink-600 dark:text-pink-400',
+            sub: `Vacaciones (VAC): ${analytics.totalVacations}`,
+            subClass: 'text-slate-500',
+          },
+          {
+            hover: 'hover:border-purple-400',
+            filter: { baseStatus: '' as const, typeCode: 'PE' },
+            label: 'Permisos Esp. (PE)',
+            value: analytics.totalPermits,
+            valueClass: 'text-purple-600 dark:text-purple-400',
+            sub: 'No es inasistencia',
+            subClass: 'text-slate-500',
+          },
+          {
+            hover: 'hover:border-orange-400',
+            filter: { baseStatus: '' as const, typeCode: 'AT' },
+            label: 'Atrasos (AT)',
+            value: analytics.totalLates,
+            valueClass: 'text-orange-600 dark:text-orange-400',
+            sub: `${analytics.totalLateMinutes} min acum.`,
+            subClass: 'text-orange-700 dark:text-orange-300',
+          },
+          {
+            hover: 'hover:border-indigo-400',
+            filter: { baseStatus: '' as const, typeCode: 'PC' },
+            label: 'Pactos (PC) / Hrs',
+            value: analytics.totalCompensatory,
+            valueClass: 'text-indigo-600 dark:text-indigo-400',
+            sub: `${analytics.totalWorkedHours}h / ${analytics.totalScheduledHours}h`,
+            subClass: 'text-slate-500',
+          },
+        ]).map(kpi => (
+          <Card
+            key={kpi.label}
+            role="button"
+            tabIndex={0}
+            aria-label={`Ver detalle de ${kpi.label}`}
+            className={`p-3.5 cursor-pointer ${kpi.hover} focus:outline-none focus:ring-2 focus:ring-indigo-500`}
+            onClick={() => drillDownToDetails(kpi.filter)}
+            onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                drillDownToDetails(kpi.filter);
+              }
+            }}
+          >
+            <div className="text-[10px] font-bold uppercase text-slate-400">{kpi.label}</div>
+            <div className={`text-xl font-black mt-1 ${kpi.valueClass}`}>{kpi.value}</div>
+            <div className={`text-[10px] mt-1 ${kpi.subClass}`}>{kpi.sub}</div>
+          </Card>
+        ))}
       </div>
 
       {/* Distribución por Jornada y Turnos A/B/C/D */}

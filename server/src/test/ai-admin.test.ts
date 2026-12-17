@@ -3,9 +3,10 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import * as schema from '../db/schema';
-import { decryptSecret, encryptSecret, maskSecret } from '../plugins/secretBox';
-import { authHeaders, createTestContext, type TestContext } from './helpers';
+import * as schema from '../db/schema.js';
+import { decryptSecret, encryptSecret, maskSecret } from '../plugins/secretBox.js';
+import { validateSubqEndpointUrl } from '../modules/ai/subqClient.js';
+import { authHeaders, createTestContext, type TestContext } from './helpers.js';
 
 let ctx: TestContext;
 let mockServer: ReturnType<typeof createServer>;
@@ -343,5 +344,45 @@ describe('integración real SubQ Savant 1.4', () => {
     const delRes = await ctx.app.inject({ method: 'DELETE', url: '/api/ai/config', headers: admin });
     expect(delRes.statusCode).toBe(200);
     expect(delRes.json()).toMatchObject({ hasApiKey: false, keyHint: null, lastStatus: 'UNCONFIGURED' });
+  });
+
+  it('refuerza seguridad: SSRF bloqueado, revocación inmediata en app_users y privacidad para VIEWER', async () => {
+    expect(() => validateSubqEndpointUrl('https://100.64.1.10/v1', false)).toThrow();
+    expect(() => validateSubqEndpointUrl('https://localhost/v1', false)).toThrow();
+    expect(() => validateSubqEndpointUrl('https://metadata.google.internal/v1', false)).toThrow();
+    expect(validateSubqEndpointUrl('https://api.subq.ai/v1', false)).toBe('https://api.subq.ai/v1');
+
+    const admin = await authHeaders('ADMIN');
+    const viewer = await authHeaders('VIEWER');
+
+    // VIEWER no accede a lotes de importación ni logs internos de auditoría
+    const impViewer = await ctx.app.inject({ method: 'GET', url: '/api/imports', headers: viewer });
+    expect(impViewer.statusCode).toBe(403);
+
+    const planViewer = await ctx.app.inject({ method: 'GET', url: '/api/planning/bootstrap', headers: viewer });
+    expect(planViewer.statusCode).toBe(200);
+    expect(planViewer.json<{ auditLogs: unknown[] }>().auditLogs).toEqual([]);
+
+    // Crear y luego desactivar usuario supervisor revoca su acceso de inmediato aunque conserve JWT válido
+    const createSup = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/users',
+      headers: admin,
+      payload: { username: 'sup.revocado', name: 'Sup Revocado', role: 'SUPERVISOR', active: true },
+    });
+    expect(createSup.statusCode).toBe(201);
+    const supId = createSup.json<{ id: string }>().id;
+
+    const loginSup = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/dev-login',
+      payload: { role: 'SUPERVISOR', username: 'sup.revocado' },
+    });
+    const supTokenHeaders = { authorization: `Bearer ${loginSup.json<{ token: string }>().token}` };
+    expect((await ctx.app.inject({ method: 'GET', url: '/api/sections', headers: supTokenHeaders })).statusCode).toBe(200);
+
+    await ctx.app.inject({ method: 'POST', url: `/api/users/${supId}/toggle`, headers: admin });
+    const afterRevoke = await ctx.app.inject({ method: 'GET', url: '/api/sections', headers: supTokenHeaders });
+    expect(afterRevoke.statusCode).toBe(401);
   });
 });

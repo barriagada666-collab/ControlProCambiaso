@@ -1,14 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { loadConfig } from './config';
-import { runMigrations } from './db/migrate';
-import * as schema from './db/schema';
-import { buildApp } from './app';
-import type { AppDb } from './db/client';
-import { ensureDefaultCatalog } from './modules/catalog/repository';
-import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from './modules/schedules/repository';
-import { ensureSection } from './modules/sections/repository';
+import { loadConfig } from './config.js';
+import { runMigrations } from './db/migrate.js';
+import * as schema from './db/schema.js';
+import { buildApp } from './app.js';
+import type { AppDb } from './db/client.js';
+import { ensureDefaultCatalog } from './modules/catalog/repository.js';
+import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from './modules/schedules/repository.js';
+import { ensureSection } from './modules/sections/repository.js';
 
 const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
 

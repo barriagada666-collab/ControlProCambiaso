@@ -1,10 +1,10 @@
 import { count } from 'drizzle-orm';
-import { loadConfig } from '../config';
-import { createDb, createPool } from './client';
-import { attendanceRecords, workers } from './schema';
-import { ensureSection } from '../modules/sections/repository';
-import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from '../modules/schedules/repository';
-import { todayKey } from '../domain/dates';
+import { loadConfig } from '../config.js';
+import { createDb, createPool } from './client.js';
+import { attendanceRecords, workers } from './schema.js';
+import { ensureSection } from '../modules/sections/repository.js';
+import { ensureAllSectionSchedules, ensureDefaultWorkSchedules, ensureOfficialChileanHolidays } from '../modules/schedules/repository.js';
+import { todayKey } from '../domain/dates.js';
 
 const DEFAULT_SECTIONS = ['Extrusión', 'Sellado', 'Alusa', 'Recuperado', 'Mantenimiento', 'Bodega'];
 

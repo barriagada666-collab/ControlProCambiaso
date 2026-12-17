@@ -57,6 +57,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
 }) => {
   const { workers, attendance, sections, sectionItems, catalog, planning, commitSmartImport } = useApp();
   const [rows, setRows] = useState<SmartImportRow[]>(initialRows);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<'ALL' | ImportClassification>('ALL');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -259,14 +260,24 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
               size="sm"
               variant="secondary"
               onClick={() => {
-                void navigator.clipboard?.writeText(
-                  JSON.stringify(aiEngineMeta?.rawJson ?? revalidated.rows, null, 2)
-                );
+                const jsonPayload = JSON.stringify(aiEngineMeta?.rawJson ?? revalidated.rows, null, 2);
+                if (!navigator.clipboard?.writeText) {
+                  setCopiedMsg('Portapapeles no disponible en este contexto.');
+                  return;
+                }
+                void navigator.clipboard.writeText(jsonPayload)
+                  .then(() => setCopiedMsg('JSON copiado al portapapeles.'))
+                  .catch(() => setCopiedMsg('No se pudo copiar al portapapeles.'));
               }}
             >
               Copiar JSON
             </Button>
-            <Button size="sm" onClick={() => setJsonModalOpen(false)}>Cerrar</Button>
+            {copiedMsg && (
+              <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-300 self-center">
+                {copiedMsg}
+              </span>
+            )}
+            <Button size="sm" onClick={() => { setCopiedMsg(null); setJsonModalOpen(false); }}>Cerrar</Button>
           </div>
         }
       >

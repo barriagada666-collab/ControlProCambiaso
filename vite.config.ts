@@ -39,6 +39,16 @@ export default defineConfig({
 		rolldownOptions: {
 			// Módulos opcionales de jsPDF que no se usan en reportes tabulares.
 			external: ['canvg', 'html2canvas', 'dompurify'],
+			output: {
+				manualChunks(id) {
+					if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+						return 'react-vendor';
+					}
+					if (id.includes('node_modules/read-excel-file/') || id.includes('node_modules/fflate/') || id.includes('node_modules/cfb/')) {
+						return 'spreadsheet-vendor';
+					}
+				},
+			},
 		},
 	},
 	plugins: [react(), stubOptionalPdfDeps()],

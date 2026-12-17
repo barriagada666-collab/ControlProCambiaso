@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { calculateScheduleDuration, getInitialSectionSchedulePreset } from '../domain/scheduleEngine';
-import { generateOfficialChileanHolidays } from '../domain/chileanHolidays';
-import { authHeaders, createTestContext, type TestContext } from './helpers';
+import { calculateScheduleDuration, getInitialSectionSchedulePreset } from '../domain/scheduleEngine.js';
+import { generateOfficialChileanHolidays } from '../domain/chileanHolidays.js';
+import { authHeaders, createTestContext, type TestContext } from './helpers.js';
 
 let ctx: TestContext;
 

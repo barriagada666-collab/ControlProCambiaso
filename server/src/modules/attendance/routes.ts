@@ -1,26 +1,29 @@
 import type { FastifyInstance } from 'fastify';
-import type { AppDb } from '../../db/client';
-import { todayKey } from '../../domain/dates';
-import { requireRole } from '../../plugins/auth';
-import { badRequest, notFound } from '../../plugins/errors';
-import { findWorkerById, findWorkerIdsIn } from '../workers/repository';
+import type { AppDb } from '../../db/client.js';
+import { todayKey } from '../../domain/dates.js';
+import { requireRole } from '../../plugins/auth.js';
+import { badRequest, notFound } from '../../plugins/errors.js';
+import { findWorkerById, findWorkerIdsIn } from '../workers/repository.js';
 import {
   deleteAttendance, deleteAttendanceBulk, getAttendanceSummary, listAttendance,
   listAttendanceHistory, upsertAttendance, upsertAttendanceBulk,
-} from './repository';
+} from './repository.js';
 import {
   attendanceParamsSchema, attendanceSummaryQuerySchema, bulkDeleteAttendanceSchema,
   bulkUpsertAttendanceSchema, listAttendanceQuerySchema, listHistoryQuerySchema,
   upsertAttendanceSchema,
-} from './schemas';
+} from './schemas.js';
 
 export const registerAttendanceRoutes = (app: FastifyInstance, db: AppDb): void => {
-  const redactForRole = <T extends { typeCode?: string | null; isConfidentialMedical?: boolean; reason?: string | null; comment?: string | null; documentRef?: string | null }>(
+  const isMedicalConfidentialRow = (r: { typeCode?: string | null; status?: string | null; isConfidentialMedical?: boolean }): boolean =>
+    Boolean(r.isConfidentialMedical) || r.typeCode === 'LIC' || r.typeCode === 'LICENSE' || r.status === 'LICENSE';
+
+  const redactForRole = <T extends { typeCode?: string | null; status?: string | null; isConfidentialMedical?: boolean; reason?: string | null; comment?: string | null; documentRef?: string | null }>(
     row: T,
     role?: string
   ): T => {
     if (role === 'ADMIN' || role === 'SUPERVISOR') return row;
-    if (row.isConfidentialMedical || row.typeCode === 'LIC') {
+    if (isMedicalConfidentialRow(row)) {
       return {
         ...row,
         reason: row.reason ? '[Confidencial médico]' : row.reason,
@@ -42,7 +45,12 @@ export const registerAttendanceRoutes = (app: FastifyInstance, db: AppDb): void 
     const rows = await listAttendanceHistory(db, query);
     if (request.user?.role === 'ADMIN' || request.user?.role === 'SUPERVISOR') return rows;
     return rows.map(r =>
-      r.newTypeCode === 'LIC' || r.previousTypeCode === 'LIC'
+      r.newTypeCode === 'LIC' ||
+      r.newTypeCode === 'LICENSE' ||
+      r.previousTypeCode === 'LIC' ||
+      r.previousTypeCode === 'LICENSE' ||
+      r.newStatus === 'LICENSE' ||
+      r.previousStatus === 'LICENSE'
         ? {
             ...r,
             newReason: r.newReason ? '[Confidencial médico]' : null,

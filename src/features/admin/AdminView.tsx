@@ -459,7 +459,8 @@ export const AdminView: React.FC = () => {
           </Card>
 
           <Card className="overflow-hidden">
-            <table className="w-full text-sm text-left">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 dark:bg-gray-700/50 text-xs uppercase text-slate-500">
                 <tr>
                   <th className="p-3">Usuario</th>
@@ -508,6 +509,7 @@ export const AdminView: React.FC = () => {
                 ))}
               </tbody>
             </table>
+            </div>
           </Card>
         </div>
       )}
@@ -767,13 +769,16 @@ export const AdminView: React.FC = () => {
                   accept="application/json,.json"
                   className="hidden"
                   onChange={async e => {
-                    const file = e.target.files?.[0];
+                    const inputEl = e.target;
+                    const file = inputEl.files?.[0];
                     if (!file) return;
                     try {
                       const text = await file.text();
                       setRestoreConfirm(JSON.parse(text));
                     } catch {
                       showToast('El archivo JSON no tiene formato válido.', 'error');
+                    } finally {
+                      inputEl.value = '';
                     }
                   }}
                 />
@@ -782,8 +787,12 @@ export const AdminView: React.FC = () => {
               <Button
                 variant="secondary"
                 onClick={async () => {
-                  const count = await loadDemoData();
-                  showToast(count > 0 ? `${count} trabajadores demo cargados` : 'Datos demo ya existentes', 'success');
+                  try {
+                    const count = await loadDemoData();
+                    showToast(count > 0 ? `${count} trabajadores demo cargados` : 'Datos demo ya existentes', 'success');
+                  } catch {
+                    showToast('No se pudieron cargar los datos de ejemplo.', 'error');
+                  }
                 }}
               >
                 Cargar datos de ejemplo

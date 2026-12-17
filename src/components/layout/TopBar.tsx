@@ -43,7 +43,12 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
     <header className="h-20 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-slate-200 dark:border-gray-800 flex items-center justify-between gap-3 px-4 md:px-6 sticky top-0 z-30 shrink-0 transition-colors">
        {/* Mobile Menu Toggle & Title */}
        <div className="md:hidden flex items-center gap-4">
-          <button onClick={onMenuClick} className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg transition-colors">
+          <button
+            type="button"
+            aria-label="Abrir menú de navegación"
+            onClick={onMenuClick}
+            className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+          >
             <Icon name="menu" className="w-6 h-6" />
           </button>
           <span className="font-black text-lg text-slate-800 dark:text-white truncate">{activeBreadcrumb?.label}</span>

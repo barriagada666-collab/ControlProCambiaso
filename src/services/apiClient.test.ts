@@ -163,4 +163,16 @@ describe('apiClient', () => {
       ])
     ).toBe(2);
   });
+
+  it('envía cabecera X-Request-Id para trazabilidad de extremo a extremo', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ updated: [] }), { status: 200, headers: { 'X-Request-Id': 'req-123' } })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await bulkUpdateWorkersApi('tok', ['w1'], { active: true });
+    const reqInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const headers = reqInit?.headers as Record<string, string> | undefined;
+    expect(headers?.['x-request-id']).toMatch(/^[0-9a-f-]{16,}$/i);
+  });
 });

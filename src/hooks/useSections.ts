@@ -27,13 +27,5 @@ export const useSections = (persistLocal = true) => {
     setSections(sanitizeSections(nextSections) ?? []);
   }, []);
 
-  const removeSection = useCallback((sectionToRemove: string) => {
-    setSections(prev => prev.filter(s => s !== sectionToRemove));
-  }, []);
-
-  const resetSections = useCallback(() => {
-    setSections(sanitizeSections(APP_CONFIG.defaultSections) ?? []);
-  }, []);
-
-  return { sections, addSection, replaceSections, removeSection, resetSections };
+  return { sections, addSection, replaceSections };
 };

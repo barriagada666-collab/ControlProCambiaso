@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { isValidDateKey } from '../../domain/dates';
+import { isValidDateKey } from '../../domain/dates.js';
 import {
   assertNotForbiddenShift,
   ROTATING_SHIFT_CODES,
   WORK_SCHEDULE_CODES,
-} from '../../domain/scheduleEngine';
+} from '../../domain/scheduleEngine.js';
 
 const dateKeySchema = z.string().refine(isValidDateKey, 'Fecha inválida (usa YYYY-MM-DD).');
 const optionalDateKeySchema = z.union([dateKeySchema, z.literal(''), z.null()]).optional().transform(v => (v ? v : null));

@@ -1,17 +1,18 @@
 import type { FastifyInstance } from 'fastify';
-import type { AppDb } from '../../db/client';
-import { formatRut } from '../../domain/rut';
-import { requireRole } from '../../plugins/auth';
-import { conflict, notFound } from '../../plugins/errors';
-import { ensureSection } from '../sections/repository';
+import type { AppDb } from '../../db/client.js';
+import { configurationAuditLogs } from '../../db/schema.js';
+import { formatRut } from '../../domain/rut.js';
+import { requireRole } from '../../plugins/auth.js';
+import { conflict, notFound } from '../../plugins/errors.js';
+import { ensureSection } from '../sections/repository.js';
 import {
   bulkUpdateWorkers, createWorker, createWorkersBulk, deleteWorker, findByRut, findExistingRutsIn,
   findWorkerById, listWorkers, setWorkerActive, updateWorker,
-} from './repository';
+} from './repository.js';
 import {
   bulkCreateWorkersSchema, bulkUpdateWorkersSchema, createWorkerSchema, listWorkersQuerySchema,
   syncWorkerScheduleFields, updateWorkerSchema, workerIdParamsSchema,
-} from './schemas';
+} from './schemas.js';
 
 export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.get('/api/workers', async request => {
@@ -169,8 +170,19 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
 
   app.delete('/api/workers/:id', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
     const { id } = workerIdParamsSchema.parse(request.params);
-    const deleted = await deleteWorker(db, id);
-    if (!deleted) throw notFound('Trabajador no encontrado.');
+    await db.transaction(async tx => {
+      const deleted = await deleteWorker(tx, id);
+      if (!deleted) throw notFound('Trabajador no encontrado.');
+      await tx.insert(configurationAuditLogs).values({
+        entityType: 'WORKER_DELETE',
+        entityId: deleted.id,
+        sectionName: deleted.section,
+        action: 'DELETE',
+        previousJson: JSON.stringify({ rut: deleted.rut, name: deleted.name, section: deleted.section }),
+        reason: 'Eliminación definitiva por Administrador',
+        changedBy: request.user?.username ?? 'admin',
+      });
+    });
     return reply.code(204).send();
   });
 };

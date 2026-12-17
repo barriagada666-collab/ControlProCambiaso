@@ -117,8 +117,9 @@ export const Dashboard = () => {
                </p>
            </div>
            <div className="flex gap-3 w-full lg:w-auto">
-              <select 
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-bold outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
+              <select
+                aria-label="Filtrar dashboard por sección"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-white text-sm font-bold outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
                 value={sectionFilter || ''}
                 onChange={(e) => setSectionFilter(e.target.value || null)}
               >
@@ -302,7 +303,7 @@ export const Dashboard = () => {
                        {criticalWorkers.length === 0 && <div className="text-center text-slate-400 py-10 flex flex-col items-center"><Icon name="check" className="w-8 h-8 mb-2 opacity-50"/>Sin novedades críticas.</div>}
                        {criticalWorkers.map(w => (
                            <div key={w.id} className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-gray-900/50 rounded-xl border border-slate-100 dark:border-gray-700">
-                               <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center font-bold text-slate-400 overflow-hidden border border-slate-200">
+                               <div className="w-10 h-10 rounded-full bg-white dark:bg-gray-800 flex items-center justify-center font-bold text-slate-400 dark:text-gray-300 overflow-hidden border border-slate-200 dark:border-gray-600">
                                    {w.photo ? <img src={w.photo} alt={w.name} className="w-full h-full object-cover"/> : (w.name[0] ?? '?')}
                                </div>
                                <div className="flex-1 min-w-0">

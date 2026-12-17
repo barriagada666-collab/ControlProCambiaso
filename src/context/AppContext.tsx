@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdminAuditSummary, AiConfigSummary, AppUserItem, AttendanceCatalogItem, AttendanceData,
   AttendanceHistoryEntry, AttendanceStatus, ChileanHolidayItem, ChileanHolidayType,
@@ -365,6 +365,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   });
   const [unimportedRows, setUnimportedRows] = useState<ImportRow[]>([]);
+  const sessionEpochRef = useRef(0);
 
   const [workers, setWorkers] = useState<Worker[]>(() => loadWorkers(DEMO_WORKERS));
   const [attendance, setAttendance] = useState<AttendanceData>(() => loadAttendance(DEMO_ATTENDANCE));
@@ -415,12 +416,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveImportAudit(importBatches);
   }, [importBatches, backendMode]);
 
-  const loadExtrasFromBackend = useCallback(async (token: string, role: UserRole) => {
+  const loadExtrasFromBackend = useCallback(async (token: string, role: UserRole, expectedEpoch?: number) => {
+    const isStale = () => expectedEpoch !== undefined && sessionEpochRef.current !== expectedEpoch;
     try {
       const [params, planningRes] = await Promise.all([
         fetchParametersApi(token).catch(() => null),
         fetchPlanningBootstrapApi(token).catch(() => null),
       ]);
+      if (isStale()) return;
       if (params) {
         setSystemParams(params.system);
         setReasonsCatalog(params.reasons);
@@ -432,22 +435,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Conservar valores por defecto si aún no responde el endpoint secundario.
     }
+    if (isStale()) return;
     if (role === UserRole.ADMIN || role === UserRole.SUPERVISOR) {
       try {
         const ai = role === UserRole.ADMIN ? await fetchAiConfigApi(token) : await fetchAiStatusApi(token);
+        if (isStale()) return;
         setAiConfig(ai);
       } catch {
-        setAiConfig(null);
+        if (!isStale()) setAiConfig(null);
       }
     } else {
       setAiConfig(null);
     }
+    if (isStale()) return;
     if (role === UserRole.ADMIN) {
       try {
         const [usersList, audit] = await Promise.all([
           fetchUsersApi(token),
           fetchAdminAuditApi(token),
         ]);
+        if (isStale()) return;
         setAppUsers(usersList);
         setAdminAudit(audit);
       } catch {
@@ -463,9 +470,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!initialSession || initialSession.mode !== 'api' || !initialSession.token) return;
     let cancelled = false;
+    const epoch = ++sessionEpochRef.current;
     void fetchInitialBackendData(initialSession.token)
       .then(data => {
-        if (cancelled) return;
+        if (cancelled || sessionEpochRef.current !== epoch) return;
         setWorkers(data.workers);
         setApiSections(data.sectionItems);
         replaceSections(data.sections);
@@ -473,10 +481,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAttendance(data.attendance);
         setImportBatches(data.importBatches);
         setUser(initialSession.user);
-        void loadExtrasFromBackend(initialSession.token!, initialSession.user.role);
+        void loadExtrasFromBackend(initialSession.token!, initialSession.user.role, epoch);
       })
       .catch(error => {
-        if (cancelled) return;
+        if (cancelled || sessionEpochRef.current !== epoch) return;
         logEvent('warn', 'AppContext', 'restoreSession', 'No se pudo restaurar sesión API', { err: error });
         clearAuthSession();
         setAuthToken(null);
@@ -513,8 +521,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithToken = useCallback(async (rawToken: string): Promise<LoginOutcome> => {
     const token = rawToken.trim();
     if (!token) return { ok: false, message: 'El token es obligatorio.' };
+    const epoch = ++sessionEpochRef.current;
     try {
       const data = await fetchInitialBackendData(token);
+      if (sessionEpochRef.current !== epoch) return { ok: false, message: 'Sesión cancelada.' };
       const role = extractRoleFromToken(token);
       const payload = decodeJwtPayload(token);
       const username = typeof payload?.preferred_username === 'string' ? payload.preferred_username.slice(0, 80) : role.toLowerCase();
@@ -531,7 +541,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUser(nextUser);
       setStorageError(null);
       saveAuthSession({ user: nextUser, token, mode: 'api' });
-      void loadExtrasFromBackend(token, role);
+      void loadExtrasFromBackend(token, role, epoch);
       logEvent('info', 'AppContext', 'loginWithToken', 'Sesión API iniciada con token', { role });
       return { ok: true };
     } catch (error) {
@@ -541,12 +551,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [replaceSections, loadExtrasFromBackend]);
 
   const login = useCallback(async (role: UserRole, options?: { forceLocal?: boolean }): Promise<LoginOutcome> => {
+    const epoch = ++sessionEpochRef.current;
     if (!options?.forceLocal) {
       const apiAvailable = await checkBackendHealth();
+      if (sessionEpochRef.current !== epoch) return { ok: false, message: 'Sesión cancelada.' };
       if (apiAvailable) {
         try {
           const auth = await devLoginApi(role);
           const data = await fetchInitialBackendData(auth.token);
+          if (sessionEpochRef.current !== epoch) return { ok: false, message: 'Sesión cancelada.' };
           const nextUser: User = {
             username: auth.user.username,
             name: roleLabel(auth.user.role),
@@ -563,7 +576,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setUser(nextUser);
           setStorageError(null);
           saveAuthSession({ user: nextUser, token: auth.token, mode: 'api' });
-          void loadExtrasFromBackend(auth.token, nextUser.role);
+          void loadExtrasFromBackend(auth.token, nextUser.role, epoch);
           logEvent('info', 'AppContext', 'login', 'Sesión iniciada en modo API', { role });
           return { ok: true };
         } catch (error) {
@@ -602,6 +615,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [replaceSections, loadExtrasFromBackend]);
 
   const logout = useCallback(() => {
+    sessionEpochRef.current += 1;
     clearAuthSession();
     setAuthToken(null);
     setApiSections([]);
@@ -1038,7 +1052,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const created = await createSectionApi(authToken, trimmed, color);
         setApiSections(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'es')));
         replaceSections([...sections, created.name]);
-        void fetchPlanningBootstrapApi(authToken).then(setPlanning).catch(() => {});
+        void fetchPlanningBootstrapApi(authToken)
+          .then(setPlanning)
+          .catch(err => logEvent('warn', 'AppContext', 'addSection', 'No se pudo refrescar planificación', { err }));
         return true;
       } catch (error) {
         handleApiError('addSection', error);
@@ -1089,7 +1105,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (updated.name !== target.name) {
           replaceSections(sections.map(s => (s === target.name ? updated.name : s)));
           setWorkers(prev => prev.map(w => (w.section === target.name ? { ...w, section: updated.name } : w)));
-          void fetchPlanningBootstrapApi(authToken).then(setPlanning).catch(() => {});
+          void fetchPlanningBootstrapApi(authToken)
+            .then(setPlanning)
+            .catch(err => logEvent('warn', 'AppContext', 'updateSection', 'No se pudo refrescar planificación', { err }));
         }
         return true;
       } catch (error) {
@@ -1333,26 +1351,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loadDemoData = useCallback(async (): Promise<number> => {
     if (!canWriteRole(user?.role)) return 0;
-    const demoPayloads = DEMO_WORKERS.map(({ id: _id, ...rest }) => rest);
-    const createdCount = await importWorkers(demoPayloads);
-    if (createdCount > 0) {
-      // Cargar marcas demo para los dos primeros trabajadores coincidentes por RUT
-      const todayStr = formatDateKey(new Date());
-      if (backendMode === 'api' && authToken) {
-        const refreshed = await fetchInitialBackendData(authToken);
-        setWorkers(refreshed.workers);
-        setApiSections(refreshed.sectionItems);
-        replaceSections(refreshed.sections);
-        const juan = refreshed.workers.find(w => cleanRut(w.rut) === cleanRut('12.345.678-5'));
-        const maria = refreshed.workers.find(w => cleanRut(w.rut) === cleanRut('98.765.432-5'));
-        const sampleMarks: BulkAttendanceItem[] = [];
-        if (juan) sampleMarks.push({ workerId: juan.id, dateKey: todayStr, status: AttendanceStatus.PRESENT });
-        if (maria) sampleMarks.push({ workerId: maria.id, dateKey: todayStr, status: AttendanceStatus.LATE, comment: 'Llegó 20 min tarde' });
-        if (sampleMarks.length > 0) await bulkMarkAttendance(sampleMarks);
+    try {
+      const demoPayloads = DEMO_WORKERS.map(({ id: _id, ...rest }) => rest);
+      const createdCount = await importWorkers(demoPayloads);
+      if (createdCount > 0) {
+        // Cargar marcas demo para los dos primeros trabajadores coincidentes por RUT
+        const todayStr = formatDateKey(new Date());
+        if (backendMode === 'api' && authToken) {
+          const refreshed = await fetchInitialBackendData(authToken);
+          setWorkers(refreshed.workers);
+          setApiSections(refreshed.sectionItems);
+          replaceSections(refreshed.sections);
+          const juan = refreshed.workers.find(w => cleanRut(w.rut) === cleanRut('12.345.678-5'));
+          const maria = refreshed.workers.find(w => cleanRut(w.rut) === cleanRut('98.765.432-5'));
+          const sampleMarks: BulkAttendanceItem[] = [];
+          if (juan) sampleMarks.push({ workerId: juan.id, dateKey: todayStr, status: AttendanceStatus.PRESENT });
+          if (maria) sampleMarks.push({ workerId: maria.id, dateKey: todayStr, status: AttendanceStatus.LATE, comment: 'Llegó 20 min tarde' });
+          if (sampleMarks.length > 0) await bulkMarkAttendance(sampleMarks);
+        }
       }
+      return createdCount;
+    } catch (error) {
+      handleApiError('loadDemoData', error);
+      return 0;
     }
-    return createdCount;
-  }, [user?.role, importWorkers, backendMode, authToken, replaceSections, bulkMarkAttendance]);
+  }, [user?.role, importWorkers, backendMode, authToken, replaceSections, bulkMarkAttendance, handleApiError]);
 
   const addCatalogItem = useCallback(async (item: Omit<AttendanceCatalogItem, 'id' | 'isSystem'>): Promise<boolean> => {
     if (!canWriteRole(user?.role)) return false;
@@ -1398,7 +1421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!canWriteRole(user?.role)) return false;
     const current = catalog.find(c => c.id === id);
     if (!current) return false;
-    if (current.code === 'PRESENT' && current.active) {
+    if ((current.code === 'PRESENT' || current.code === 'P') && current.active) {
       setStorageError('El tipo base "Presente" no puede desactivarse.');
       return false;
     }
