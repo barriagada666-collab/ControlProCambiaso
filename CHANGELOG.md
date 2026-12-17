@@ -2,6 +2,14 @@
 
 Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
 
+## [1.2.1] — 2026-12-17
+
+### Consolidación en `main`, Identidad Corporativa y Badges
+- Consolidación directa en la rama principal `main` (eliminación de ramas de auditoría/worktrees temporales manteniendo historial lineal y Releases verificados).
+- Actualización de íconos y activos corporativos Cambiaso 1875: `cambiaso.ico` y `public/favicon.ico` multi-resolución hasta `256×256 px` en Navy corporativo `#082840`, `public/favicon.svg`, `public/apple-touch-icon.png` (`180×180`), banner HiDPI `packaging/assets/wizard_banner.bmp` y variantes claro/oscuro de logotipo (`cambiaso-logo-dark.jpg`, `cambiaso-logo-black.jpg`).
+- Renovación del `README.md` con cabecera visual adaptativa `<picture>`, badges de colores (`CI & Release`, versión, pruebas `39/39` + `105/105`, seguridad, stack, catálogo oficial de 10 códigos) y enlaces directos a Releases oficiales en GitHub.
+- Ajuste del flujo [.github/workflows/ci-release.yml](.github/workflows/ci-release.yml) para publicar directamente desde `main` y etiquetas `v*`.
+
 ## [1.2.0] — 2026-12-17
 
 ### SubQ Savant 1.4, Privacidad (PII) y Cancelación

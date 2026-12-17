@@ -1,4 +1,42 @@
-# Release Notes — ControlPro Cambiaso v1.2.0
+# Release Notes — ControlPro Cambiaso v1.2.1
+
+**Fecha:** 2026-12-17  
+**Rama:** `main`  
+**Etiqueta previa:** `v1.2.0`
+
+---
+
+## Resumen de la versión
+
+La versión **v1.2.1** consolida todo el desarrollo directamente sobre la rama principal **`main`**, incorpora iconografía corporativa **Cambiaso 1875** de alta resolución (ICO multi-escala hasta `256×256 px`, SVG vectorial y `apple-touch-icon` `180×180`, banner HiDPI en el instalador), renueva el `README.md` corporativo con cabecera adaptativa claro/oscuro y badges de colores, y actualiza el flujo CI/CD sobre `main` para compilar y publicar automáticamente los artefactos de Release.
+
+---
+
+## Artefactos oficiales (`release/v1.2.1/`)
+
+| Artefacto | Tamaño | SHA-256 |
+|---|---|---|
+| `ControlProCambiaso_v1.2.1_PORTABLE_ZERO_DEPENDENCIES.zip` | 53.67 MB | `46a58b5a425eb063a0df161f44311144061d9742150810a0f49d211e1099e48f` |
+| `ControlProCambiaso_v1.2.1_SETUP_ZERO_DEPENDENCIES.exe` | 54.36 MB | `293d4541f2ef020aed2cb85429d21bae099ec13066db7270faeb5769b2c836f0` |
+| `ControlProCambiaso_v1.2.1_DEBUG.zip` | 15.77 MB | `1bf8dd1dbc5d06e0d7f99510162b6171a58ab7b247f624f64e36202ac37c567a` |
+
+### Verificación de integridad (PowerShell)
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\ControlProCambiaso_v1.2.1_*
+```
+
+Comparar los resultados contra [checksums_sha256.txt](release/v1.2.1/checksums_sha256.txt).
+
+## Evidencia de validación v1.2.1
+
+- **Backend (`server/`):** `tsc --noEmit` (`0` errores), **39/39 pruebas** Vitest + PGlite aprobadas (4 archivos, `17.69s`), `tsc -p tsconfig.build.json` limpio, `0` vulnerabilidades (`npm audit --omit=dev`).
+- **Frontend:** `tsc --noEmit` (`0` errores), **105/105 pruebas** Vitest aprobadas en 17 archivos (`8.63s`), `vite build` en `2.32s` incluyendo `public/` (`favicon.svg`, `favicon.ico` 256px, `apple-touch-icon.png`), `0` vulnerabilidades.
+- **Empaquetado Windows limpio (`scripts/verify-packages.ps1 -Version "1.2.1"`):** SHA-256 verificados, arranque autónomo Portable con `PATH` limpio, persistencia PGlite tras reinicio, actualización Setup `/S` conservando datos y desinstalación limpia `/S` con `0` procesos residuales.
+
+---
+
+# Historial: Release Notes v1.2.0
 
 **Fecha:** 2026-12-17  
 **Rama:** `audit/integral`  

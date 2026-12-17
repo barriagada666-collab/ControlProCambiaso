@@ -55,7 +55,7 @@ try {
     $ch = [Math]::Max(1, $maxY - $minY + 1)
     $emblem = $src.Clone((New-Object System.Drawing.Rectangle $minX, $minY, $cw, $ch), $src.PixelFormat)
     try {
-      $sizes = @(16, 32, 48, 64, 128)
+      $sizes = @(16, 32, 48, 64, 128, 256)
       $pngStreams = New-Object 'System.Collections.Generic.List[byte[]]'
       foreach ($sz in $sizes) {
         $bmp = New-Object System.Drawing.Bitmap $sz, $sz
@@ -64,7 +64,7 @@ try {
           try {
             $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
             $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $g.Clear([System.Drawing.Color]::FromArgb(15, 34, 58))
+            $g.Clear([System.Drawing.Color]::FromArgb(8, 40, 64))
             $pad = [int][Math]::Max(1, $sz * 0.12)
             $avail = $sz - (2 * $pad)
             $scale = [Math]::Min($avail / [double]$emblem.Width, $avail / [double]$emblem.Height)

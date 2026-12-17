@@ -1,26 +1,105 @@
-# ControlPro Cambiaso — Sistema Integral de Control de Asistencia
+<div align="center">
 
-Aplicación web full-stack y distribución autónoma **Zero Dependencies** para Windows x64 destinada al control de asistencia, jornadas, turnos rotativos (`A`/`B`/`C`/`D`), feriados chilenos, Carta Gantt mensual, importador inteligente desde Outlook/Excel/PDF/DOCX/CSV/EML con **SubQ Savant 1.4**, reportes gerenciales con KPI y exportación **XLSX / CSV / PDF**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./src/assets/branding/cambiaso-logo-dark.jpg" />
+  <source media="(prefers-color-scheme: light)" srcset="./src/assets/branding/cambiaso-logo-black.jpg" />
+  <img alt="Cambiaso S.A.C. — Desde 1875" src="./src/assets/branding/cambiaso-logo-black.jpg" width="320" />
+</picture>
+
+# ControlPro Cambiaso
+
+**Sistema Integral de Control de Asistencia, Turnos, Carta Gantt, Importación Inteligente IA (SubQ Savant 1.4) y Analítica Gerencial**  
+*Cambiaso S.A.C. · División Industrial · Placilla, Valparaíso*
+
+<br/>
+
+[![CI & Release (main)](https://img.shields.io/github/actions/workflow/status/barriagada666-collab/ControlProCambiaso/ci-release.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI%20%26%20Release&color=025e87)](https://github.com/barriagada666-collab/ControlProCambiaso/actions/workflows/ci-release.yml?query=branch%3Amain)
+[![Último Release](https://img.shields.io/github/v/release/barriagada666-collab/ControlProCambiaso?style=for-the-badge&logo=github&logoColor=082840&label=Release&color=c8a878)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/latest)
+[![Descargas Totales](https://img.shields.io/github/downloads/barriagada666-collab/ControlProCambiaso/total?style=for-the-badge&logo=windows&logoColor=white&label=Descargas%20Windows&color=1684a5)](https://github.com/barriagada666-collab/ControlProCambiaso/releases)
+[![Licencia Corporativa](https://img.shields.io/badge/Cambiaso%201875-Uso%20Corporativo-082840?style=for-the-badge&logo=shield&logoColor=c8a878)](#-arquitectura-general)
+
+[![React 19](https://img.shields.io/badge/React-19.3-0ea5e9?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite 8](https://img.shields.io/badge/Vite-8.4-7c3aed?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+[![Fastify 5](https://img.shields.io/badge/Fastify-5.12-0f172a?style=for-the-badge&logo=fastify&logoColor=white)](https://fastify.dev/)
+[![PostgreSQL / PGlite](https://img.shields.io/badge/PostgreSQL-Drizzle%20%2B%20PGlite-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://orm.drizzle.team/)
+[![SubQ Savant 1.4](https://img.shields.io/badge/IA-SubQ%20Savant%201.4-6366f1?style=for-the-badge&logo=openai&logoColor=white)](https://docs.subq.ai/)
+
+[![Pruebas Backend](https://img.shields.io/badge/Backend%20Tests-39%2F39%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
+[![Pruebas Frontend](https://img.shields.io/badge/Frontend%20Tests-105%2F105%20OK-16a34a?style=for-the-badge&logo=vitest&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
+[![Auditoría de Seguridad](https://img.shields.io/badge/Prod%20Audit-0%20Vulnerabilidades-059669?style=for-the-badge&logo=dependabot&logoColor=white)](#verificación-integral-y-pruebas-automatizadas)
+[![Accesibilidad](https://img.shields.io/badge/Contrast-WCAG%202.2%20AA-0284c7?style=for-the-badge&logo=accessibility&logoColor=white)](#identidad-visual-y-uxui)
+[![Windows Zero Deps](https://img.shields.io/badge/Windows%20x64-Zero%20Dependencies-10b981?style=for-the-badge&logo=windows11&logoColor=white)](#-distribución-y-empaquetado-windows-debug-portable-y-setup)
+
+<br/>
+
+<img src="./src/assets/branding/cambiaso-industrial-banner.jpg" alt="Cambiaso División Mantención Industrial — Placilla, Valparaíso" width="680" />
+
+</div>
+
+---
+
+## Descargas Oficiales (Windows x64 Zero Dependencies)
+
+Las compilaciones ejecutables, instaladores nativos y sumas de verificación **SHA-256** se publican directamente en [**GitHub Releases**](https://github.com/barriagada666-collab/ControlProCambiaso/releases):
+
+| Paquete | Descripción | Requisitos externos | Descarga |
+|---|---|---|---|
+| **Setup Zero Dependencies (`.exe`)** | Instalador nativo .NET 4 x64 con interfaz gráfica Cambiaso, soporte silencioso `/S --dir=<ruta>`, registro de desinstalación y actualización preservando `data/`. | Ninguno | [Ir a Releases](https://github.com/barriagada666-collab/ControlProCambiaso/releases/latest) |
+| **Portable Zero Dependencies (`.zip`)** | Ejecutar `ControlProCambiaso.exe` directamente desde cualquier carpeta con persistencia automática en `data\pglite` y logs en `logs\`. | Ninguno | [Ir a Releases](https://github.com/barriagada666-collab/ControlProCambiaso/releases/latest) |
+| **Distribución Debug (`.zip`)** | Build compilado ESM con `.js.map`, fuentes `server/src`, migraciones `0000..0005`, SPA compilada e `Iniciar_Debug.ps1`. | Node.js `>= 22` | [Ir a Releases](https://github.com/barriagada666-collab/ControlProCambiaso/releases/latest) |
+| **`checksums_sha256.txt`** | Hash SHA-256 de todos los artefactos oficiales generados por CI y validados en entorno limpio. | — | [Ir a Releases](https://github.com/barriagada666-collab/ControlProCambiaso/releases/latest) |
+
+---
+
+## Identidad Visual y UX/UI
+
+- Paleta corporativa oficial **Cambiaso 1875**: Azul Naval (`#082840`), Azul Petrol (`#025E87`), Cyan Industrial (`#1684A5`) y Dorado Corporativo (`#C8A878`).
+- Tema **Claro y Oscuro** con cambio atómico sin parpadeos y contraste legible **WCAG AA**.
+- Separadores difuminados (`.divider-fade`, `.divider-fade-v`) y tarjetas `.surface-card` consistentes en todos los módulos.
+- Íconos corporativos de alta resolución (`256×256 px` ICO para Windows Explorer/Setup, SVG vectorial y `180×180 px` Apple Touch Icon en `public/`).
 
 ---
 
 ## Arquitectura general
 
-- **Frontend:** React 19 + TypeScript (modo estricto) + Vite 8 + Tailwind CSS (`src/`).
-  - División de módulos mediante carga diferida (`React.lazy`) y `manualChunks` (`react-vendor`, `spreadsheet-vendor`, `pdf-vendor`) con trazabilidad `X-Request-Id`, registro estructurado en cliente y tema claro/oscuro instantáneo de alto contraste WCAG AA.
-  - Módulos completos: Dashboard Ejecutivo (KPIs por sección, evolución mensual/anual, distribución por tipo y rankings), Calendario Diario + Carta Gantt mensual con selección masiva por checkboxes, Directorio de Trabajadores CRUD por lotes, Importador Inteligente Outlook/Excel TSV/PDF/DOCX con vista previa transaccional, Informes multi-filtro con exportación XLSX (fórmulas dinámicas)/CSV/PDF, Mantenedores de jornadas (`M/T/N`), turnos (`A/B/C/D`), feriados de Chile y Administración con auditoría integral.
-- **Backend:** Fastify 5 + TypeScript ESM (`NodeNext`) + Drizzle ORM + PostgreSQL / PGlite embebido (`server/`).
-  - Catálogo centralizado oficial de 10 códigos (`P`, `PP`, `AS`, `AC`, `LIB`, `LIC`, `PE`, `VAC`, `AT`, `PC`) compartido entre dominio backend/frontend, importador, calendario, informes y exportaciones.
-  - Integración real backend con **SubQ Savant 1.4** (`subq-savant-1.4`, clave cifrada AES-256-GCM en base de datos, protección anti-SSRF, caché acotado SHA-256, cancelación por `AbortSignal`, minimización de PII mediante referencias opacas `AMB_*` y validación JSON estricta).
-  - Trazabilidad inmutable en `configuration_audit_logs` para usuarios, roles, secciones, catálogo, parámetros, configuración IA, respaldos y descargas **XLSX / CSV / PDF**.
-- **Empaquetado Windows Zero Dependencies:** Lanzador nativo .NET Framework 4 x64 (`packaging/ControlProLauncher.cs`), instalador con interfaz corporativa Cambiaso y modo silencioso `/S` (`packaging/ControlProSetup.cs`), y desinstalador seguro (`packaging/ControlProUninstall.cs`), empaquetando Node.js embebido + PostgreSQL PGlite persistente + frontend estático compilado.
+- **Frontend (`src/`):** React 19 + TypeScript estricto + Vite 8 + Tailwind CSS 4.
+  - Módulos con carga diferida (`React.lazy`) y división optimizada de bundles (`react-vendor`, `spreadsheet-vendor`, `pdf-vendor`), trazabilidad `X-Request-Id` y registro estructurado en navegador.
+  - **7 módulos integrados:**
+    1. **Inicio (Dashboard):** KPIs ejecutivos por sección, dotación activa/total, mes con más ausencias, **Evolución Mensual y Anual**, **Distribución por Tipo de Novedad**, rankings de ausentismo, atrasos y licencias médicas.
+    2. **Calendario & Carta Gantt:** Vista mensual por sección/turno/jornada, validaciones horarias de atrasos (`AT`), salidas anticipadas (`PP`), pactos compensatorios (`PC`) y turnos que cruzan medianoche, edición masiva por checkboxes con vista previa y descargas **CSV / XLSX / PDF A4 apaisado**.
+    3. **Trabajadores:** Directorio y tarjetas, fichas individuales, asignación histórica de turnos y secciones, vista tabla responsiva y edición CRUD masiva por checkboxes con confirmación previa.
+    4. **Importación IA:** Pegado directo de correos Outlook y matrices TSV pegadas desde Excel (Extrusión/Sellado), archivos `.xlsx`, `.xls`, `.csv`, `.pdf`, `.docx`, `.doc`, `.txt`, `.eml`, `.msg`, pipeline híbrido CSV + **SubQ Savant 1.4**, cancelación en vivo (`AbortSignal`), minimización de PII (`AMB_*`), previsualización editable por lotes y rollback transaccional.
+    5. **Informes:** Filtros combinables en tiempo real, gráficos donut y comparativas, navegación drill-down y exportación **XLSX multi-hoja (con fórmulas `SUM`/`IF`) / CSV / PDF**.
+    6. **Mantenedores:** Secciones con color único, matriz semanal de jornadas (`Mañana`, `Tarde`, `Noche`), turnos rotativos oficiales (`Turno A`, `Turno B`, `Turno C`, `Turno D` — `TOD` bloqueado), feriados de Chile y catálogo central de novedades.
+    7. **Administración:** Configuración cifrada `AES-256-GCM` de **SubQ Savant 1.4**, usuarios/roles/permisos, parámetros globales, respaldos JSON y tabla de auditoría inmutable (`configuration_audit_logs`, incluyendo registro de exportaciones **XLSX / CSV / PDF**).
+- **Backend (`server/`):** Fastify 5 + TypeScript ESM (`NodeNext`) + Drizzle ORM + PostgreSQL / PGlite embebido.
+  - Cliente oficial **SubQ Savant 1.4** (`subq-savant-1.4`) con protección anti-SSRF, caché SHA-256 acotado (5 min, máx. 60 entradas), detección de truncamiento y validación JSON estricta.
+- **Empaquetado Windows Zero Dependencies (`packaging/`):** Lanzador (`ControlProLauncher.cs`), instalador GUI y `/S` (`ControlProSetup.cs`) y desinstalador seguro (`ControlProUninstall.cs`) compilados nativamente con .NET Framework 4 x64 embebiendo Node.js + PostgreSQL PGlite + SPA Vite.
+
+---
+
+## Catálogo Oficial de Asistencia (Regla Centralizada)
+
+| Código | Significado | Clasificación estadística | Color |
+|---|---|---|---|
+| `P` | Presente | Asistencia | ![#10b981](https://img.shields.io/badge/P-Presente-10b981?style=flat-square) |
+| `PP` | Presente c/ retiro anticipado o permiso | Asistencia con incidencia | ![#0d9488](https://img.shields.io/badge/PP-Salida%20c%2F%20Permiso-0d9488?style=flat-square) |
+| `AT` | Atrasado | Asistencia con incidencia | ![#f97316](https://img.shields.io/badge/AT-Atrasado-f97316?style=flat-square) |
+| `AS` | Ausente sin aviso | Inasistencia | ![#ef4444](https://img.shields.io/badge/AS-Sin%20Aviso-ef4444?style=flat-square) |
+| `AC` | Ausente con aviso | Inasistencia | ![#f59e0b](https://img.shields.io/badge/AC-Con%20Aviso-f59e0b?style=flat-square) |
+| `LIB` | Libre / Descanso programado | Descanso *(no suma inasistencia)* | ![#14b8a6](https://img.shields.io/badge/LIB-Libre-14b8a6?style=flat-square) |
+| `LIC` | Licencia médica *(normaliza `L/C`, `L/M`, `L`)* | Ausencia justificada | ![#ec4899](https://img.shields.io/badge/LIC-Licencia-ec4899?style=flat-square) |
+| `VAC` | Vacaciones *(normaliza `V`, `VA`)* | Ausencia justificada | ![#3b82f6](https://img.shields.io/badge/VAC-Vacaciones-3b82f6?style=flat-square) |
+| `PE` | Permiso especial *(Matrimonio, Fallecimiento, Nacimiento, `C/P`)* | Permiso especial *(no suma inasistencia)* | ![#8b5cf6](https://img.shields.io/badge/PE-Permiso%20Especial-8b5cf6?style=flat-square) |
+| `PC` | Pacto compensatorio | Acuerdo compensatorio | ![#0284c7](https://img.shields.io/badge/PC-Pacto%20Comp.-0284c7?style=flat-square) |
 
 ---
 
 ## Requisitos para desarrollo
 
-- **Node.js** `22.12+` (verificado en `v26.14.0`).
-- **PostgreSQL 15+** opcional (en desarrollo local se puede ejecutar con `dev:memory` / PGlite sin base de datos externa).
+- **Node.js** `22.12+` (verificado localmente en `v26.14.0` y en CI Linux/Windows sobre Node `22`).
+- **PostgreSQL 15+** opcional (en desarrollo local se ejecuta con `dev:memory` / PGlite en memoria sin base externa).
 - En entornos Windows corporativos donde `cmd.exe` esté deshabilitado, definir en PowerShell:
   ```powershell
   $env:npm_config_script_shell = "pwsh"
@@ -54,33 +133,29 @@ Para producción con PostgreSQL externo, revisar [server/README.md](server/READM
 # Backend (tsc --noEmit, Vitest 39 pruebas, tsc -p tsconfig.build.json)
 Push-Location server
 npm run check
+npm audit --omit=dev --audit-level=moderate
 Pop-Location
 
 # Frontend (tsc --noEmit, Vitest 105 pruebas, Vite build)
 npm run check
+npm audit --omit=dev --audit-level=moderate
 ```
 
 ---
 
 ## Distribución y empaquetado Windows (Debug, Portable y Setup)
 
-Genera en `release/v1.2.0/` los tres artefactos reproducibles y `checksums_sha256.txt`:
+Genera en `release/v1.2.1/` los tres artefactos reproducibles y `checksums_sha256.txt`:
 
 ```powershell
-& .\scripts\package-release.ps1 -Version "1.2.0"
+& .\scripts\package-release.ps1 -Version "1.2.1"
 ```
 
-Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQL globales, pruebas de persistencia tras reinicio, actualización conservando `data/` y desinstalación `/S`):
+Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQL globales, persistencia PGlite tras reinicio, actualización `/S` conservando `data/` y desinstalación `/S` sin procesos residuales):
 
 ```powershell
-& .\scripts\verify-packages.ps1 -Version "1.2.0"
+& .\scripts\verify-packages.ps1 -Version "1.2.1"
 ```
-
-### Formatos entregados
-
-1. **`ControlProCambiaso_v1.2.0_PORTABLE_ZERO_DEPENDENCIES.zip`** — Descomprimir y ejecutar `ControlProCambiaso.exe`. No requiere Node.js ni PostgreSQL instalados. Persiste datos en `data/` y logs en `logs/`.
-2. **`ControlProCambiaso_v1.2.0_SETUP_ZERO_DEPENDENCIES.exe`** — Instalador Windows (GUI y modo silencioso `/S --dir=<ruta>`). Conserva intacta la carpeta `data/` al actualizar y registra desinstalador en Agregar o quitar programas.
-3. **`ControlProCambiaso_v1.2.0_DEBUG.zip`** — Compilación servidor + source maps `.js.map` + fuentes + web estática + `Iniciar_Debug.ps1` para depuración local.
 
 ---
 
@@ -88,12 +163,13 @@ Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQ
 
 ```text
 .
-├── index.tsx                 Punto de entrada React + captura global de errores
-├── src/                      Frontend modular (context, domain, features, services, utils)
-├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0005 y standalone.ts
-├── packaging/                Fuentes C# nativas (.NET 4 x64) y recursos visuales corporativos
-├── scripts/                  Empaquetador reproducible y verificador en entorno limpio
-├── .github/workflows/        Pipeline CI/CD y release en GitHub Actions
-├── CHANGELOG.md              Registro de cambios técnicos y de auditoría
+├── index.html & index.tsx    Entrada web, favicons multi-resolución y captura global de errores
+├── public/                   Favicon vectorial (.svg), ICO multi-tamaño (16..256px) y apple-touch-icon
+├── src/                      Frontend modular (assets/branding, context, domain, features, services, utils)
+├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0005, SubQ 1.4 y standalone.ts
+├── packaging/                Fuentes C# nativas (.NET 4 x64), wizard_banner HiDPI y cambiaso.ico 256px
+├── scripts/                  Empaquetador reproducible y verificador en entorno limpio Windows
+├── .github/workflows/        Pipeline CI/CD y publicación automática de Releases en main y tags v*
+├── CHANGELOG.md              Registro histórico de cambios técnicos y auditoría
 └── RELEASE_NOTES.md          Notas de lanzamiento e integridad SHA-256
 ```
