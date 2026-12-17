@@ -26,6 +26,9 @@ export const GANTT_TYPES: Record<GanttMark, GanttTypeConfig> = {
   VAC: { label: 'Vacaciones', description: 'Ausencia justificada por vacaciones', cell: 'bg-blue-500 text-white', dot: 'bg-blue-500' },
   AT: { label: 'Atrasado', description: 'Asistencia con incidencia de atraso', cell: 'bg-orange-500 text-white', dot: 'bg-orange-500' },
   PC: { label: 'Pacto Compensatorio', description: 'Acuerdo compensatorio de jornada', cell: 'bg-indigo-500 text-white', dot: 'bg-indigo-500' },
+  A: { label: 'Ausente (sin clasificar)', description: 'Ausencia genérica pendiente de clasificación', cell: 'bg-rose-500 text-white', dot: 'bg-rose-500' },
+  'C/P': { label: 'Con permiso', description: 'Permiso otorgado (no es inasistencia)', cell: 'bg-fuchsia-500 text-white', dot: 'bg-fuchsia-500' },
+  'C/T': { label: 'Cambio de turno', description: 'Cambio de turno autorizado', cell: 'bg-sky-500 text-white', dot: 'bg-sky-500' },
 };
 
 export const GANTT_MARK_ORDER: GanttMark[] = [...OFFICIAL_ATTENDANCE_CODES];

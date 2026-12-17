@@ -34,3 +34,10 @@ server/.pglite-data/
 # Artefactos empaquetados y staging de compilación
 release/
 packaging/out/
+
+# Respaldos generados por operaciones administrativas
+backups/
+server/backups/
+
+# TypeScript incremental build info
+*.tsbuildinfo

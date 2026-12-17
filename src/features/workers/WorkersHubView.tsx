@@ -157,6 +157,12 @@ export const WorkersHubView: React.FC = () => {
     [filteredWorkers, safePage, pageSize]
   );
 
+  const selectedInFilterCount = useMemo(
+    () => filteredWorkers.reduce((acc, w) => acc + (selectedIds.has(w.id) ? 1 : 0), 0),
+    [filteredWorkers, selectedIds]
+  );
+  const selectedOutsideFilterCount = selectedIds.size - selectedInFilterCount;
+
   const deletionExpectedConfirmation = deletionPreview
     ? deletionMode === 'PHYSICAL'
       ? deletionPreview.confirmation.physical
@@ -579,6 +585,14 @@ export const WorkersHubView: React.FC = () => {
                       >
                         Sel. página ({pagedWorkers.length})
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={filteredWorkers.length === 0}
+                        onClick={() => setSelectedIds(new Set(filteredWorkers.map(w => w.id)))}
+                      >
+                        Sel. resultados ({filteredWorkers.length})
+                      </Button>
                       {selectedIds.size > 0 && (
                         <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
                           Limpiar ({selectedIds.size})
@@ -617,7 +631,12 @@ export const WorkersHubView: React.FC = () => {
             <Card className="p-4 border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-900/10">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm font-bold text-slate-700 dark:text-gray-200">
-                  Seleccionados en página/filtro: <span className="text-indigo-600 font-black">{selectedIds.size}</span>
+                  Seleccionados: <span className="text-indigo-600 font-black">{selectedIds.size}</span>
+                  {selectedOutsideFilterCount > 0 && (
+                    <span className="ml-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      ({selectedOutsideFilterCount} fuera del filtro actual)
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
@@ -627,6 +646,30 @@ export const WorkersHubView: React.FC = () => {
                   >
                     Seleccionar página
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={filteredWorkers.length === 0}
+                    onClick={() => setSelectedIds(new Set(filteredWorkers.map(w => w.id)))}
+                  >
+                    Seleccionar resultados ({filteredWorkers.length})
+                  </Button>
+                  {selectedOutsideFilterCount > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setSelectedIds(prev => {
+                          const next = new Set(prev);
+                          const visible = new Set(filteredWorkers.map(w => w.id));
+                          for (const id of prev) if (!visible.has(id)) next.delete(id);
+                          return next;
+                        })
+                      }
+                    >
+                      Quitar no visibles
+                    </Button>
+                  )}
                   <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
                     Limpiar selección
                   </Button>

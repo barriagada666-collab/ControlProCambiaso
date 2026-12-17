@@ -13,6 +13,7 @@ import { useApp } from '../../context/AppContext';
 import { useToast } from '../../hooks/useToast';
 import { AiConnectionStatus, MenuRouteId, SubqTestResult, UserRole } from '../../types/domain';
 import { downloadJsonFile } from '../../services/excelExportService';
+import type { DatabaseResetMode, DatabaseResetPreview, DatabaseResetResult } from '../../services/apiClient';
 
 type AdminTab = 'ai' | 'users' | 'permissions' | 'config' | 'audit' | 'backup';
 
@@ -49,6 +50,8 @@ export const AdminView: React.FC = () => {
     rollbackImportBatch,
     exportSystemBackup,
     restoreSystemBackup,
+    previewDatabaseReset,
+    resetDatabase,
     loadDemoData,
   } = useApp();
   const { toast, showToast, hideToast } = useToast();
@@ -89,6 +92,15 @@ export const AdminView: React.FC = () => {
   const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(null);
   const [busyConfirm, setBusyConfirm] = useState(false);
 
+  // --- Estado Limpieza de base de datos ---
+  const [resetPreview, setResetPreview] = useState<DatabaseResetPreview | null>(null);
+  const [resetMode, setResetMode] = useState<DatabaseResetMode>('OPERATIONAL');
+  const [resetPhrase, setResetPhrase] = useState('');
+  const [resetReason, setResetReason] = useState('');
+  const [resetPreviewBusy, setResetPreviewBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetResult, setResetResult] = useState<DatabaseResetResult | null>(null);
+
   useEffect(() => {
     if (aiConfig) {
       setModelInput(aiConfig.model);
@@ -107,6 +119,52 @@ export const AdminView: React.FC = () => {
     setWorkingDays(systemParams.workingDays);
     setDefaultShift(systemParams.defaultShift);
   }, [systemParams]);
+
+  const resetPlan = resetPreview ? (resetMode === 'FULL' ? resetPreview.full : resetPreview.operational) : null;
+  const resetPhraseMatches = Boolean(resetPlan && resetPhrase.trim() === resetPlan.confirmationPhrase);
+
+  const loadResetPreview = async () => {
+    setResetPreviewBusy(true);
+    try {
+      const preview = await previewDatabaseReset();
+      if (preview) {
+        setResetPreview(preview);
+        setResetResult(null);
+        setResetPhrase('');
+      } else {
+        showToast('No se pudo obtener la vista previa de la limpieza.', 'error');
+      }
+    } finally {
+      setResetPreviewBusy(false);
+    }
+  };
+
+  const executeReset = async () => {
+    if (!resetPlan || !resetPhraseMatches) return;
+    setResetBusy(true);
+    try {
+      const result = await resetDatabase({
+        mode: resetMode,
+        confirmation: resetPlan.confirmationPhrase,
+        reason: resetReason.trim() || undefined,
+      });
+      if (result) {
+        setResetResult(result);
+        setResetPreview(null);
+        setResetPhrase('');
+        setResetReason('');
+        void refreshAdminAudit();
+        showToast(
+          result.mode === 'FULL' ? 'Base restablecida. Recarga la aplicación para continuar.' : 'Datos operativos eliminados correctamente.',
+          'success'
+        );
+      } else {
+        showToast('No se pudo ejecutar la limpieza; no se modificaron datos.', 'error');
+      }
+    } finally {
+      setResetBusy(false);
+    }
+  };
 
   if (user?.role !== UserRole.ADMIN) {
     return (
@@ -503,7 +561,7 @@ export const AdminView: React.FC = () => {
                       </select>
                     </td>
                     <td className="p-3">
-                      <Badge color={u.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                      <Badge color={u.active ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200' : 'bg-slate-200 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}>
                         {u.active ? 'Activo' : 'Inactivo'}
                       </Badge>
                     </td>
@@ -656,7 +714,7 @@ export const AdminView: React.FC = () => {
                       )
                     }
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                      active ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-200 text-slate-500'
+                      active ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-200 text-slate-600 dark:border-gray-700 dark:text-slate-300'
                     }`}
                   >
                     {d.label}
@@ -729,7 +787,7 @@ export const AdminView: React.FC = () => {
                       <td className="p-2.5">{b.importedBy ?? 'sistema'}</td>
                       <td className="p-2.5 font-mono">{b.acceptedCount}</td>
                       <td className="p-2.5">
-                        <Badge color={b.status === 'APPLIED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
+                        <Badge color={b.status === 'APPLIED' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200' : 'bg-slate-200 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}>
                           {b.status}
                         </Badge>
                       </td>
@@ -894,6 +952,152 @@ export const AdminView: React.FC = () => {
               </Button>
             </div>
           </Card>
+
+          <div className="md:col-span-2">
+            <Card className="p-6 space-y-4 border-red-200/80 dark:border-red-900/50">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                    <Icon name="database" className="w-5 h-5 text-red-600 dark:text-red-400" />
+                    Limpiar base de datos
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1 max-w-2xl">
+                    Solo administradores. Se genera y verifica un respaldo JSON antes de eliminar, y todo se ejecuta en una transacción con auditoría.
+                  </p>
+                </div>
+                <Button variant="secondary" icon="refresh" isLoading={resetPreviewBusy} disabled={resetBusy} onClick={loadResetPreview}>
+                  {resetPreview ? 'Actualizar vista previa' : 'Ver vista previa'}
+                </Button>
+              </div>
+
+              {resetPreview && resetPlan && (
+                <div className="space-y-4">
+                  <div className="inline-flex flex-wrap gap-1.5 rounded-2xl bg-slate-100 dark:bg-gray-900 p-1.5" role="tablist" aria-label="Alcance de la limpieza">
+                    {(['OPERATIONAL', 'FULL'] as const).map(mode => {
+                      const active = resetMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => { setResetMode(mode); setResetPhrase(''); }}
+                          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${active ? 'bg-white dark:bg-gray-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                          {mode === 'OPERATIONAL' ? 'Limpiar datos operativos' : 'Restablecer toda la base'}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="rounded-2xl border border-red-200 dark:border-red-900/50 overflow-hidden">
+                      <div className="px-3 py-2 bg-red-50 dark:bg-red-950/40 flex items-center justify-between gap-2">
+                        <span className="text-xs font-black uppercase text-red-700 dark:text-red-300">Se eliminará</span>
+                        <span className="text-xs font-bold text-red-700 dark:text-red-300">{resetPlan.totalToDelete} registros</span>
+                      </div>
+                      <ul className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 text-xs">
+                        {resetPlan.deleteTables.map(t => (
+                          <li key={t.key} className="px-3 py-2 flex items-center justify-between gap-3">
+                            <span className="text-slate-700 dark:text-slate-200">{t.label}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white">{t.count}</span>
+                          </li>
+                        ))}
+                        {resetPlan.deleteTables.length === 0 && (
+                          <li className="px-3 py-3 text-center text-slate-500">Sin registros para eliminar.</li>
+                        )}
+                      </ul>
+                    </div>
+                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/50 overflow-hidden">
+                      <div className="px-3 py-2 bg-emerald-50 dark:bg-emerald-950/40">
+                        <span className="text-xs font-black uppercase text-emerald-700 dark:text-emerald-300">Se conservará</span>
+                      </div>
+                      <ul className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-gray-700 text-xs">
+                        {resetPlan.preserveTables.map(t => (
+                          <li key={t.key} className="px-3 py-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-slate-700 dark:text-slate-200">{t.label}</span>
+                              <span className="font-mono font-bold text-slate-900 dark:text-white">{t.count}</span>
+                            </div>
+                            {t.reason && <p className="text-[11px] text-slate-500 mt-0.5">{t.reason}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-1.5 text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-2xl p-3">
+                    {resetPlan.warnings.map(w => (
+                      <li key={w} className="flex gap-2">
+                        <Icon name="alert" className="w-4 h-4 shrink-0" />
+                        <span>{w}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                    <Input
+                      label="Motivo (opcional)"
+                      value={resetReason}
+                      maxLength={300}
+                      disabled={resetBusy}
+                      onChange={e => setResetReason(e.target.value)}
+                      placeholder="Ej: inicio de año 2026"
+                    />
+                    <Input
+                      label={`Escribe: ${resetPlan.confirmationPhrase}`}
+                      value={resetPhrase}
+                      disabled={resetBusy}
+                      onChange={e => setResetPhrase(e.target.value)}
+                      placeholder={resetPlan.confirmationPhrase}
+                    />
+                    <Button variant="danger" icon="trash" isLoading={resetBusy} disabled={!resetPhraseMatches || resetBusy} onClick={executeReset}>
+                      Ejecutar limpieza
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    {resetMode === 'FULL'
+                      ? 'Al finalizar deberás recargar la aplicación. Se conserva una cuenta de acceso.'
+                      : 'Los trabajadores, usuarios y configuraciones se conservan.'}
+                  </p>
+                </div>
+              )}
+
+              {resetResult && (
+                <div className="rounded-2xl border border-slate-200 dark:border-gray-700 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-black text-slate-800 dark:text-white">Limpieza completada</h4>
+                    <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">
+                      {resetResult.mode === 'FULL' ? 'Restablecimiento total' : 'Datos operativos'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-slate-500 break-all">
+                    Respaldo: <span className="font-mono">{resetResult.backupPath}</span>
+                    {resetResult.preservedAdmin ? ` · Cuenta conservada: ${resetResult.preservedAdmin}` : ''}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(resetResult.deleted).filter(([, n]) => n > 0).map(([key, n]) => (
+                      <span key={key} className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 dark:bg-gray-900 text-slate-700 dark:text-slate-200">
+                        {key}: {n}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      icon="download"
+                      onClick={() => downloadJsonFile(`Respaldo_ControlPro_${resetResult.mode}_${new Date().toISOString().slice(0, 10)}.json`, resetResult.backup)}
+                    >
+                      Descargar respaldo
+                    </Button>
+                    <Button variant="secondary" icon="refresh" onClick={() => window.location.reload()}>
+                      Recargar aplicación
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          </div>
         </div>
       )}
 

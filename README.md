@@ -1,21 +1,21 @@
 
-## Descargas Directas Oficiales — v1.2.2 (Windows x64)
+## Descargas Directas Oficiales — v1.3.0 (Windows x64)
 
 Haz clic directamente en cualquiera de los paquetes oficiales para descargar el ejecutable o el instalador sin pasos previos:
 
-[![Descargar Setup EXE](https://img.shields.io/badge/Descargar%20Setup%20(.exe)-Zero%20Dependencies-025e87?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe)
-[![Descargar Portable ZIP](https://img.shields.io/badge/Descargar%20Portable%20(.zip)-Zero%20Dependencies-1684a5?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip)
-[![Descargar Debug ZIP](https://img.shields.io/badge/Descargar%20Debug%20(.zip)-Node.js%2022%2B-082840?style=for-the-badge&logo=visualstudiocode&logoColor=c8a878)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_DEBUG.zip)
-[![Verificar SHA-256](https://img.shields.io/badge/SHA--256-checksums__sha256.txt-059669?style=for-the-badge&logo=letsencrypt&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/checksums_sha256.txt)
+[![Descargar Setup EXE](https://img.shields.io/badge/Descargar%20Setup%20(.exe)-Zero%20Dependencies-025e87?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_SETUP_ZERO_DEPENDENCIES.exe)
+[![Descargar Portable ZIP](https://img.shields.io/badge/Descargar%20Portable%20(.zip)-Zero%20Dependencies-1684a5?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_PORTABLE_ZERO_DEPENDENCIES.zip)
+[![Descargar Debug ZIP](https://img.shields.io/badge/Descargar%20Debug%20(.zip)-Node.js%2022%2B-082840?style=for-the-badge&logo=visualstudiocode&logoColor=c8a878)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_DEBUG.zip)
+[![Verificar SHA-256](https://img.shields.io/badge/SHA--256-checksums__sha256.txt-059669?style=for-the-badge&logo=letsencrypt&logoColor=white)](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/checksums_sha256.txt)
 
-| Archivo Oficial (`v1.2.2`) | Descripción | Requisitos externos | Descarga Directa |
+| Archivo Oficial (`v1.3.0`) | Descripción | Requisitos externos | Descarga Directa |
 |---|---|---|---|
-| **Setup Zero Dependencies (`.exe`)** | Instalador nativo .NET 4 x64 con interfaz gráfica Cambiaso, soporte silencioso `/S --dir=<ruta>`, registro de desinstalación y actualización preservando `data/`. | Ninguno | [`ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_SETUP_ZERO_DEPENDENCIES.exe) |
-| **Portable Zero Dependencies (`.zip`)** | Ejecutar `ControlProCambiaso.exe` directamente desde cualquier carpeta con persistencia automática en `data\pglite` y logs en `logs\`. | Ninguno | [`ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_PORTABLE_ZERO_DEPENDENCIES.zip) |
-| **Distribución Debug (`.zip`)** | Build compilado ESM con `.js.map`, fuentes `server/src`, migraciones `0000..0006`, SPA compilada e `Iniciar_Debug.ps1`. | Node.js `>= 22` | [`ControlProCambiaso_v1.2.2_DEBUG.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/ControlProCambiaso_v1.2.2_DEBUG.zip) |
-| **`checksums_sha256.txt`** | Hash SHA-256 de todos los artefactos oficiales generados por CI y validados en entorno limpio. | — | [`checksums_sha256.txt`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.2.2/checksums_sha256.txt) |
+| **Setup Zero Dependencies (`.exe`)** | Instalador nativo .NET 4 x64 con interfaz gráfica Cambiaso, soporte silencioso `/S --dir=<ruta>`, registro de desinstalación y actualización preservando `data/`. | Ninguno | [`ControlProCambiaso_v1.3.0_SETUP_ZERO_DEPENDENCIES.exe`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_SETUP_ZERO_DEPENDENCIES.exe) |
+| **Portable Zero Dependencies (`.zip`)** | Ejecutar `ControlProCambiaso.exe` directamente desde cualquier carpeta con persistencia automática en `data\pglite` y logs en `logs\`. | Ninguno | [`ControlProCambiaso_v1.3.0_PORTABLE_ZERO_DEPENDENCIES.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_PORTABLE_ZERO_DEPENDENCIES.zip) |
+| **Distribución Debug (`.zip`)** | Build compilado ESM con `.js.map`, fuentes `server/src`, migraciones `0000..0007`, SPA compilada e `Iniciar_Debug.ps1`. | Node.js `>= 22` | [`ControlProCambiaso_v1.3.0_DEBUG.zip`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/ControlProCambiaso_v1.3.0_DEBUG.zip) |
+| **`checksums_sha256.txt`** | Hash SHA-256 de todos los artefactos oficiales generados por CI y validados en entorno limpio. | — | [`checksums_sha256.txt`](https://github.com/barriagada666-collab/ControlProCambiaso/releases/download/v1.3.0/checksums_sha256.txt) |
 
-> **Nota sobre GitHub:** Los archivos descargables están publicados en [**GitHub Releases → Assets (`v1.2.2 Latest`)**](https://github.com/barriagada666-collab/ControlProCambiaso/releases/tag/v1.2.2) y en los botones superiores. El panel lateral **Packages** corresponde únicamente a registros Docker/npm y no se utiliza para instaladores Windows.
+> **Nota sobre GitHub:** Los archivos descargables están publicados en [**GitHub Releases → Assets (`v1.3.0 Latest`)**](https://github.com/barriagada666-collab/ControlProCambiaso/releases/tag/v1.3.0) y en los botones superiores. El panel lateral **Packages** corresponde únicamente a registros Docker/npm y no se utiliza para instaladores Windows.
 
 ---
 
@@ -127,16 +127,16 @@ npm audit --omit=dev --audit-level=moderate
 
 ## Distribución y empaquetado Windows (Debug, Portable y Setup)
 
-Genera en `release/v1.2.2/` los tres artefactos reproducibles y `checksums_sha256.txt`:
+Genera en `release/v1.3.0/` los tres artefactos reproducibles y `checksums_sha256.txt`:
 
 ```powershell
-& .\scripts\package-release.ps1 -Version "1.2.2"
+& .\scripts\package-release.ps1 -Version "1.3.0"
 ```
 
 Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQL globales, persistencia PGlite tras reinicio, actualización `/S` conservando `data/` y desinstalación `/S` sin procesos residuales):
 
 ```powershell
-& .\scripts\verify-packages.ps1 -Version "1.2.2"
+& .\scripts\verify-packages.ps1 -Version "1.3.0"
 ```
 
 ---
@@ -148,7 +148,7 @@ Validación automatizada en entorno limpio aislado (`PATH` sin Node ni PostgreSQ
 ├── index.html & index.tsx    Entrada web, favicons multirresolución y captura global de errores
 ├── public/                   Favicon vectorial (.svg), ICO de múltiples tamaños (16..256px) y apple-touch-icon
 ├── src/                      Frontend modular (assets/branding, context, domain, features, services, utils)
-├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0006, SubQ 1.4 y standalone.ts
+├── server/                   API Fastify 5, Drizzle ORM, migraciones 0000..0007, SubQ 1.4 y standalone.ts
 ├── packaging/                Fuentes C# nativas (.NET 4 x64), wizard_banner HiDPI y cambiaso.ico 256px
 ├── scripts/                  Empaquetador reproducible y verificador en entorno limpio Windows
 ├── .github/workflows/        Pipeline CI/CD y publicación automática de Releases en main y tags v*

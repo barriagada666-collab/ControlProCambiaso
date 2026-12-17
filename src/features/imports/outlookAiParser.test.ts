@@ -354,7 +354,7 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(vacRec?.originalCode).toBe('V');
 
     const absRec = res.rows.find(r => r.workerId === 'e1' && r.dateKey === '2026-11-21');
-    expect(absRec?.typeCode).toBe('AS');
+    expect(absRec?.typeCode).toBe('A');
 
     const licRec = res.rows.find(r => r.workerId === 'e2' && r.dateKey === '2026-11-11');
     expect(licRec?.typeCode).toBe('LIC');
@@ -364,8 +364,8 @@ Dylan Jorquera RUT: 19.728.693-8 Ausente
     expect(atRec?.typeCode).toBe('AT');
 
     const cpRec = res.rows.find(r => r.workerId === 'e4' && r.dateKey === '2026-11-28');
-    expect(cpRec?.typeCode).toBe('PE');
-    expect(cpRec?.originalCode).toBe('C/P');
+    expect(cpRec?.typeCode).toBe('C/P');
+    expect(cpRec?.originalCode).toBeUndefined();
 
     // Hector Montiel con RUT inválido 18.32.343-0 queda marcado para revisión sin bloquear al resto
     const hectorRows = res.rows.filter(r => r.workerName.includes('HECTOR MONTIEL'));

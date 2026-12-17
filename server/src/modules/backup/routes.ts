@@ -1,13 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppDb } from '../../db/client.js';
-import {
-  attendanceRecords,
-  attendanceTypes,
-  sections,
-  workers,
-} from '../../db/schema.js';
+import { attendanceTypes, workers } from '../../db/schema.js';
 import { ATTENDANCE_STATUSES, OFFICIAL_ATTENDANCE_CODES } from '../../domain/attendance.js';
 import { isValidDateKey } from '../../domain/dates.js';
 import { formatRut, getRutError } from '../../domain/rut.js';
@@ -19,6 +14,7 @@ import { upsertAttendanceBulk } from '../attendance/repository.js';
 import { createWorker, findByRut } from '../workers/repository.js';
 import { createWorkerSchema } from '../workers/schemas.js';
 import { appendConfigAudit } from '../schedules/repository.js';
+import { buildBackupPayload } from './payload.js';
 
 const OFFICIAL_CODE_SET = new Set<string>(OFFICIAL_ATTENDANCE_CODES);
 const hhMmOptional = z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/).optional();
@@ -56,104 +52,26 @@ const restoreSchema = z.object({
   exportedAt: z.string().max(60).optional(),
   sections: z.array(z.string().trim().min(1).max(80)).max(200).default([]),
   catalog: z.array(
-    createCatalogSchema.extend({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{1,30}$/) })
+    createCatalogSchema.extend({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_/]{1,30}$/) })
   ).max(200).default([]),
   workers: z.array(createWorkerSchema).max(5000).default([]),
   attendance: z.array(restoreAttendanceItemSchema).max(50000).default([]),
 }).strict();
 
-const safeParseComp = (raw?: string | null): Record<string, unknown> | undefined => {
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 export const registerBackupRoutes = (app: FastifyInstance, db: AppDb): void => {
   app.get('/api/backup/export', { preHandler: requireRole('ADMIN') }, async request => {
-    const [sectionRows, catalogRows, workerRows, attendanceRows] = await Promise.all([
-      db.select().from(sections).orderBy(asc(sections.name)),
-      db.select().from(attendanceTypes).orderBy(asc(attendanceTypes.sortOrder), asc(attendanceTypes.name)),
-      db.select().from(workers).orderBy(asc(workers.name)),
-      db.select().from(attendanceRecords).orderBy(asc(attendanceRecords.dateKey)),
-    ]);
+    const payload = await buildBackupPayload(db);
 
     await appendConfigAudit(db, {
       entityType: 'BACKUP',
       entityId: `backup-export-${Date.now()}`,
       action: 'EXPORT_JSON',
-      newConfig: { workers: workerRows.length, attendance: attendanceRows.length },
+      newConfig: { workers: payload.workers.length, attendance: payload.attendance.length },
       changedBy: request.user?.username ?? 'admin',
       reason: 'Exportación de respaldo integral JSON',
     });
 
-    const rutById = new Map(workerRows.map(w => [w.id, w.rut]));
-    return {
-      version: 'controlpro-backup-v1',
-      exportedAt: new Date().toISOString(),
-      sections: sectionRows.map(s => s.name),
-      catalog: catalogRows.map(c => ({
-        code: c.code,
-        name: c.name,
-        shortCode: c.shortCode,
-        baseStatus: c.baseStatus,
-        category: c.category,
-        statisticalTreatment: c.statisticalTreatment,
-        allowsPeriod: c.allowsPeriod,
-        requiresAuthorization: c.requiresAuthorization,
-        requiresSchedule: c.requiresSchedule,
-        color: c.color,
-        requiresReason: c.requiresReason,
-        requiresDocument: c.requiresDocument,
-        countsAsAbsence: c.countsAsAbsence,
-        active: c.active,
-        sortOrder: c.sortOrder,
-      })),
-      workers: workerRows.map(w => ({
-        rut: w.rut,
-        name: w.name,
-        section: w.section,
-        department: w.department,
-        jobTitle: w.jobTitle,
-        hireDate: String(w.hireDate).slice(0, 10),
-        active: w.active,
-        shift: w.shift,
-        scheduleCode: w.scheduleCode,
-        rotatingShiftCode: w.rotatingShiftCode,
-      })),
-      attendance: attendanceRows.map(a => ({
-        workerRut: rutById.get(a.workerId) ?? '',
-        dateKey: String(a.dateKey).slice(0, 10),
-        status: a.status,
-        typeCode: a.typeCode ?? undefined,
-        section: a.section ?? undefined,
-        reason: a.reason ?? undefined,
-        comment: a.comment ?? undefined,
-        documentRef: a.documentRef ?? undefined,
-        scheduleCode: a.scheduleCode ?? undefined,
-        rotatingShiftCode: (a.rotatingShiftCode as 'A' | 'B' | 'C' | 'D' | null | undefined) ?? undefined,
-        periodEndDate: a.periodEndDate ? String(a.periodEndDate).slice(0, 10) : undefined,
-        scheduledStartTime: a.scheduledStartTime ?? undefined,
-        scheduledEndTime: a.scheduledEndTime ?? undefined,
-        scheduledHours: a.scheduledMinutes != null ? Math.round((a.scheduledMinutes / 60) * 100) / 100 : undefined,
-        workedHours: a.workedMinutes != null ? Math.round((a.workedMinutes / 60) * 100) / 100 : undefined,
-        actualStartTime: a.actualStartTime ?? undefined,
-        actualEndTime: a.actualEndTime ?? undefined,
-        lateMinutes: a.lateMinutes ?? undefined,
-        earlyExitMinutes: a.earlyExitMinutes ?? undefined,
-        exitMode: a.exitMode ?? undefined,
-        crossesMidnight: a.crossesMidnight || undefined,
-        authorizedBy: a.authorizedBy ?? undefined,
-        notifiedBy: a.notifiedBy ?? undefined,
-        notifiedAt: a.notifiedAt ?? undefined,
-        compensatoryData: safeParseComp(a.compensatoryData),
-      })).filter(a => a.workerRut),
-    };
+    return payload;
   });
 
   app.post('/api/backup/restore', { preHandler: requireRole('ADMIN') }, async request => {

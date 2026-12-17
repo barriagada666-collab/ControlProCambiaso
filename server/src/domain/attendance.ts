@@ -22,6 +22,9 @@ export const OFFICIAL_ATTENDANCE_CODES = [
   'VAC',
   'AT',
   'PC',
+  'A',
+  'C/P',
+  'C/T',
 ] as const;
 export type OfficialAttendanceCode = (typeof OFFICIAL_ATTENDANCE_CODES)[number];
 
@@ -32,6 +35,7 @@ export type AttendanceCategory =
   | 'Asistencia'
   | 'Asistencia con incidencia'
   | 'Permiso especial'
+  | 'Permiso'
   | 'Acuerdo compensatorio';
 
 export type StatisticalTreatment =
@@ -44,7 +48,10 @@ export type StatisticalTreatment =
   | 'ASISTENCIA_INCIDENCIA_PP'
   | 'ASISTENCIA_INCIDENCIA_AT'
   | 'PERMISO_ESPECIAL'
-  | 'ACUERDO_COMPENSATORIO';
+  | 'ACUERDO_COMPENSATORIO'
+  | 'AUSENCIA_GENERICA'
+  | 'PERMISO_CON_PERMISO'
+  | 'CAMBIO_TURNO';
 
 export const ATTENDANCE_STATUS_LABELS: Record<AttendanceStatus, string> = {
   PRESENT: 'Presente',
@@ -84,7 +91,7 @@ export const PE_INITIAL_REASONS: string[] = [
   'Nacimiento de hijo o hija',
 ];
 
-/** Catálogo oficial único centralizado de asistencia e inasistencia (10 códigos oficiales). */
+/** Catálogo oficial único centralizado de asistencia e inasistencia. */
 export const OFFICIAL_ATTENDANCE_CATALOG: AttendanceTypeSeed[] = [
   {
     code: 'AS',
@@ -289,6 +296,66 @@ export const OFFICIAL_ATTENDANCE_CATALOG: AttendanceTypeSeed[] = [
     isSystem: true,
     sortOrder: 100,
   },
+  {
+    code: 'A',
+    name: 'Ausente (sin clasificar)',
+    shortCode: 'A',
+    baseStatus: 'ABSENT',
+    category: 'Inasistencia',
+    statisticalTreatment: 'AUSENCIA_GENERICA',
+    color: '#e11d48',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: true,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: false,
+    requiresSchedule: false,
+    metadataConfig: JSON.stringify({ pendingClassification: true }),
+    active: true,
+    isSystem: true,
+    sortOrder: 15,
+  },
+  {
+    code: 'C/P',
+    name: 'Con permiso',
+    shortCode: 'C/P',
+    baseStatus: 'PERMIT',
+    category: 'Permiso',
+    statisticalTreatment: 'PERMISO_CON_PERMISO',
+    color: '#d946ef',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: false,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: true,
+    requiresSchedule: false,
+    metadataConfig: '{}',
+    active: true,
+    isSystem: true,
+    sortOrder: 75,
+  },
+  {
+    code: 'C/T',
+    name: 'Cambio de turno',
+    shortCode: 'C/T',
+    baseStatus: 'PRESENT',
+    category: 'Asistencia con incidencia',
+    statisticalTreatment: 'CAMBIO_TURNO',
+    color: '#0ea5e9',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: false,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: true,
+    requiresSchedule: true,
+    metadataConfig: '{}',
+    active: true,
+    isSystem: true,
+    sortOrder: 95,
+  },
 ];
 
 /** Entradas legadas mantenidas como variantes históricas para integridad referencial en migraciones previas. */
@@ -425,7 +492,8 @@ const HISTORICAL_VARIANT_TO_OFFICIAL: Record<string, OfficialAttendanceCode> = {
   VACATION: 'VAC',
   // Variantes hacia códigos oficiales
   I: 'AS',
-  A: 'AS',
+  // A es ausencia genérica: nunca se convierte automáticamente en AS ni AC.
+  A: 'A',
   'S/A': 'AS',
   'S/AVISO': 'AS',
   ABSENT: 'AS',
@@ -445,6 +513,10 @@ const HISTORICAL_VARIANT_TO_OFFICIAL: Record<string, OfficialAttendanceCode> = {
   PE: 'PE',
   PERMIT: 'PE',
   PA: 'PE',
+  // C/P es la categoría propia "con permiso": no se convierte en PE.
+  'C/P': 'C/P',
+  // C/T es la categoría propia "cambio de turno": no se convierte en P.
+  'C/T': 'C/T',
   AT: 'AT',
   'A/T': 'AT',
   LATE: 'AT',

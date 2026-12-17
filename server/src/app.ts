@@ -11,6 +11,7 @@ import { registerAuth } from './plugins/auth.js';
 import { registerErrorHandler, tooManyRequests } from './plugins/errors.js';
 import { registerAttendanceRoutes } from './modules/attendance/routes.js';
 import { registerBackupRoutes } from './modules/backup/routes.js';
+import { registerResetRoutes } from './modules/backup/reset.js';
 import { registerAiRoutes } from './modules/ai/routes.js';
 import { registerAdminRoutes } from './modules/admin/routes.js';
 import { registerCatalogRoutes } from './modules/catalog/routes.js';
@@ -91,6 +92,7 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
     const limit =
       urlPath.startsWith('/api/ai/') ? 120
       : urlPath === '/api/backup/restore' ? 20
+      : urlPath === '/api/backup/reset' ? 5
       : 0;
     if (!limit) return;
     const now = Date.now();
@@ -157,6 +159,7 @@ export const buildApp = async ({ db, config, logger = false }: BuildAppOptions):
   registerAttendanceRoutes(app, db);
   registerImportRoutes(app, db);
   registerBackupRoutes(app, db);
+  registerResetRoutes(app, db, config);
   registerAiRoutes(app, db, config);
   registerAdminRoutes(app, db);
 

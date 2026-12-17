@@ -499,13 +499,13 @@ export const classifyNoveltyText = (
     return { ...fb, reason: 'Presente con retiro / permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
   }
 
-  // Cambio de turno ("C/T", "CT") -> Presente (P) con observación
-  if (norm === 'c/t' || norm === 'ct' || norm === 'c / t' || norm.includes('cambio de turno')) {
-    const fb = findCode('P', AttendanceStatus.PRESENT, ['PRESENT']);
+  // Cambio de turno ("C/T") -> C/T
+  if (norm === 'c/t' || norm === 'c / t' || norm.includes('cambio de turno')) {
+    const fb = findCode('C/T', AttendanceStatus.PRESENT, ['PRESENT']);
     return { ...fb, reason: 'Cambio de turno', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
   }
 
-  // Ausente con aviso ("avisó que no asistirá", "Ausente c/aviso", "C / Permiso") -> AC o PE
+  // Ausente con aviso ("avisó que no asistirá", "Ausente c/aviso", "C / Permiso") -> AC o C/P
   if (
     !norm.includes('sin aviso') &&
     !norm.includes('s/aviso') &&
@@ -516,13 +516,12 @@ export const classifyNoveltyText = (
         (norm.includes('c/aviso') || norm.includes('c / aviso') || norm.includes('con aviso') || norm.includes('c/a') || norm.includes('aviso') || norm.includes('enferm'))) ||
       norm.includes('c / permiso') ||
       norm.includes('c/permiso') ||
-      norm === 'c/p' ||
-      norm === 'cp'
+      norm === 'c/p'
     )
   ) {
-    if (norm.includes('c / permiso') || norm.includes('c/permiso') || norm === 'c/p' || norm === 'cp') {
-      const fb = findCode('PE', AttendanceStatus.PERMIT, ['PERMIT']);
-      return { ...fb, reason: 'Permiso Especial / Con permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
+    if (norm.includes('c / permiso') || norm.includes('c/permiso') || norm === 'c/p') {
+      const fb = findCode('C/P', AttendanceStatus.PERMIT, ['PERMIT']);
+      return { ...fb, reason: 'Con permiso', comment: cleaned, documentRef: '', incomplete: false, needsReview: false };
     }
     const fb = findCode('AC', AttendanceStatus.ABSENT, ['ABSENT_JUSTIFIED']);
     return {

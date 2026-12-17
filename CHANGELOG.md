@@ -2,6 +2,25 @@
 
 Todos los cambios relevantes posteriores a la etiqueta base `pre-audit-v1.0.0` (`95cfb2a`) se documentan aquí siguiendo el formato *Keep a Changelog*.
 
+## [1.3.0] — 2026-12-17
+
+### Trabajadores: CRUD Masivo y Estados
+- Selección múltiple en el mantenedor con contador de seleccionados, selección de todos los resultados filtrados y descarte de los no visibles al cambiar de filtro.
+- Acciones masivas de activar, desactivar y eliminar seleccionados con vista previa de dependencias, confirmación explícita y auditoría.
+- Los trabajadores inactivos desaparecen de selectores y registros operativos, pero permanecen consultables en el mantenedor y en los históricos.
+
+### Base de Datos: Limpieza Guiada
+- Nueva tarjeta **Limpiar base de datos** en Administración (solo `ADMIN`) con vista previa de tablas afectadas y conservadas, modalidades *datos operativos* y *restablecimiento total*.
+- Respaldo verificado previo, frase exacta de confirmación, ejecución transaccional y registro de auditoría; el respaldo queda descargable desde la interfaz.
+
+### Catálogo de Asistencia Normalizado
+- Incorporación de `A` (ausencia genérica), `C/P` (con permiso) y `C/T` (cambio de turno) como categorías propias, sin convertirlas en `AS`, `PE` ni `P`.
+- Alias históricos centralizados: `A/T → AT`, `V → VAC`, `L/M → LIC`, `L → LIC`, `P/P → PP`. `CP` y `CT` quedan sin equivalencia automática.
+- Importador, parser de IA, calendario, Gantt, dashboard, informes y exportador Excel consumen el catálogo central; migración `0007_attendance_legend_codes.sql` siembra los códigos nuevos de forma idempotente.
+
+### Verificación
+- Typecheck frontend y backend sin errores; `109/109` pruebas frontend y `47/47` pruebas backend aprobadas.
+
 ## [1.2.2] — 2026-12-17
 
 ### Releases Visibles en GitHub y Descargas Directas

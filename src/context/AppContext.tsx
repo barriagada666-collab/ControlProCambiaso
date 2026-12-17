@@ -33,6 +33,9 @@ import {
   checkBackendHealth,
   commitImportBatchApi,
   type CommitImportPayload,
+  type DatabaseResetMode,
+  type DatabaseResetPreview,
+  type DatabaseResetResult,
   type WorkerDeletionResult,
   copySectionScheduleApi,
   createCatalogApi,
@@ -48,6 +51,7 @@ import {
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
+  executeDatabaseResetApi,
   executeWorkerDeletionApi,
   exportBackupApi,
   fetchAdminAuditApi,
@@ -60,6 +64,7 @@ import {
   fetchSectionsApi,
   fetchUsersApi,
   parseWithSubqApi,
+  previewDatabaseResetApi,
   restoreBackupApi,
   rollbackImportBatchApi,
   saveAiConfigApi,
@@ -207,6 +212,8 @@ interface AppState {
   rollbackImportBatch: (batchId: string) => Promise<boolean>;
   exportSystemBackup: () => Promise<Record<string, unknown> | null>;
   restoreSystemBackup: (payload: unknown) => Promise<{ restoredWorkers: number; restoredAttendance: number; restoredCatalog: number } | null>;
+  previewDatabaseReset: () => Promise<DatabaseResetPreview | null>;
+  resetDatabase: (input: { mode: DatabaseResetMode; confirmation: string; reason?: string }) => Promise<DatabaseResetResult | null>;
   refreshPlanning: () => Promise<void>;
   updateWorkSchedule: (
     code: WorkScheduleCode,
@@ -1663,6 +1670,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   }, [user?.role, backendMode, authToken, replaceSections, handleApiError]);
 
+  const previewDatabaseReset = useCallback(async (): Promise<DatabaseResetPreview | null> => {
+    if (user?.role !== UserRole.ADMIN) return null;
+    if (backendMode !== 'api' || !authToken) {
+      setStorageError('La limpieza de base de datos requiere backend API conectado.');
+      return null;
+    }
+    try {
+      return await previewDatabaseResetApi(authToken);
+    } catch (error) {
+      handleApiError('previewDatabaseReset', error);
+      return null;
+    }
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const resetDatabase = useCallback(async (input: {
+    mode: DatabaseResetMode;
+    confirmation: string;
+    reason?: string;
+  }): Promise<DatabaseResetResult | null> => {
+    if (user?.role !== UserRole.ADMIN) return null;
+    if (backendMode !== 'api' || !authToken) {
+      setStorageError('La limpieza de base de datos requiere backend API conectado.');
+      return null;
+    }
+    try {
+      const result = await executeDatabaseResetApi(authToken, input);
+      const refreshed = await fetchInitialBackendData(authToken);
+      setWorkers(refreshed.workers);
+      setAttendance(refreshed.attendance);
+      setCatalog(refreshed.catalog.length > 0 ? refreshed.catalog : DEFAULT_ATTENDANCE_CATALOG);
+      setApiSections(refreshed.sectionItems);
+      replaceSections(refreshed.sections);
+      return result;
+    } catch (error) {
+      handleApiError('resetDatabase', error);
+      return null;
+    }
+  }, [user?.role, backendMode, authToken, replaceSections, handleApiError]);
+
   const clearUnimportedRows = useCallback(() => setUnimportedRows([]), []);
 
   const refreshPlanning = useCallback(async (): Promise<void> => {
@@ -1913,7 +1959,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
-    exportSystemBackup, restoreSystemBackup,
+    exportSystemBackup, restoreSystemBackup, previewDatabaseReset, resetDatabase,
     refreshPlanning, updateWorkSchedule, saveSectionSchedule, copySectionSchedule, saveShiftConfig,
     syncChileanHolidays, createCustomHoliday, deleteChileanHoliday, createScheduleException, deleteScheduleException, assignWorkerSchedule,
     loadDemoData, setUnimportedRows, clearUnimportedRows, dismissStorageError,
@@ -1926,7 +1972,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
     addCatalogItem, updateCatalogItem, toggleCatalogItem, loadAttendanceHistory, commitSmartImport, rollbackImportBatch,
-    exportSystemBackup, restoreSystemBackup,
+    exportSystemBackup, restoreSystemBackup, previewDatabaseReset, resetDatabase,
     refreshPlanning, updateWorkSchedule, saveSectionSchedule, copySectionSchedule, saveShiftConfig,
     syncChileanHolidays, createCustomHoliday, deleteChileanHoliday, createScheduleException, deleteScheduleException, assignWorkerSchedule,
     loadDemoData, clearUnimportedRows, dismissStorageError,

@@ -532,13 +532,14 @@ export const analyzeAttendanceTextWithSubq = async (
 
   const isTabularDictMode = input.text.startsWith('[MODO_NORMALIZACION_TABULAR_CSV]');
   const catalogCodesList = input.catalog.map(c => `${c.code}=${c.name}`).join('; ');
+  const catalogCodesOnly = input.catalog.map(c => c.code).join(',');
 
   const systemPrompt = isTabularDictMode
     ? [
-        'Eres analista de control de asistencia en Chile usando ÚNICAMENTE el Catálogo Oficial Centralizado de 10 códigos.',
+        'Eres analista de control de asistencia en Chile usando ÚNICAMENTE el Catálogo Oficial Centralizado.',
         'Recibes en CSV compacto leyendas de planilla Excel, códigos únicos encontrados y (opcionalmente) celdas de texto libre ambiguo.',
         'Responde EXCLUSIVAMENTE JSON compacto: {"codeMap":{...},"rows":[[workerName,rut,section,dateStart,dateEnd,typeCode,reason,observations,scheduleCode,shiftCode]],"warnings":[...]}.',
-        'REGLA codeMap: Mapea CADA código/símbolo recibido en CODIGOS_CELDA_CSV a uno exacto de [AS,AC,LIB,LIC,P,PP,PE,VAC,AT,PC] según las leyendas del libro (ej: L->LIC, L/C->LIC, L/M->LIC, VA->VAC, V->VAC, P/P->PP, S/A->AS, C/A->AC).',
+        `REGLA codeMap: Mapea CADA código/símbolo recibido en CODIGOS_CELDA_CSV a uno exacto de [${catalogCodesOnly}] según las leyendas del libro (ej: L->LIC, L/C->LIC, L/M->LIC, VA->VAC, V->VAC, P/P->PP, S/A->AS, C/A->AC). A, C/P y C/T son categorías propias: NO conviertas A en AS/AC, C/P en PE ni C/T en P. Si no hay equivalencia inequívoca, no mapees el código y repórtalo en warnings.`,
         'REGLA rows: Emite filas SOLO para FILAS_TEXTO_AMBIGUO_CSV si existen; si no hay texto ambiguo, devuelve "rows":[]. Turnos válidos SOLO A,B,C,D (JAMÁS TOD).',
         `Año ref: ${input.referenceYear ?? new Date().getFullYear()}. Secciones: ${input.sections.join(', ')}.`,
         `Catálogo oficial: ${catalogCodesList}.`,
@@ -548,7 +549,7 @@ export const analyzeAttendanceTextWithSubq = async (
         'Responde EXCLUSIVAMENTE JSON compacto con tuplas posicionales:',
         '{"rows":[[workerName,rut,section,dateStart,dateEnd,typeCode,reason,observations,scheduleCode,shiftCode]],"warnings":[]}',
         'Donde: dateStart/dateEnd en YYYY-MM-DD (si es 1 día repítelo o deja ""; si es rango consecutivo emite 1 fila), scheduleCode=(MANANA|TARDE|NOCHE|""), shiftCode=(A|B|C|D|"" JAMÁS TOD).',
-        'typeCode SOLO puede ser uno de los 10 códigos oficiales: AS (Ausente sin aviso / S/A), AC (Ausente con aviso / C/A), LIB (Libre/descanso; NO es inasistencia), LIC (Licencia médica; normaliza L, L/C, L/M -> LIC), P (Presente), PP (Presente c/ retiro anticipado o permiso; P/P), PE (Permiso Especial: Matrimonio, Fallecimiento, Nacimiento), VAC (Vacaciones; normaliza V, VA -> VAC), AT (Atrasado / A/T), PC (Pacto Compensatorio).',
+        `typeCode SOLO puede ser uno de los códigos oficiales [${catalogCodesOnly}] con el significado del catálogo. Normaliza: L, L/C, L/M -> LIC; V, VA -> VAC; A/T -> AT; P/P -> PP; S/A -> AS; C/A -> AC. A, C/P y C/T son categorías propias: NO conviertas A en AS/AC, C/P en PE ni C/T en P. Si no hay equivalencia inequívoca, deja el código sin inventar y repórtalo en warnings.`,
         'NO inventes trabajador, RUT, fecha, jornada ni turno; déjalos "". Preserva en observations detalles de horas o aclaraciones del texto.',
         `Año ref: ${input.referenceYear ?? new Date().getFullYear()}. Secciones: ${input.sections.join(', ')}.`,
         `Catálogo: ${catalogCodesList}.`,

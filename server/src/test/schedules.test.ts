@@ -238,7 +238,7 @@ describe('módulo integral de jornadas, turnos A/B/C/D, LIB/PE y feriados de Chi
     });
     expect(okHolidayEx.statusCode).toBe(201);
 
-    // Normalización histórica y registro completo de los 10 códigos oficiales: AS, AC, LIB, LIC (L/C, L), P, PP, PE, VAC (V, VA), AT, PC
+    // Normalización histórica y registro completo de los códigos oficiales: AS, AC, LIB, LIC (L/C, L), P, PP, PE, VAC (V, VA), AT, PC
     const viewer = await authHeaders('VIEWER');
     const recExpectations: Array<{ dateKey: string; payload: Record<string, unknown>; expectCode: string; expectOriginal?: string }> = [
       { dateKey: '2026-11-01', payload: { typeCode: 'LIB', status: 'LIB' }, expectCode: 'LIB' },

@@ -12,6 +12,9 @@ export const OFFICIAL_ATTENDANCE_CODES = [
   'VAC',
   'AT',
   'PC',
+  'A',
+  'C/P',
+  'C/T',
 ] as const;
 export type OfficialAttendanceCode = (typeof OFFICIAL_ATTENDANCE_CODES)[number];
 
@@ -22,6 +25,7 @@ export type AttendanceCategory =
   | 'Asistencia'
   | 'Asistencia con incidencia'
   | 'Permiso especial'
+  | 'Permiso'
   | 'Acuerdo compensatorio';
 
 export type StatisticalTreatment =
@@ -34,7 +38,10 @@ export type StatisticalTreatment =
   | 'ASISTENCIA_INCIDENCIA_PP'
   | 'ASISTENCIA_INCIDENCIA_AT'
   | 'PERMISO_ESPECIAL'
-  | 'ACUERDO_COMPENSATORIO';
+  | 'ACUERDO_COMPENSATORIO'
+  | 'AUSENCIA_GENERICA'
+  | 'PERMISO_CON_PERMISO'
+  | 'CAMBIO_TURNO';
 
 export const PE_INITIAL_REASONS: string[] = [
   'Matrimonio',
@@ -45,7 +52,7 @@ export const PE_INITIAL_REASONS: string[] = [
 export const HISTORICAL_VARIANTS_INFO: Record<string, string[]> = {
   LIC: ['L', 'L/C', 'L/M', 'LM', 'LICENSE'],
   VAC: ['V', 'VA', 'VACATION'],
-  AS: ['I', 'A', 'S/A', 'ABSENT'],
+  AS: ['I', 'S/A', 'ABSENT'],
   AC: ['C/A', 'C/AVISO', 'ABSENT_JUSTIFIED'],
   P: ['PRESENT', 'OK'],
   PP: ['P/P'],
@@ -256,6 +263,66 @@ export const OFFICIAL_ATTENDANCE_CATALOG: AttendanceCatalogItem[] = [
     isSystem: true,
     sortOrder: 100,
   },
+  {
+    id: 'cat-a',
+    code: 'A',
+    name: 'Ausente (sin clasificar)',
+    shortCode: 'A',
+    baseStatus: AttendanceStatus.ABSENT,
+    category: 'Inasistencia',
+    statisticalTreatment: 'AUSENCIA_GENERICA',
+    color: '#e11d48',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: true,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: false,
+    requiresSchedule: false,
+    active: true,
+    isSystem: true,
+    sortOrder: 15,
+  },
+  {
+    id: 'cat-cp',
+    code: 'C/P',
+    name: 'Con permiso',
+    shortCode: 'C/P',
+    baseStatus: AttendanceStatus.PERMIT,
+    category: 'Permiso',
+    statisticalTreatment: 'PERMISO_CON_PERMISO',
+    color: '#d946ef',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: false,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: true,
+    requiresSchedule: false,
+    active: true,
+    isSystem: true,
+    sortOrder: 75,
+  },
+  {
+    id: 'cat-ct',
+    code: 'C/T',
+    name: 'Cambio de turno',
+    shortCode: 'C/T',
+    baseStatus: AttendanceStatus.PRESENT,
+    category: 'Asistencia con incidencia',
+    statisticalTreatment: 'CAMBIO_TURNO',
+    color: '#0ea5e9',
+    requiresReason: true,
+    requiresDocument: false,
+    countsAsAbsence: false,
+    isHistorical: false,
+    allowsPeriod: false,
+    requiresAuthorization: true,
+    requiresSchedule: true,
+    active: true,
+    isSystem: true,
+    sortOrder: 95,
+  },
 ];
 
 const OFFICIAL_BY_CODE = new Map<string, AttendanceCatalogItem>(
@@ -274,7 +341,8 @@ const VARIANT_TO_OFFICIAL: Record<string, OfficialAttendanceCode> = {
   VAC: 'VAC',
   VACATION: 'VAC',
   I: 'AS',
-  A: 'AS',
+  // A es ausencia genérica: nunca se convierte automáticamente en AS ni AC.
+  A: 'A',
   'S/A': 'AS',
   'S/AVISO': 'AS',
   ABSENT: 'AS',
@@ -294,17 +362,15 @@ const VARIANT_TO_OFFICIAL: Record<string, OfficialAttendanceCode> = {
   PE: 'PE',
   PERMIT: 'PE',
   PA: 'PE',
-  'C/P': 'PE',
-  CP: 'PE',
-  'C / P': 'PE',
+  // C/P es la categoría propia "con permiso": no se convierte en PE.
+  'C/P': 'C/P',
   AT: 'AT',
   'A/T': 'AT',
   LATE: 'AT',
   PC: 'PC',
   PACTO: 'PC',
-  'C/T': 'P',
-  CT: 'P',
-  'C / T': 'P',
+  // C/T es la categoría propia "cambio de turno": no se convierte en P.
+  'C/T': 'C/T',
 };
 
 export const normalizeOfficialCode = (
@@ -382,7 +448,7 @@ export const classifyAttendanceRecord = (
   const baseStatus = entry?.baseStatus ?? record.status;
 
   const isRest = code === 'LIB' || baseStatus === AttendanceStatus.LIB || treatment === 'DESCANSO';
-  const isSpecialPermit = code === 'PE' || treatment === 'PERMISO_ESPECIAL';
+  const isSpecialPermit = code === 'PE' || treatment === 'PERMISO_ESPECIAL' || treatment === 'PERMISO_CON_PERMISO';
   const isCompensatoryAgreement = code === 'PC' || baseStatus === AttendanceStatus.PC || treatment === 'ACUERDO_COMPENSATORIO';
   const isUnjustifiedAbsence = code === 'AS';
   const isJustifiedAbsence = code === 'LIC' || code === 'VAC';
@@ -428,7 +494,7 @@ export const validateCodeWithSchedule = (
   if (!daySchedule) return { warnings, requiresExceptionAuth };
 
   const norm = normalizeOfficialCode(code)?.officialCode ?? code.toUpperCase();
-  if ((norm === 'AS' || norm === 'AC') && daySchedule.isRestDay) {
+  if ((norm === 'AS' || norm === 'AC' || norm === 'A') && daySchedule.isRestDay) {
     warnings.push(
       `Advertencia: se intenta registrar inasistencia (${norm}) en un día libre o descanso (${daySchedule.sourceLabel}). Requiere autorización/excepción explícita.`
     );

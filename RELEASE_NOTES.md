@@ -1,3 +1,19 @@
+# Release Notes — ControlPro Cambiaso v1.3.0
+
+**Fecha:** 2026-12-17  
+**Rama:** `main`  
+**Etiqueta previa:** `v1.2.2`
+
+## Qué cambia en v1.3.0
+
+- **Gestión masiva de trabajadores:** checkbox por fila, contador de seleccionados, selección de todos los resultados filtrados y acciones masivas de **activar**, **desactivar** y **eliminar** con vista previa de dependencias, confirmación y auditoría. Los inactivos salen de los selectores operativos y siguen visibles en mantenedor e históricos.
+- **Limpieza de base de datos:** tarjeta administrativa con vista previa de tablas afectadas/conservadas, modalidades *datos operativos* y *restablecimiento total*, respaldo verificado y descargable, frase de confirmación, transacción y registro de auditoría.
+- **Catálogo de asistencia normalizado:** `A`, `C/P` y `C/T` pasan a ser categorías propias; equivalencias centralizadas (`A/T → AT`, `V → VAC`, `L/M → LIC`, `L → LIC`, `P/P → PP`) aplicadas en importador, IA, calendario, Gantt, dashboard, informes y exportaciones. `CP` y `CT` quedan pendientes de clasificación humana.
+- **Migración `0007`:** siembra idempotente de los códigos nuevos del catálogo.
+- **Verificación:** typecheck frontend/backend sin errores, `109/109` pruebas frontend y `47/47` pruebas backend.
+
+---
+
 # Release Notes — ControlPro Cambiaso v1.2.2
 
 **Fecha:** 2026-12-17  

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SignJWT } from 'jose';
@@ -874,6 +874,148 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
     const licRec = viewerAtt.json<Array<{ dateKey: string; comment?: string; reason?: string }>>().find(r => r.dateKey === '2026-11-12');
     expect(licRec?.comment).toBe('[Información médica restringida]');
     expect(licRec?.reason).toBe('[Confidencial médico]');
+  });
+
+  it('previsualiza y limpia datos operativos conservando trabajadores, con respaldo verificado y auditoría', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'cpc-reset-'));
+    const resetCtx = await createTestContext({ PGLITE_DATA_DIR: join(temp, 'pglite') });
+    try {
+      const headers = await authHeaders('ADMIN');
+      const created = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/workers',
+        headers,
+        payload: { rut: '12.345.678-5', name: 'Operativo Uno', section: 'Extrusión', hireDate: '2025-01-01', shift: 'Mañana' },
+      });
+      expect(created.statusCode).toBe(201);
+      const workerId = created.json<{ id: string }>().id;
+      const attendance = await resetCtx.app.inject({
+        method: 'PUT',
+        url: `/api/attendance/${workerId}/2026-03-02`,
+        headers,
+        payload: { status: 'PRESENT' },
+      });
+      expect(attendance.statusCode).toBe(200);
+
+      const previewRes = await resetCtx.app.inject({ method: 'GET', url: '/api/backup/reset-preview', headers });
+      expect(previewRes.statusCode).toBe(200);
+      const preview = previewRes.json<{
+        operational: { deleteTables: Array<{ key: string; count: number }>; preserveTables: Array<{ key: string; count: number }>; confirmationPhrase: string };
+        full: { confirmationPhrase: string };
+      }>();
+      expect(preview.operational.deleteTables.find(t => t.key === 'attendanceRecords')?.count).toBe(1);
+      expect(preview.operational.preserveTables.find(t => t.key === 'workers')?.count).toBe(1);
+      expect(preview.operational.confirmationPhrase).toBe('LIMPIAR DATOS OPERATIVOS');
+      expect(preview.full.confirmationPhrase).toBe('RESTABLECER TODA LA BASE');
+
+      const viewerHeaders = await authHeaders('VIEWER');
+      const denied = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/backup/reset',
+        headers: viewerHeaders,
+        payload: { mode: 'OPERATIONAL', confirmation: 'LIMPIAR DATOS OPERATIVOS' },
+      });
+      expect(denied.statusCode).toBe(403);
+
+      const wrongPhrase = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/backup/reset',
+        headers,
+        payload: { mode: 'OPERATIONAL', confirmation: 'limpiar' },
+      });
+      expect(wrongPhrase.statusCode).toBe(400);
+
+      const runRes = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/backup/reset',
+        headers,
+        payload: { mode: 'OPERATIONAL', confirmation: 'LIMPIAR DATOS OPERATIVOS', reason: 'Prueba de limpieza' },
+      });
+      expect(runRes.statusCode).toBe(200);
+      const run = runRes.json<{
+        backupPath: string;
+        backup: { version: string; workers: unknown[]; attendance: unknown[] };
+        deleted: Record<string, number>;
+      }>();
+      expect(run.deleted.attendanceRecords).toBe(1);
+      expect(run.backup.version).toBe('controlpro-backup-v1');
+      expect(run.backup.workers).toHaveLength(1);
+      expect(run.backup.attendance).toHaveLength(1);
+      expect(JSON.parse(readFileSync(run.backupPath, 'utf8'))).toMatchObject({ version: 'controlpro-backup-v1' });
+
+      const workersRes = await resetCtx.app.inject({ method: 'GET', url: '/api/workers', headers });
+      expect(workersRes.json<{ data: Array<{ id: string }> }>().data.some(w => w.id === workerId)).toBe(true);
+      const attendanceRes = await resetCtx.app.inject({ method: 'GET', url: `/api/attendance?workerId=${workerId}`, headers });
+      expect(attendanceRes.json<unknown[]>()).toHaveLength(0);
+      const audit = await resetCtx.client.query("SELECT action FROM configuration_audit_logs WHERE action = 'RESET_OPERATIONAL'");
+      expect(audit.rows).toHaveLength(1);
+    } finally {
+      await resetCtx.close();
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('restablece toda la base conservando catálogo, estructura y una cuenta de acceso', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'cpc-reset-full-'));
+    const resetCtx = await createTestContext({ PGLITE_DATA_DIR: join(temp, 'pglite') });
+    try {
+      const headers = await authHeaders('ADMIN');
+      const created = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/workers',
+        headers,
+        payload: { rut: '22.333.444-K', name: 'Total Uno', section: 'Extrusión', hireDate: '2025-02-01', shift: 'Tarde' },
+      });
+      expect(created.statusCode).toBe(201);
+      const workerId = created.json<{ id: string }>().id;
+      await resetCtx.app.inject({
+        method: 'PUT',
+        url: `/api/attendance/${workerId}/2026-04-05`,
+        headers,
+        payload: { status: 'ABSENT', typeCode: 'AS' },
+      });
+      await resetCtx.client.exec(
+        "INSERT INTO app_users (username, name, role) VALUES ('admin.reset', 'Admin Reset', 'ADMIN'), ('otro.reset', 'Otro Reset', 'VIEWER')",
+      );
+
+      const wrongPhrase = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/backup/reset',
+        headers,
+        payload: { mode: 'FULL', confirmation: 'LIMPIAR DATOS OPERATIVOS' },
+      });
+      expect(wrongPhrase.statusCode).toBe(400);
+
+      const runRes = await resetCtx.app.inject({
+        method: 'POST',
+        url: '/api/backup/reset',
+        headers,
+        payload: { mode: 'FULL', confirmation: 'RESTABLECER TODA LA BASE' },
+      });
+      expect(runRes.statusCode).toBe(200);
+      const run = runRes.json<{ preservedAdmin: string | null; backup: { workers: unknown[] }; requiresRestart: boolean }>();
+      expect(run.preservedAdmin).toBeTruthy();
+      expect(run.requiresRestart).toBe(true);
+      expect(run.backup.workers).toHaveLength(1);
+
+      const counts = await resetCtx.client.query<{
+        workers: number; attendance: number; sections: number; users: number; catalog: number; audit: number;
+      }>(`SELECT
+        (SELECT count(*) FROM workers)::int AS workers,
+        (SELECT count(*) FROM attendance_records)::int AS attendance,
+        (SELECT count(*) FROM sections)::int AS sections,
+        (SELECT count(*) FROM app_users)::int AS users,
+        (SELECT count(*) FROM attendance_types)::int AS catalog,
+        (SELECT count(*) FROM configuration_audit_logs WHERE action = 'RESET_FULL')::int AS audit`);
+      expect(counts.rows[0]).toMatchObject({ workers: 0, attendance: 0, sections: 0, users: 1, audit: 1 });
+      expect(counts.rows[0]!.catalog).toBeGreaterThanOrEqual(10);
+      const kept = await resetCtx.client.query<{ username: string; role: string }>('SELECT username, role FROM app_users');
+      expect(kept.rows).toHaveLength(1);
+      expect(kept.rows[0]!.role).toBe('ADMIN');
+    } finally {
+      await resetCtx.close();
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it('sirve frontend SPA estático con STATIC_WEB_DIR sin colisión de NotFoundHandler y protege path traversal', async () => {

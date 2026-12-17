@@ -87,6 +87,7 @@ const CODE_STYLE_MAP: Record<string, number> = {
   V: 6,
   AT: 7,
   PC: 8,
+  'C/T': 2,
 };
 
 const resolveCellStyleIdx = (

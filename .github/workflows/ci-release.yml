@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versión para empaquetado (por ej. 1.2.2)'
+        description: 'Versión para empaquetado (por ej. 1.3.0)'
         required: false
-        default: '1.2.2'
+        default: '1.3.0'
 
 permissions:
   contents: write

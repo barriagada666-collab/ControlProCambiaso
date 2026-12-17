@@ -12,9 +12,9 @@ import { AttendanceStatus } from '../types/domain';
 import { resolveWorkerDaySchedule } from '../utils/scheduleEngine';
 
 describe('attendanceCatalog (núcleo centralizado)', () => {
-  it('contiene exactamente los 10 códigos oficiales y 3 motivos iniciales de PE', () => {
-    expect([...OFFICIAL_ATTENDANCE_CODES]).toEqual(['AS', 'AC', 'LIB', 'LIC', 'P', 'PP', 'PE', 'VAC', 'AT', 'PC']);
-    expect(OFFICIAL_ATTENDANCE_CATALOG).toHaveLength(10);
+  it('contiene los códigos oficiales y 3 motivos iniciales de PE', () => {
+    expect([...OFFICIAL_ATTENDANCE_CODES]).toEqual(['AS', 'AC', 'LIB', 'LIC', 'P', 'PP', 'PE', 'VAC', 'AT', 'PC', 'A', 'C/P', 'C/T']);
+    expect(OFFICIAL_ATTENDANCE_CATALOG).toHaveLength(13);
     expect(PE_INITIAL_REASONS).toEqual(['Matrimonio', 'Fallecimiento de familiar', 'Nacimiento de hijo o hija']);
   });
 
@@ -24,6 +24,16 @@ describe('attendanceCatalog (núcleo centralizado)', () => {
     expect(normalizeOfficialCode('V')).toMatchObject({ officialCode: 'VAC', originalCode: 'V', normalizedFromVariant: true });
     expect(normalizeOfficialCode('VA')).toMatchObject({ officialCode: 'VAC', originalCode: 'VA', normalizedFromVariant: true });
     expect(normalizeOfficialCode('LIC')).toMatchObject({ officialCode: 'LIC', normalizedFromVariant: false });
+  });
+
+  it('mantiene A, C/P y C/T como categorías propias sin convertir a AS, PE ni P', () => {
+    expect(normalizeOfficialCode('A')).toMatchObject({ officialCode: 'A', normalizedFromVariant: false });
+    expect(normalizeOfficialCode('C/P')).toMatchObject({ officialCode: 'C/P', normalizedFromVariant: false });
+    expect(normalizeOfficialCode('C/T')).toMatchObject({ officialCode: 'C/T', normalizedFromVariant: false });
+    expect(normalizeOfficialCode('CP')).toBeNull();
+    expect(normalizeOfficialCode('CT')).toBeNull();
+    expect(normalizeOfficialCode('A/T')).toMatchObject({ officialCode: 'AT', normalizedFromVariant: true });
+    expect(normalizeOfficialCode('P/P')).toMatchObject({ officialCode: 'PP', normalizedFromVariant: true });
   });
 
   it('excluye variantes históricas de los códigos seleccionables en nuevos registros', () => {
@@ -39,7 +49,7 @@ describe('attendanceCatalog (núcleo centralizado)', () => {
     ];
     const selectable = getSelectableCatalogItems(withHistorical);
     expect(selectable.some(c => c.code === 'L/C')).toBe(false);
-    expect(selectable).toHaveLength(10);
+    expect(selectable).toHaveLength(13);
   });
 
   it('clasifica LIB, PE, VAC, LIC y PC sin contabilizarlos jamás como inasistencia', () => {

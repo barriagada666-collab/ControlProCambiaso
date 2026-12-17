@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ATTENDANCE_STATUSES } from '../../domain/attendance.js';
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
-const CODE_PATTERN = /^[A-Z0-9_]{1,30}$/;
+const CODE_PATTERN = /^[A-Z0-9_/]{1,30}$/;
 
 export const catalogIdParamsSchema = z.object({
   id: z.string().uuid('Id de novedad inválido.'),

@@ -836,6 +836,53 @@ export const restoreBackupApi = async (
     body: JSON.stringify(payload),
   });
 
+export type DatabaseResetMode = 'OPERATIONAL' | 'FULL';
+
+export interface DatabaseResetTableInfo {
+  key: string;
+  label: string;
+  count: number;
+  reason?: string;
+}
+
+export interface DatabaseResetPlan {
+  mode: DatabaseResetMode;
+  confirmationPhrase: string;
+  deleteTables: DatabaseResetTableInfo[];
+  preserveTables: DatabaseResetTableInfo[];
+  totalToDelete: number;
+  warnings: string[];
+}
+
+export interface DatabaseResetPreview {
+  generatedAt: string;
+  operational: DatabaseResetPlan;
+  full: DatabaseResetPlan;
+}
+
+export interface DatabaseResetResult {
+  mode: DatabaseResetMode;
+  backupPath: string;
+  backup: Record<string, unknown>;
+  deleted: Record<string, number>;
+  preservedAdmin: string | null;
+  audit: { changedBy: string; action: string };
+  requiresRestart: boolean;
+}
+
+export const previewDatabaseResetApi = async (token: string): Promise<DatabaseResetPreview> =>
+  requestJson('/api/backup/reset-preview', { token });
+
+export const executeDatabaseResetApi = async (
+  token: string,
+  input: { mode: DatabaseResetMode; confirmation: string; reason?: string }
+): Promise<DatabaseResetResult> =>
+  requestJson('/api/backup/reset', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(input),
+  });
+
 export const fetchParametersApi = async (token: string): Promise<{
   system: SystemParameters;
   reasons: string[];

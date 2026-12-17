@@ -229,7 +229,7 @@ ControlPro Cambiaso v$Version - Paquete DEBUG
 Contenido:
 - server/dist/ (JS compilado + source maps .js.map)
 - server/src/ (codigo fuente TypeScript de referencia)
-- server/drizzle/ (migraciones 0000..0005)
+- server/drizzle/ (migraciones 0000..0007)
 - server/node_modules/ (dependencias runtime preinstaladas)
 - web/ (build estatico Vite)
 - Iniciar_Debug.ps1 (arranque con --enable-source-maps y LOG_LEVEL=debug)

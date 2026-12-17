@@ -100,7 +100,7 @@ export const AttendanceCalendar = () => {
   const [batchComment, setBatchComment] = useState('');
   const [isRollCallSaving, setIsRollCallSaving] = useState(false);
 
-  // Estado del Modal de Asistencia (catálogo oficial 10 códigos + metadata específica + validación laboral)
+  // Estado del Modal de Asistencia (catálogo oficial + metadata específica + validación laboral)
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<'form' | 'history'>('form');
   const [isSaving, setIsSaving] = useState(false);
