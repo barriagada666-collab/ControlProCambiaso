@@ -8,7 +8,7 @@ import { AttendanceStatus, type SubqExtractedRecord, UserRole } from '../../type
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
 import { triggerBlobDownload } from '../../services/excelExportService';
-import { recordExportAuditApi } from '../../services/apiClient';
+import { recordExportAuditApi, previewImportMatchesApi, type ImportMatchPreview, type ImportMatchResult } from '../../services/apiClient';
 import {
   extractFileContent,
   type ExtractedAttachment,
@@ -165,6 +165,19 @@ export const ImportsView = () => {
   const [tabularPage, setTabularPage] = useState(1);
   const [creatingRowId, setCreatingRowId] = useState<string | null>(null);
   const [unimportedTab, setUnimportedTab] = useState<ImportMode>('attendance');
+
+  // Revisión de coincidencias antes de confirmar: resolución humana por fila.
+  type MatchAction = 'PENDING' | 'ASSIGN' | 'REACTIVATE' | 'CREATE' | 'EXCLUDE' | 'KEEP_EXISTING' | 'KEEP_IMPORTED';
+  interface MatchResolution { action: MatchAction; workerId?: string }
+  const [matchOpen, setMatchOpen] = useState(false);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const [matchPreview, setMatchPreview] = useState<ImportMatchPreview | null>(null);
+  const [matchSelected, setMatchSelected] = useState<Set<string>>(new Set());
+  const [matchResolutions, setMatchResolutions] = useState<Record<string, MatchResolution>>({});
+  const [matchBulkAction, setMatchBulkAction] = useState<MatchAction>('ASSIGN');
+  const [matchBulkWorkerId, setMatchBulkWorkerId] = useState('');
+  const [matchWorkerSearch, setMatchWorkerSearch] = useState('');
+  const [matchReactivationIds, setMatchReactivationIds] = useState<Set<string>>(new Set());
 
   const resetFlow = useCallback(() => {
     setStep('upload');
@@ -946,6 +959,132 @@ export const ImportsView = () => {
     }
   };
 
+  const openMatchReview = async () => {
+    if (!authToken) {
+      showToast('La revisión de coincidencias requiere conexión con el servidor.', 'error');
+      return;
+    }
+    const candidates = analysis.rows
+      .filter(row => row.rawRut?.trim() || row.rawName?.trim())
+      .map(row => ({
+        key: row.id,
+        rut: row.rawRut?.trim() || undefined,
+        name: row.rawName?.trim() || undefined,
+        section: row.kind === 'worker' ? row.rawSection : undefined,
+        dateKey: row.kind === 'attendance' ? row.dateKey : undefined,
+      }));
+    if (candidates.length === 0) {
+      showToast('No hay filas con RUT o nombre para comparar.', 'error');
+      return;
+    }
+    setMatchOpen(true);
+    setMatchLoading(true);
+    setMatchPreview(null);
+    setMatchSelected(new Set());
+    setMatchWorkerSearch('');
+    try {
+      const preview = await previewImportMatchesApi(authToken, candidates);
+      setMatchPreview(preview);
+      const defaults: Record<string, MatchResolution> = {};
+      for (const item of preview.results) {
+        if (!item.key) continue;
+        defaults[item.key] = item.classification === 'EXACT_RUT' && item.suggestedWorkerId
+          ? { action: 'ASSIGN', workerId: item.suggestedWorkerId }
+          : { action: 'PENDING', workerId: item.suggestedWorkerId ?? undefined };
+      }
+      setMatchResolutions(defaults);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'No se pudieron comparar las coincidencias.', 'error');
+      setMatchOpen(false);
+    } finally {
+      setMatchLoading(false);
+    }
+  };
+
+  const setMatchResolution = (key: string, patch: Partial<MatchResolution>) => {
+    setMatchResolutions(prev => ({ ...prev, [key]: { ...(prev[key] ?? { action: 'PENDING' }), ...patch } }));
+  };
+
+  const applyMatchBulk = (action: MatchAction) => {
+    if (matchSelected.size === 0) return;
+    if ((action === 'ASSIGN' || action === 'REACTIVATE') && !matchBulkWorkerId) {
+      showToast('Selecciona un trabajador para la acción masiva.', 'error');
+      return;
+    }
+    setMatchResolutions(prev => {
+      const next = { ...prev };
+      for (const key of matchSelected) {
+        next[key] = { action, workerId: action === 'ASSIGN' || action === 'REACTIVATE' ? matchBulkWorkerId : next[key]?.workerId };
+      }
+      return next;
+    });
+    if (action === 'REACTIVATE') {
+      setMatchReactivationIds(prev => new Set([...prev, matchBulkWorkerId]));
+    }
+  };
+
+  const applyMatchResolutions = async () => {
+    if (!matchPreview) return;
+    const byKey = new Map(matchPreview.results.filter(item => item.key).map(item => [item.key!, item]));
+    const assignments = new Map<string, string>();
+    const exclusions = new Set<string>();
+    const creations = new Map<string, { name: string; rut: string; section: string }>();
+    const reactivations = new Set(matchReactivationIds);
+
+    for (const [key, resolution] of Object.entries(matchResolutions)) {
+      if (!resolution || resolution.action === 'PENDING') continue;
+      const item = byKey.get(key);
+      const workerId = resolution.workerId ?? item?.suggestedWorkerId ?? undefined;
+      if (resolution.action === 'ASSIGN' || resolution.action === 'REACTIVATE' || resolution.action === 'KEEP_IMPORTED') {
+        if (workerId) assignments.set(key, workerId);
+        if (resolution.action === 'REACTIVATE' && workerId) reactivations.add(workerId);
+      } else if (resolution.action === 'EXCLUDE' || resolution.action === 'KEEP_EXISTING') {
+        exclusions.add(key);
+      } else if (resolution.action === 'CREATE' && item) {
+        const rut = item.imported.rut?.trim() ?? '';
+        const name = item.imported.name?.trim() ?? '';
+        if (name.length >= 4 && rut && !getRutError(rut)) {
+          creations.set(cleanRut(rut), { name, rut: formatRut(rut), section: item.imported.section?.trim() || sectionHint || sections[0] || 'Sin Sección' });
+        }
+      }
+    }
+
+    const source = step === 'unimported' ? unimportedRows : editedRows ?? baseAnalysis.rows;
+    const next = source
+      .filter(row => !exclusions.has(row.id))
+      .map(row => {
+        const workerId = assignments.get(row.id);
+        if (!workerId || row.kind !== 'attendance') return row;
+        return { ...row, workerId, workerName: workers.find(w => w.id === workerId)?.name ?? row.workerName };
+      });
+    if (step === 'unimported') setUnimportedRows(next);
+    else setEditedRows(next);
+    setMatchReactivationIds(reactivations);
+
+    if (creations.size > 0) {
+      const applied = await importWorkers([...creations.values()].map(c => ({
+        name: c.name,
+        rut: c.rut,
+        section: c.section,
+        jobTitle: 'Importado',
+        hireDate: formatDateKey(new Date()),
+        shift: 'Mañana' as const,
+      })));
+      if (applied === 0) showToast('No se pudieron crear los trabajadores seleccionados.', 'error');
+    }
+
+    setMatchOpen(false);
+    showToast(
+      [
+        `${assignments.size} fila(s) asociadas`,
+        exclusions.size ? `${exclusions.size} excluidas` : '',
+        creations.size ? `${creations.size} trabajador(es) nuevo(s)` : '',
+        reactivations.size ? `${reactivations.size} reactivación(es) autorizadas` : '',
+      ].filter(Boolean).join(' · ') + '.',
+      'success'
+    );
+  };
+
   const confirmImport = async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
@@ -987,6 +1126,7 @@ export const ImportsView = () => {
           rejectedCount: remainingErrors.length,
           modifiedCount: editedRows ? editedRows.length : 0,
           newWorkers: [],
+          reactivateWorkerIds: [...matchReactivationIds],
           records: valid.map(row => {
             const official = resolveOfficialImportCode(row.rawStatus, row.parsedStatus!, row.rawComment);
             return {
@@ -1908,6 +2048,13 @@ export const ImportsView = () => {
           ) : (
             <Button variant="secondary" onClick={resetFlow} disabled={isSubmitting}>Cancelar</Button>
           )}
+          <Button
+            variant="secondary"
+            onClick={() => void openMatchReview()}
+            disabled={!authToken || analysis.rows.length === 0 || isSubmitting}
+          >
+            Revisar coincidencias
+          </Button>
           <Button
             onClick={() => setPendingConfirm('confirm_tabular')}
             isLoading={isSubmitting}

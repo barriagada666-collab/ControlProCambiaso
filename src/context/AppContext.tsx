@@ -33,6 +33,7 @@ import {
   checkBackendHealth,
   commitImportBatchApi,
   type CommitImportPayload,
+  type WorkerDeletionResult,
   copySectionScheduleApi,
   createCatalogApi,
   createCustomHolidayApi,
@@ -47,6 +48,7 @@ import {
   deleteSectionApi,
   deleteWorkerApi,
   devLoginApi,
+  executeWorkerDeletionApi,
   exportBackupApi,
   fetchAdminAuditApi,
   fetchAiConfigApi,
@@ -147,6 +149,14 @@ interface AppState {
   addWorker: (w: Omit<Worker, 'id' | 'active'>) => Promise<boolean>;
   updateWorker: (w: Worker) => Promise<boolean>;
   deleteWorker: (id: string) => Promise<boolean>;
+  executeWorkerDeletion: (payload: {
+    workerIds: string[];
+    mode: 'LOGICAL' | 'PHYSICAL';
+    reason: string;
+    confirmation: string;
+    historyPolicy: 'ANONYMIZE' | 'PRESERVE';
+    acknowledgeDependencies: true;
+  }) => Promise<WorkerDeletionResult | null>;
   bulkUpdateWorkers: (
     ids: string[],
     patch: {
@@ -717,6 +727,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return next;
     });
     return true;
+  }, [user?.role, backendMode, authToken, handleApiError]);
+
+  const executeWorkerDeletion = useCallback(async (payload: {
+    workerIds: string[];
+    mode: 'LOGICAL' | 'PHYSICAL';
+    reason: string;
+    confirmation: string;
+    historyPolicy: 'ANONYMIZE' | 'PRESERVE';
+    acknowledgeDependencies: true;
+  }): Promise<WorkerDeletionResult | null> => {
+    if (user?.role !== UserRole.ADMIN) return null;
+    let result: WorkerDeletionResult | null = null;
+    if (backendMode === 'api' && authToken) {
+      try {
+        result = await executeWorkerDeletionApi(authToken, payload);
+      } catch (error) {
+        handleApiError('executeWorkerDeletion', error);
+        return null;
+      }
+    }
+    const removed = new Set(payload.workerIds);
+    setWorkers(prev => prev.filter(w => !removed.has(w.id)));
+    setAttendance(prev => {
+      const next = { ...prev };
+      for (const id of removed) delete next[id];
+      return next;
+    });
+    return result ?? {
+      batchId: `LOCAL-${Date.now()}`,
+      mode: payload.mode,
+      requested: payload.workerIds.length,
+      affected: payload.workerIds.length,
+      historyAnonymized: 0,
+      backupRows: 0,
+      dependencies: { attendanceRecords: 0, attendanceHistory: 0, workerAssignments: 0, scheduleExceptions: 0 },
+    };
   }, [user?.role, backendMode, authToken, handleApiError]);
 
   const bulkUpdateWorkers = useCallback(async (
@@ -1862,7 +1908,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     user, authToken, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
     appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
-    login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
+    login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, executeWorkerDeletion, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
     saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,
@@ -1875,7 +1921,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     user, authToken, theme, backendMode, workers, attendance, sections, sectionItems, catalog, attendanceHistory, importBatches,
     appUsers, systemParams, reasonsCatalog, rolePermissions, aiConfig, adminAudit, planning,
     unimportedRows, storageError,
-    login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, bulkUpdateWorkers, toggleWorkerActive,
+    login, loginWithToken, logout, toggleTheme, addWorker, updateWorker, deleteWorker, executeWorkerDeletion, bulkUpdateWorkers, toggleWorkerActive,
     markAttendance, bulkMarkAttendance, bulkDeleteAttendance, importWorkers, addSection, updateSection, renameSection, deleteSection,
     saveReasonsCatalog, saveSystemParams, saveRolePermissions, refreshUsers, createAppUser, updateAppUser, toggleAppUserActive,
     refreshAiConfig, saveAiConfig, deleteAiConfig, testAiConnection, analyzeWithSubq, refreshAdminAudit,

@@ -398,6 +398,71 @@ export const deleteWorkerApi = async (token: string, id: string): Promise<void> 
   });
 };
 
+export interface WorkerDependencyCounts {
+  attendanceRecords: number;
+  attendanceHistory: number;
+  workerAssignments: number;
+  scheduleExceptions: number;
+  importBatchReferences: number;
+}
+
+export interface WorkerDeletionPreviewItem {
+  id: string;
+  rut: string;
+  name: string;
+  section: string;
+  active: boolean;
+  deletedAt: string | null;
+  dependencies: WorkerDependencyCounts;
+  totalRelations: number;
+  recommendedMode: 'LOGICAL' | 'PHYSICAL';
+  warnings: string[];
+}
+
+export interface WorkerDeletionPreview {
+  generatedAt: string;
+  requestedCount: number;
+  foundCount: number;
+  missingIds: string[];
+  workers: WorkerDeletionPreviewItem[];
+  totals: WorkerDependencyCounts;
+  confirmation: { logical: string; physical: string };
+}
+
+export interface WorkerDeletionResult {
+  batchId: string;
+  mode: 'LOGICAL' | 'PHYSICAL';
+  requested: number;
+  affected: number;
+  historyAnonymized: number;
+  backupRows: number;
+  dependencies: Omit<WorkerDependencyCounts, 'importBatchReferences'>;
+}
+
+export const previewWorkerDeletionApi = async (token: string, workerIds: string[]): Promise<WorkerDeletionPreview> =>
+  requestJson<WorkerDeletionPreview>('/api/workers/deletion-preview', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ workerIds }),
+  });
+
+export const executeWorkerDeletionApi = async (
+  token: string,
+  payload: {
+    workerIds: string[];
+    mode: 'LOGICAL' | 'PHYSICAL';
+    reason: string;
+    confirmation: string;
+    historyPolicy: 'ANONYMIZE' | 'PRESERVE';
+    acknowledgeDependencies: true;
+  }
+): Promise<WorkerDeletionResult> =>
+  requestJson<WorkerDeletionResult>('/api/workers/deletion', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });
+
 export const bulkUpdateWorkersApi = async (
   token: string,
   ids: string[],
@@ -626,6 +691,7 @@ export interface CommitImportPayload {
   rawExcerpt?: string;
   rejectedCount: number;
   modifiedCount: number;
+  reactivateWorkerIds?: string[];
   newWorkers: Omit<Worker, 'id'>[];
   records: {
     workerId?: string;
@@ -660,6 +726,65 @@ export interface CommitImportPayload {
 
 export const fetchImportBatchesApi = async (token: string): Promise<ImportBatchAudit[]> =>
   requestJson<ImportBatchAudit[]>('/api/imports', { token });
+
+export type ImportMatchClassification =
+  | 'EXACT_RUT'
+  | 'PROBABLE_NAME'
+  | 'PARTIAL_MATCH'
+  | 'INACTIVE_WORKER'
+  | 'NEW_WORKER'
+  | 'DUPLICATE_IN_FILE'
+  | 'INSUFFICIENT_DATA'
+  | 'CONFLICT';
+
+export interface ImportMatchCandidate {
+  key?: string;
+  rut?: string;
+  name?: string;
+  section?: string;
+  dateKey?: string;
+}
+
+export interface ImportMatchWorker {
+  id: string;
+  rut: string;
+  name: string;
+  section: string;
+  jobTitle: string;
+  active: boolean;
+  deletedAt: string | null;
+}
+
+export interface ImportMatchResult {
+  key: string | null;
+  imported: ImportMatchCandidate;
+  normalizedRut: string | null;
+  rutValid: boolean;
+  classification: ImportMatchClassification;
+  matchKind: 'RUT' | 'NAME' | 'NONE';
+  similarity: number | null;
+  suggestedWorkerId: string | null;
+  suggestedWorker: ImportMatchWorker | null;
+  alternativeWorkers: ImportMatchWorker[];
+  requiresHumanDecision: boolean;
+  recommendedAction: string;
+  reason: string;
+}
+
+export interface ImportMatchPreview {
+  results: ImportMatchResult[];
+  summary: Record<ImportMatchClassification | 'TOTAL', number>;
+}
+
+export const previewImportMatchesApi = async (
+  token: string,
+  candidates: ImportMatchCandidate[]
+): Promise<ImportMatchPreview> =>
+  requestJson<ImportMatchPreview>('/api/imports/match-preview', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ candidates }),
+  });
 
 export const commitImportBatchApi = async (
   token: string,

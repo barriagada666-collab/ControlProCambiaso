@@ -27,6 +27,7 @@ import {
   workerShiftToScheduleCode,
 } from '../../utils/scheduleEngine';
 import { classifyAttendanceRecord } from '../../domain/attendanceCatalog';
+import { previewWorkerDeletionApi, type WorkerDeletionPreview, type WorkerDeletionResult } from '../../services/apiClient';
 
 type WorkersTab = 'directory' | 'bulk' | 'sections';
 
@@ -44,6 +45,7 @@ const normalizeSearch = (value: string): string =>
 export const WorkersHubView: React.FC = () => {
   const {
     user,
+    authToken,
     workers,
     attendance,
     sections,
@@ -52,7 +54,7 @@ export const WorkersHubView: React.FC = () => {
     planning,
     addWorker,
     updateWorker,
-    deleteWorker,
+    executeWorkerDeletion,
     bulkUpdateWorkers,
     toggleWorkerActive,
     loadAttendanceHistory,
@@ -105,6 +107,19 @@ export const WorkersHubView: React.FC = () => {
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
 
+  // Eliminación controlada (lógica o definitiva)
+  const [deletionOpen, setDeletionOpen] = useState(false);
+  const [deletionTargetIds, setDeletionTargetIds] = useState<string[]>([]);
+  const [deletionPreview, setDeletionPreview] = useState<WorkerDeletionPreview | null>(null);
+  const [deletionLoading, setDeletionLoading] = useState(false);
+  const [deletionMode, setDeletionMode] = useState<'LOGICAL' | 'PHYSICAL'>('LOGICAL');
+  const [deletionHistoryPolicy, setDeletionHistoryPolicy] = useState<'ANONYMIZE' | 'PRESERVE'>('ANONYMIZE');
+  const [deletionReason, setDeletionReason] = useState('');
+  const [deletionAck, setDeletionAck] = useState(false);
+  const [deletionConfirmation, setDeletionConfirmation] = useState('');
+  const [deletionBusy, setDeletionBusy] = useState(false);
+  const [deletionResult, setDeletionResult] = useState<WorkerDeletionResult | null>(null);
+
   useEffect(() => {
     setSelectedIds(new Set());
   }, [search, sectionFilter, shiftFilter, rotShiftFilter, statusFilter, tab]);
@@ -141,6 +156,12 @@ export const WorkersHubView: React.FC = () => {
     () => filteredWorkers.slice((safePage - 1) * pageSize, safePage * pageSize),
     [filteredWorkers, safePage, pageSize]
   );
+
+  const deletionExpectedConfirmation = deletionPreview
+    ? deletionMode === 'PHYSICAL'
+      ? deletionPreview.confirmation.physical
+      : deletionPreview.confirmation.logical
+    : '';
 
   const sectionSummary = useMemo(() => {
     const map = new Map<string, { name: string; color: string; active: number; archived: number; totalRecords: number }>();
@@ -325,6 +346,99 @@ export const WorkersHubView: React.FC = () => {
       }
     } finally {
       setIsBulkBusy(false);
+    }
+  };
+
+  const openDeletionModal = async (ids: string[]) => {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    setDeletionTargetIds(unique);
+    setDeletionOpen(true);
+    setDeletionLoading(true);
+    setDeletionPreview(null);
+    setDeletionResult(null);
+    setDeletionMode('LOGICAL');
+    setDeletionHistoryPolicy('ANONYMIZE');
+    setDeletionReason('');
+    setDeletionAck(false);
+    setDeletionConfirmation('');
+    try {
+      if (authToken) {
+        const preview = await previewWorkerDeletionApi(authToken, unique);
+        setDeletionPreview(preview);
+        if (preview.workers.length > 0 && preview.workers.every(w => w.recommendedMode === 'PHYSICAL')) {
+          setDeletionMode('PHYSICAL');
+        }
+      } else {
+        const selected = workers.filter(w => unique.includes(w.id));
+        setDeletionPreview({
+          generatedAt: new Date().toISOString(),
+          requestedCount: unique.length,
+          foundCount: selected.length,
+          missingIds: [],
+          workers: selected.map(w => ({
+            id: w.id,
+            rut: w.rut,
+            name: w.name,
+            section: w.section,
+            active: w.active,
+            deletedAt: null,
+            dependencies: { attendanceRecords: 0, attendanceHistory: 0, workerAssignments: 0, scheduleExceptions: 0, importBatchReferences: 0 },
+            totalRelations: 0,
+            recommendedMode: 'PHYSICAL' as const,
+            warnings: ['Modo local: no hay respaldo del servidor disponible.'],
+          })),
+          totals: { attendanceRecords: 0, attendanceHistory: 0, workerAssignments: 0, scheduleExceptions: 0, importBatchReferences: 0 },
+          confirmation: { logical: `DESACTIVAR ${selected.length}`, physical: `ELIMINAR ${selected.length}` },
+        });
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'No se pudo preparar la eliminación.', 'error');
+      setDeletionOpen(false);
+    } finally {
+      setDeletionLoading(false);
+    }
+  };
+
+  const runDeletion = async () => {
+    if (!deletionPreview || deletionBusy) return;
+    const expected = deletionMode === 'PHYSICAL' ? deletionPreview.confirmation.physical : deletionPreview.confirmation.logical;
+    if (deletionConfirmation.trim().toUpperCase() !== expected) {
+      showToast(`Escribe exactamente "${expected}" para confirmar.`, 'error');
+      return;
+    }
+    if (deletionReason.trim().length < 5) {
+      showToast('Indica un motivo de al menos 5 caracteres.', 'error');
+      return;
+    }
+    if (!deletionAck) {
+      showToast('Debes reconocer las dependencias afectadas.', 'error');
+      return;
+    }
+    setDeletionBusy(true);
+    try {
+      const result = await executeWorkerDeletion({
+        workerIds: deletionTargetIds,
+        mode: deletionMode,
+        reason: deletionReason.trim(),
+        confirmation: deletionConfirmation.trim().toUpperCase(),
+        historyPolicy: deletionMode === 'PHYSICAL' ? deletionHistoryPolicy : 'ANONYMIZE',
+        acknowledgeDependencies: true,
+      });
+      if (result) {
+        setDeletionResult(result);
+        setSelectedIds(new Set());
+        showToast(
+          deletionMode === 'PHYSICAL'
+            ? `Eliminación definitiva completada: ${result.affected} trabajador(es).`
+            : `Desactivación con eliminación lógica completada: ${result.affected} trabajador(es).`,
+          'success'
+        );
+      } else {
+        showToast('No se pudo ejecutar la eliminación.', 'error');
+      }
+    } finally {
+      setDeletionBusy(false);
     }
   };
 
@@ -625,6 +739,33 @@ export const WorkersHubView: React.FC = () => {
                   >
                     Archivar lote
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={selectedIds.size === 0 || isBulkBusy}
+                    onClick={() => {
+                      const selWorkers = workers.filter(w => selectedIds.has(w.id));
+                      setPendingConfirm({
+                        isOpen: true,
+                        title: 'Reactivar trabajadores seleccionados',
+                        message: `¿Reactivar ${selWorkers.length} trabajador(es) (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''})? Volverán a los selectores y listados operativos.`,
+                        type: 'info',
+                        action: () => runBulkPatch({ active: true }, 'Trabajadores reactivados'),
+                      });
+                    }}
+                  >
+                    Reactivar lote
+                  </Button>
+                  {isAdmin && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={selectedIds.size === 0 || isBulkBusy}
+                      onClick={() => void openDeletionModal([...selectedIds])}
+                    >
+                      Eliminar definitivamente
+                    </Button>
+                  )}
                 </div>
               </div>
             </Card>
@@ -823,20 +964,9 @@ export const WorkersHubView: React.FC = () => {
                                   variant="danger"
                                   icon="trash"
                                   aria-label={`Eliminar ${w.name}`}
-                                  title="Eliminar trabajador"
+                                  title="Eliminar trabajador (con vista previa de dependencias)"
                                   className="!px-2 !py-1.5"
-                                  onClick={() =>
-                                    setPendingConfirm({
-                                      isOpen: true,
-                                      title: 'Eliminar trabajador permanentemente',
-                                      message: `¿Eliminar a ${w.name} y sus marcas asociadas? Esta acción es irreversible.`,
-                                      type: 'danger',
-                                      action: async () => {
-                                        const ok = await deleteWorker(w.id);
-                                        showToast(ok ? 'Trabajador eliminado' : 'Error eliminando trabajador', ok ? 'success' : 'error');
-                                      },
-                                    })
-                                  }
+                                  onClick={() => void openDeletionModal([w.id])}
                                 />
                               )}
                             </div>
@@ -1232,6 +1362,166 @@ export const WorkersHubView: React.FC = () => {
           </div>
           );
         })()}
+      </BaseModal>
+
+      <BaseModal
+        isOpen={deletionOpen}
+        onClose={() => { if (!deletionBusy) setDeletionOpen(false); }}
+        title="Eliminación controlada de trabajadores"
+        maxWidthClass="max-w-4xl"
+      >
+        {deletionResult ? (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+              <Icon name="check" className="w-5 h-5 mt-0.5 shrink-0" />
+              <div className="text-sm">
+                <p className="font-black">Operación completada</p>
+                <p className="mt-1">Lote <span className="font-mono">{deletionResult.batchId}</span> · {deletionResult.mode === 'PHYSICAL' ? 'Eliminación definitiva' : 'Desactivación con eliminación lógica'}.</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              {[
+                ['Afectados', deletionResult.affected],
+                ['Respaldos', deletionResult.backupRows],
+                ['Historial anonimizado', deletionResult.historyAnonymized],
+                ['Marcas de asistencia', deletionResult.dependencies.attendanceRecords],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-xl border border-slate-200 dark:border-gray-700 p-3">
+                  <div className="text-lg font-black text-slate-800 dark:text-white">{value}</div>
+                  <div className="text-[11px] font-semibold text-slate-500">{label}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">
+              La operación quedó registrada en auditoría. Los lotes de importación y los históricos no se modificaron silenciosamente.
+            </p>
+            <div className="flex justify-end">
+              <Button onClick={() => setDeletionOpen(false)}>Cerrar</Button>
+            </div>
+          </div>
+        ) : deletionLoading ? (
+          <div className="py-10 text-center text-sm text-slate-500">Analizando dependencias y preparando la vista previa…</div>
+        ) : deletionPreview ? (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-amber-900 text-xs font-semibold">
+              Revisa qué información será afectada. La eliminación definitiva no se puede deshacer desde la interfaz; la desactivación con eliminación lógica conserva el respaldo histórico.
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+              {[
+                ['Trabajadores', deletionPreview.foundCount],
+                ['Asistencias', deletionPreview.totals.attendanceRecords],
+                ['Historial', deletionPreview.totals.attendanceHistory],
+                ['Asignaciones', deletionPreview.totals.workerAssignments],
+                ['Excepciones', deletionPreview.totals.scheduleExceptions],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-xl bg-slate-50 dark:bg-gray-900/60 border border-slate-200 dark:border-gray-700 p-2">
+                  <div className="font-black text-slate-800 dark:text-white">{value}</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="max-h-52 overflow-auto rounded-xl border border-slate-200 dark:border-gray-700">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-slate-100 dark:bg-gray-900 text-left text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="p-2">Trabajador</th>
+                    <th className="p-2">RUT</th>
+                    <th className="p-2 text-center">Relaciones</th>
+                    <th className="p-2">Sugerencia</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
+                  {deletionPreview.workers.map(w => (
+                    <tr key={w.id}>
+                      <td className="p-2 font-bold text-slate-800 dark:text-white">{w.name}<div className="text-[10px] font-normal text-slate-500">{w.section} · {w.active ? 'Activo' : 'Inactivo'}</div></td>
+                      <td className="p-2 font-mono">{w.rut}</td>
+                      <td className="p-2 text-center">{w.totalRelations}</td>
+                      <td className="p-2"><Badge className={w.recommendedMode === 'PHYSICAL' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}>{w.recommendedMode === 'PHYSICAL' ? 'Definitiva' : 'Lógica'}</Badge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {deletionPreview.workers.some(w => w.warnings.length > 0) && (
+              <ul className="list-disc pl-5 text-xs text-amber-800 space-y-0.5">
+                {[...new Set(deletionPreview.workers.flatMap(w => w.warnings))].map(w => <li key={w}>{w}</li>)}
+              </ul>
+            )}
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => { setDeletionMode('LOGICAL'); setDeletionConfirmation(''); }}
+                className={`text-left rounded-2xl border p-3 transition ${deletionMode === 'LOGICAL' ? 'border-sky-500 bg-sky-50 dark:bg-sky-900/20' : 'border-slate-200 dark:border-gray-700'}`}
+              >
+                <div className="font-black text-slate-800 dark:text-white">Desactivar + eliminación lógica</div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">Oculta al trabajador de selectores y reportes operativos, conservando el historial y el respaldo.</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setDeletionMode('PHYSICAL'); setDeletionConfirmation(''); }}
+                className={`text-left rounded-2xl border p-3 transition ${deletionMode === 'PHYSICAL' ? 'border-red-500 bg-red-50 dark:bg-red-900/20' : 'border-slate-200 dark:border-gray-700'}`}
+              >
+                <div className="font-black text-red-700 dark:text-red-300">Eliminación física definitiva</div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">Elimina la ficha de la base de datos, previo respaldo, y aplica la política de historial elegida.</p>
+              </button>
+            </div>
+
+            {deletionMode === 'PHYSICAL' && (
+              <div className="flex flex-wrap gap-4 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <label className="flex items-center gap-2">
+                  <input type="radio" checked={deletionHistoryPolicy === 'ANONYMIZE'} onChange={() => setDeletionHistoryPolicy('ANONYMIZE')} />
+                  Anonimizar historial (recomendado)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" checked={deletionHistoryPolicy === 'PRESERVE'} onChange={() => setDeletionHistoryPolicy('PRESERVE')} />
+                  Conservar historial íntegro
+                </label>
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Motivo de la operación
+                <Input
+                  value={deletionReason}
+                  onChange={e => setDeletionReason(e.target.value)}
+                  placeholder="Ej: retiro definitivo, duplicado, solicitud administrativa"
+                  className="mt-1"
+                />
+              </label>
+              <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Confirmación requerida: <span className="font-mono text-red-600">{deletionExpectedConfirmation}</span>
+                <Input
+                  value={deletionConfirmation}
+                  onChange={e => setDeletionConfirmation(e.target.value)}
+                  placeholder={deletionExpectedConfirmation}
+                  className="mt-1 font-mono"
+                />
+              </label>
+            </div>
+
+            <label className="flex items-start gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <input type="checkbox" checked={deletionAck} onChange={e => setDeletionAck(e.target.checked)} className="mt-0.5" />
+              Entiendo qué relaciones serán afectadas y que esta operación requiere autorización administrativa.
+            </label>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setDeletionOpen(false)} disabled={deletionBusy}>Cancelar</Button>
+              <Button
+                variant="danger"
+                isLoading={deletionBusy}
+                disabled={deletionConfirmation.trim().toUpperCase() !== deletionExpectedConfirmation || deletionReason.trim().length < 5 || !deletionAck}
+                onClick={() => void runDeletion()}
+              >
+                {deletionMode === 'PHYSICAL' ? 'Eliminar definitivamente' : 'Desactivar y archivar lógicamente'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </BaseModal>
 
       {pendingConfirm && (
