@@ -6,12 +6,16 @@ import type { AttendanceStatus } from '../../domain/attendance.js';
 import { formatRut } from '../../domain/rut.js';
 import { requireRole } from '../../plugins/auth.js';
 import { badRequest, conflict, notFound } from '../../plugins/errors.js';
+import { appendConfigAudit } from '../schedules/repository.js';
 import { ensureSection } from '../sections/repository.js';
 import {
   deleteAttendanceBulk, findExistingRecordsByKeys, upsertAttendanceBulk,
 } from '../attendance/repository.js';
-import { createWorker, deleteWorker, findByRut, findWorkerIdsIn } from '../workers/repository.js';
-import { commitImportSchema, importBatchIdParamsSchema } from './schemas.js';
+import {
+  createWorker, deleteWorker, findByRut, findWorkerIdsIn, findWorkersByIds, findWorkersForMatching, updateWorker,
+} from '../workers/repository.js';
+import { classifyCandidates } from './matching.js';
+import { commitImportSchema, importBatchIdParamsSchema, importMatchPreviewSchema } from './schemas.js';
 
 interface RollbackSnapshot {
   createdWorkerIds: string[];
@@ -44,6 +48,12 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
     return rows.map(stripSnapshot);
   });
 
+  app.post('/api/imports/match-preview', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
+    const input = importMatchPreviewSchema.parse(request.body);
+    const workers = await findWorkersForMatching(db);
+    return classifyCandidates(input.candidates, workers);
+  });
+
   app.post('/api/imports/commit', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async (request, reply) => {
     const input = commitImportSchema.parse(request.body);
     const actor = request.user?.username;
@@ -54,11 +64,28 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
         const createdWorkers = [];
         const createdWorkerIds: string[] = [];
         const workersByRut = new Map<string, string>();
+        const reactivateIds = new Set(input.reactivateWorkerIds);
+        const reactivatedWorkerIds: string[] = [];
+        const blockedInactive: { rut: string; name: string; id: string }[] = [];
+
+        const reactivateIfAuthorized = async (worker: { id: string; rut: string; name: string; active: boolean; deletedAt: Date | null }) => {
+          if (worker.active && !worker.deletedAt) return true;
+          if (!reactivateIds.has(worker.id)) {
+            blockedInactive.push({ id: worker.id, rut: worker.rut, name: worker.name });
+            return false;
+          }
+          if (!reactivatedWorkerIds.includes(worker.id)) {
+            await updateWorker(tx, worker.id, { active: true, deletedAt: null });
+            reactivatedWorkerIds.push(worker.id);
+          }
+          return true;
+        };
 
         for (const wInput of input.newWorkers) {
           const formattedRut = formatRut(wInput.rut);
           const existing = await findByRut(tx, formattedRut);
           if (existing) {
+            await reactivateIfAuthorized(existing);
             workersByRut.set(formattedRut, existing.id);
             continue;
           }
@@ -119,10 +146,21 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
         }
 
         const allIds = [...new Set(resolvedInputs.map(r => r.workerId))];
-        const existingWorkerIds = await findWorkerIdsIn(tx, allIds);
+        const workerRows = await findWorkersByIds(tx, allIds);
+        const existingWorkerIds = new Set(workerRows.map(row => row.id));
         const missingWorkerIds = allIds.filter(id => !existingWorkerIds.has(id));
         if (missingWorkerIds.length > 0) {
           throw notFound(`Trabajador(es) no encontrado(s): ${missingWorkerIds.slice(0, 5).join(', ')}`);
+        }
+        for (const worker of workerRows) await reactivateIfAuthorized(worker);
+        if (blockedInactive.length > 0) {
+          const unique = [...new Map(blockedInactive.map(w => [w.id, w])).values()];
+          throw conflict(
+            `Hay ${unique.length} trabajador(es) inactivo(s) en la importación: ${unique
+              .slice(0, 5)
+              .map(w => `${w.rut} ${w.name}`)
+              .join(', ')}. Autoriza su reactivación o excluye esos registros.`
+          );
         }
 
         const dedupedKeys = new Map<string, { workerId: string; dateKey: string }>();
@@ -170,9 +208,30 @@ export const registerImportRoutes = (app: FastifyInstance, db: AppDb): void => {
           })
           .returning();
 
+        await appendConfigAudit(tx, {
+          entityType: 'IMPORT_BATCH',
+          entityId: batch.id,
+          action: 'IMPORT_COMMIT',
+          previousConfig: {
+            sourceType: input.sourceType,
+            sourceName: input.sourceName,
+            recordsRequested: resolvedInputs.length,
+            newWorkersRequested: input.newWorkers.length,
+          },
+          newConfig: {
+            recordsApplied: appliedRecords.length,
+            workersCreated: createdWorkers.length,
+            workersReactivated: reactivatedWorkerIds.length,
+            rejected: input.rejectedCount,
+            modified: input.modifiedCount,
+          },
+          changedBy: actor ?? null,
+        });
+
         return {
           batch: stripSnapshot(batch),
           createdWorkers,
+          reactivatedWorkerIds,
           appliedRecords,
         };
       });

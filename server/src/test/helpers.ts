@@ -46,7 +46,11 @@ export const createTestContext = async (envOverrides: Record<string, string> = {
     app,
     client,
     close: async () => { await app.close(); await client.close(); },
-    reset: async () => { await client.exec('TRUNCATE attendance_records, workers, sections RESTART IDENTITY CASCADE'); },
+    reset: async () => {
+      await client.exec(
+        'TRUNCATE attendance_history, attendance_records, import_batches, worker_assignments, schedule_exceptions, worker_deletion_backups, configuration_audit_logs, workers, sections RESTART IDENTITY CASCADE',
+      );
+    },
   };
 };
 

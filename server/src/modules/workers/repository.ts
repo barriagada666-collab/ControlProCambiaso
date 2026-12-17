@@ -77,6 +77,20 @@ export const findWorkerIdsIn = async (db: DbExecutor, ids: string[]): Promise<Se
   return new Set(rows.map(r => r.id));
 };
 
+export const findWorkersForMatching = async (db: DbExecutor) =>
+  db
+    .select({
+      id: workers.id,
+      rut: workers.rut,
+      name: workers.name,
+      section: workers.section,
+      jobTitle: workers.jobTitle,
+      active: workers.active,
+      deletedAt: workers.deletedAt,
+    })
+    .from(workers)
+    .orderBy(asc(workers.name));
+
 export const findExistingRutsIn = async (db: DbExecutor, ruts: string[]): Promise<Set<string>> => {
   if (ruts.length === 0) return new Set();
   const rows = await db.select({ rut: workers.rut }).from(workers).where(inArray(workers.rut, ruts));

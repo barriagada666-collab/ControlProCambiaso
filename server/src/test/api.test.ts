@@ -159,6 +159,147 @@ describe('trabajadores', () => {
   });
 });
 
+describe('eliminación de trabajadores', () => {
+  const markAttendance = async (workerId: string) => {
+    const headers = await authHeaders();
+    const response = await ctx.app.inject({
+      method: 'PUT', url: `/api/attendance/${workerId}/2026-12-10`, headers,
+      payload: { status: 'ABSENT' },
+    });
+    expect(response.statusCode).toBe(200);
+  };
+
+  it('exige ADMIN y muestra las dependencias antes de eliminar', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    await markAttendance(worker.id);
+
+    const supervisor = await authHeaders('SUPERVISOR');
+    const forbidden = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion-preview', headers: supervisor,
+      payload: { workerIds: [worker.id] },
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    const headers = await authHeaders();
+    const preview = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion-preview', headers,
+      payload: { workerIds: [worker.id] },
+    });
+    expect(preview.statusCode).toBe(200);
+    const body = preview.json<{
+      foundCount: number;
+      workers: { dependencies: { attendanceRecords: number; attendanceHistory: number }; recommendedMode: string }[];
+      totals: { attendanceRecords: number };
+      confirmation: { logical: string; physical: string };
+    }>();
+    expect(body.foundCount).toBe(1);
+    expect(body.workers[0].dependencies.attendanceRecords).toBe(1);
+    expect(body.workers[0].dependencies.attendanceHistory).toBeGreaterThan(0);
+    expect(body.workers[0].recommendedMode).toBe('LOGICAL');
+    expect(body.totals.attendanceRecords).toBe(1);
+    expect(body.confirmation).toEqual({ logical: 'DESACTIVAR 1', physical: 'ELIMINAR 1' });
+  });
+
+  it('rechaza confirmación incorrecta o IDs inexistentes sin escribir respaldos', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    const headers = await authHeaders();
+
+    const badConfirmation = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion', headers,
+      payload: {
+        workerIds: [worker.id], mode: 'LOGICAL', reason: 'Prueba',
+        confirmation: 'ELIMINAR 1', acknowledgeDependencies: true,
+      },
+    });
+    expect(badConfirmation.statusCode).toBe(400);
+
+    const mixedIds = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion', headers,
+      payload: {
+        workerIds: [worker.id, '00000000-0000-4000-8000-000000000000'], mode: 'LOGICAL', reason: 'Prueba',
+        confirmation: 'DESACTIVAR 2', acknowledgeDependencies: true,
+      },
+    });
+    expect(mixedIds.statusCode).toBe(404);
+
+    const backups = await ctx.client.query<{ count: number }>('SELECT count(*)::int AS count FROM worker_deletion_backups');
+    expect(backups.rows[0].count).toBe(0);
+    const stillThere = await ctx.app.inject({ method: 'GET', url: `/api/workers/${worker.id}`, headers });
+    expect(stillThere.statusCode).toBe(200);
+  });
+
+  it('desactiva lógicamente, la oculta por defecto y permite restaurarla', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    const headers = await authHeaders();
+
+    const executed = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion', headers,
+      payload: {
+        workerIds: [worker.id], mode: 'LOGICAL', reason: 'Término de contrato',
+        confirmation: 'DESACTIVAR 1', acknowledgeDependencies: true,
+      },
+    });
+    expect(executed.statusCode).toBe(200);
+    expect(executed.json<{ affected: number; backupRows: number; batchId: string }>()).toMatchObject({ affected: 1, backupRows: 1 });
+
+    const hidden = await ctx.app.inject({ method: 'GET', url: '/api/workers', headers });
+    expect(hidden.json<{ data: { id: string }[] }>().data.map(w => w.id)).not.toContain(worker.id);
+    const included = await ctx.app.inject({ method: 'GET', url: '/api/workers?deleted=include', headers });
+    expect(included.json<{ data: { id: string }[] }>().data.map(w => w.id)).toContain(worker.id);
+    const onlyDeleted = await ctx.app.inject({ method: 'GET', url: '/api/workers?deleted=only', headers });
+    expect(onlyDeleted.json<{ data: { id: string }[] }>().data.map(w => w.id)).toEqual([worker.id]);
+
+    const summary = await ctx.app.inject({ method: 'GET', url: '/api/attendance/summary?date=2026-12-10', headers });
+    expect(summary.json<{ totalWorkers: number }>().totalWorkers).toBe(0);
+
+    const backups = await ctx.client.query<{ mode: string }>('SELECT mode FROM worker_deletion_backups');
+    expect(backups.rows).toEqual([{ mode: 'LOGICAL' }]);
+    const audit = await ctx.client.query<{ action: string }>(
+      "SELECT action FROM configuration_audit_logs WHERE entity_type = 'WORKER_DELETION'"
+    );
+    expect(audit.rows).toEqual([{ action: 'DELETE_LOGICAL' }]);
+
+    const restored = await ctx.app.inject({ method: 'POST', url: `/api/workers/${worker.id}/restore`, headers });
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json<{ active: boolean; deletedAt: string | null }>()).toMatchObject({ active: true, deletedAt: null });
+    const visible = await ctx.app.inject({ method: 'GET', url: '/api/workers', headers });
+    expect(visible.json<{ data: { id: string }[] }>().data.map(w => w.id)).toContain(worker.id);
+  });
+
+  it('elimina físicamente, respalda y anonimiza la bitácora histórica', async () => {
+    const worker = (await createWorker()).json<{ id: string }>();
+    await markAttendance(worker.id);
+    const headers = await authHeaders();
+
+    const executed = await ctx.app.inject({
+      method: 'POST', url: '/api/workers/deletion', headers,
+      payload: {
+        workerIds: [worker.id], mode: 'PHYSICAL', historyPolicy: 'ANONYMIZE', reason: 'Solicitud del titular',
+        confirmation: 'ELIMINAR 1', acknowledgeDependencies: true,
+      },
+    });
+    expect(executed.statusCode).toBe(200);
+    expect(executed.json<{ affected: number; historyAnonymized: number }>()).toMatchObject({ affected: 1 });
+    expect(executed.json<{ historyAnonymized: number }>().historyAnonymized).toBeGreaterThan(0);
+
+    const gone = await ctx.app.inject({ method: 'GET', url: `/api/workers/${worker.id}`, headers });
+    expect(gone.statusCode).toBe(404);
+    const attendance = await ctx.client.query<{ count: number }>('SELECT count(*)::int AS count FROM attendance_records');
+    expect(attendance.rows[0].count).toBe(0);
+    const history = await ctx.client.query<{ worker_name: string; worker_rut: string }>(
+      'SELECT worker_name, worker_rut FROM attendance_history'
+    );
+    expect(history.rows.length).toBeGreaterThan(0);
+    expect(history.rows.every(row => row.worker_name === 'ELIMINADO' && row.worker_rut === '')).toBe(true);
+    const backup = await ctx.client.query<{ mode: string; payload_json: string }>(
+      'SELECT mode, payload_json FROM worker_deletion_backups'
+    );
+    expect(backup.rows).toHaveLength(1);
+    expect(backup.rows[0].mode).toBe('PHYSICAL');
+    expect(backup.rows[0].payload_json).toContain(worker.id);
+  });
+});
+
 describe('asistencia', () => {
   it('registra, actualiza, lista, resume y elimina', async () => {
     const worker = (await createWorker()).json<{ id: string }>();
@@ -588,6 +729,71 @@ describe('seguridad, búsqueda, lotes e integridad', () => {
     const rec = restoredAtt.json<{ status: string; comment: string }[]>()[0];
     expect(rec.status).toBe('PRESENT');
     expect(rec.comment).toBe('Previo original');
+  });
+
+  it('clasifica coincidencias de importación sin escribir datos', async () => {
+    await createWorker({ rut: '12.345.678-5', name: 'Existente Base' });
+    const headers = await authHeaders('SUPERVISOR');
+    const preview = await ctx.app.inject({
+      method: 'POST', url: '/api/imports/match-preview', headers,
+      payload: {
+        candidates: [
+          { key: 'exacto', rut: '12345678-5', name: 'Otra Persona' },
+          { key: 'nombre', name: 'existente   BASE' },
+          { key: 'duplicado', rut: '12.345.678-5', name: 'Existente Base' },
+          { key: 'invalido', rut: '12.345.678-9', name: 'Sin Coincidencia' },
+          { key: 'nuevo', rut: '20.111.222-2', name: 'Persona Nueva' },
+          { key: 'insuficiente' },
+        ],
+      },
+    });
+    expect(preview.statusCode).toBe(200);
+    const body = preview.json<{
+      results: { key: string; classification: string; suggestedWorkerId: string | null; requiresHumanDecision: boolean }[];
+      summary: Record<string, number>;
+    }>();
+    const byKey = Object.fromEntries(body.results.map(r => [r.key, r]));
+    expect(byKey.exacto.classification).toBe('EXACT_RUT');
+    expect(byKey.exacto.suggestedWorkerId).toBeTruthy();
+    expect(byKey.nombre.classification).toBe('PROBABLE_NAME');
+    expect(byKey.nombre.requiresHumanDecision).toBe(true);
+    expect(byKey.duplicado.classification).toBe('DUPLICATE_IN_FILE');
+    expect(byKey.invalido.classification).toBe('CONFLICT');
+    expect(byKey.nuevo.classification).toBe('NEW_WORKER');
+    expect(byKey.insuficiente.classification).toBe('INSUFFICIENT_DATA');
+    expect(body.summary.TOTAL).toBe(6);
+    const workers = await ctx.client.query<{ count: number }>('SELECT count(*)::int AS count FROM workers');
+    expect(workers.rows[0].count).toBe(1);
+  });
+
+  it('bloquea importaciones de trabajadores inactivos salvo reactivación autorizada', async () => {
+    const existing = (await createWorker({ rut: '12.345.678-5', name: 'Existente Base' })).json<{ id: string }>();
+    const headers = await authHeaders('ADMIN');
+    const archived = await ctx.app.inject({ method: 'POST', url: `/api/workers/${existing.id}/archive`, headers });
+    expect(archived.statusCode).toBe(200);
+
+    const payload = {
+      sourceType: 'OUTLOOK_TEXT',
+      sourceName: 'Correo con inactivo',
+      records: [{ workerId: existing.id, dateKey: '2026-11-03', status: 'PRESENT' }],
+    };
+    const blocked = await ctx.app.inject({ method: 'POST', url: '/api/imports/commit', headers, payload });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json<{ error: string }>().error).toContain('inactivo');
+
+    const authorized = await ctx.app.inject({
+      method: 'POST', url: '/api/imports/commit', headers,
+      payload: { ...payload, reactivateWorkerIds: [existing.id] },
+    });
+    expect(authorized.statusCode).toBe(201);
+    expect(authorized.json<{ reactivatedWorkerIds: string[] }>().reactivatedWorkerIds).toEqual([existing.id]);
+
+    const worker = await ctx.app.inject({ method: 'GET', url: `/api/workers/${existing.id}`, headers });
+    expect(worker.json<{ active: boolean }>().active).toBe(true);
+    const audit = await ctx.client.query<{ action: string }>(
+      "SELECT action FROM configuration_audit_logs WHERE entity_type = 'IMPORT_BATCH'"
+    );
+    expect(audit.rows).toEqual([{ action: 'IMPORT_COMMIT' }]);
   });
 
   it('exporta y restaura respaldo JSON por Admin preservando campos extendidos de jornada, turno y PC', async () => {

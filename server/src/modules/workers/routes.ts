@@ -235,15 +235,17 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
 
   app.post('/api/workers/:id/restore', { preHandler: requireRole('ADMIN', 'SUPERVISOR') }, async request => {
     const { id } = workerIdParamsSchema.parse(request.params);
-    const worker = await setWorkerActive(db, id, true);
+    const existing = await findWorkerById(db, id);
+    if (!existing) throw notFound('Trabajador no encontrado.');
+    const worker = await updateWorker(db, id, { active: true, deletedAt: null });
     if (!worker) throw notFound('Trabajador no encontrado.');
     await appendConfigAudit(db, {
       entityType: 'WORKER',
       entityId: worker.id,
       sectionName: worker.section,
       action: 'RESTORE',
-      previousConfig: { active: false },
-      newConfig: { active: true },
+      previousConfig: { active: existing.active, deletedAt: existing.deletedAt },
+      newConfig: { active: true, deletedAt: null },
       changedBy: request.user?.username ?? 'system',
     });
     return worker;
@@ -284,19 +286,146 @@ export const registerWorkerRoutes = (app: FastifyInstance, db: AppDb): void => {
     return { updated };
   });
 
+  app.post('/api/workers/deletion-preview', { preHandler: requireRole('ADMIN') }, async request => {
+    const input = workerDeletionPreviewSchema.parse(request.body);
+    return buildDeletionPreview(db, input.workerIds);
+  });
+
+  app.post('/api/workers/deletion', { preHandler: requireRole('ADMIN') }, async request => {
+    const input = workerDeletionExecuteSchema.parse(request.body);
+    const changedBy = request.user?.username ?? 'admin';
+
+    return db.transaction(async tx => {
+      const found = await findWorkersByIds(tx, input.workerIds);
+      if (found.length !== input.workerIds.length) {
+        const foundIds = new Set(found.map(worker => worker.id));
+        const missing = input.workerIds.filter(id => !foundIds.has(id));
+        throw notFound(`Trabajador(es) no encontrado(s): ${missing.slice(0, 5).join(', ')}`);
+      }
+      const expected = input.mode === 'PHYSICAL' ? `ELIMINAR ${found.length}` : `DESACTIVAR ${found.length}`;
+      if (input.confirmation.trim().toUpperCase() !== expected) {
+        throw badRequest(`Confirmación inválida. Escribe exactamente "${expected}" para continuar.`);
+      }
+
+      const ids = found.map(worker => worker.id);
+      const dependencies = await getWorkerDependencies(tx, ids);
+      const related = await collectWorkerRelatedRecords(tx, ids);
+      const batchId = `WDEL-${Date.now()}-${randomUUID().slice(0, 8)}`;
+
+      for (const worker of found) {
+        const deps = dependencies.get(worker.id) ?? emptyDependencyCounts();
+        await insertDeletionBackup(tx, {
+          batchId,
+          worker,
+          mode: input.mode,
+          reason: input.reason,
+          requestedBy: changedBy,
+          payloadJson: JSON.stringify({
+            worker,
+            dependencies: deps,
+            attendance: related.attendance.filter(row => row.workerId === worker.id),
+            assignments: related.assignments.filter(row => row.workerId === worker.id),
+            exceptions: related.exceptions.filter(row => row.workerId === worker.id),
+            historyCount: deps.attendanceHistory,
+          }),
+        });
+      }
+
+      let affectedIds: string[] = [];
+      let historyAnonymized = 0;
+      if (input.mode === 'LOGICAL') {
+        const updated = await softDeleteWorkers(tx, ids);
+        affectedIds = updated.map(worker => worker.id);
+      } else {
+        const deleted = await hardDeleteWorkers(tx, ids);
+        affectedIds = deleted.map(worker => worker.id);
+        if (input.historyPolicy === 'ANONYMIZE') {
+          historyAnonymized = await anonymizeAttendanceHistory(tx, ids);
+        }
+      }
+
+      await appendConfigAudit(tx, {
+        entityType: 'WORKER_DELETION',
+        entityId: batchId,
+        action: input.mode === 'PHYSICAL' ? 'DELETE_PHYSICAL' : 'DELETE_LOGICAL',
+        previousConfig: {
+          workerCount: found.length,
+          dependencies: related ? {
+            attendanceRecords: related.attendance.length,
+            attendanceHistory: related.historyCount,
+            workerAssignments: related.assignments.length,
+            scheduleExceptions: related.exceptions.length,
+          } : undefined,
+        },
+        newConfig: {
+          mode: input.mode,
+          affected: affectedIds.length,
+          historyPolicy: input.mode === 'PHYSICAL' ? input.historyPolicy : 'NOT_APPLICABLE',
+          historyAnonymized,
+          backupRows: found.length,
+        },
+        reason: input.reason,
+        changedBy,
+      });
+
+      return {
+        batchId,
+        mode: input.mode,
+        requested: input.workerIds.length,
+        affected: affectedIds.length,
+        historyAnonymized,
+        backupRows: found.length,
+        dependencies: {
+          attendanceRecords: related.attendance.length,
+          attendanceHistory: related.historyCount,
+          workerAssignments: related.assignments.length,
+          scheduleExceptions: related.exceptions.length,
+        },
+      };
+    });
+  });
+
   app.delete('/api/workers/:id', { preHandler: requireRole('ADMIN') }, async (request, reply) => {
     const { id } = workerIdParamsSchema.parse(request.params);
+    const changedBy = request.user?.username ?? 'admin';
     await db.transaction(async tx => {
+      const worker = await findWorkerById(tx, id);
+      if (!worker) throw notFound('Trabajador no encontrado.');
+      const deps = await getWorkerDependencies(tx, [id]);
+      const related = await collectWorkerRelatedRecords(tx, [id]);
+      const batchId = `WDEL-${Date.now()}-${randomUUID().slice(0, 8)}`;
+      await insertDeletionBackup(tx, {
+        batchId,
+        worker,
+        mode: 'PHYSICAL',
+        reason: 'Eliminación definitiva por Administrador',
+        requestedBy: changedBy,
+        payloadJson: JSON.stringify({
+          worker,
+          dependencies: deps.get(id) ?? emptyDependencyCounts(),
+          attendance: related.attendance,
+          assignments: related.assignments,
+          exceptions: related.exceptions,
+          historyCount: related.historyCount,
+        }),
+      });
       const deleted = await deleteWorker(tx, id);
       if (!deleted) throw notFound('Trabajador no encontrado.');
-      await tx.insert(configurationAuditLogs).values({
-        entityType: 'WORKER_DELETE',
-        entityId: deleted.id,
+      const historyAnonymized = await anonymizeAttendanceHistory(tx, [id]);
+      await appendConfigAudit(tx, {
+        entityType: 'WORKER_DELETION',
+        entityId: batchId,
         sectionName: deleted.section,
-        action: 'DELETE',
-        previousJson: JSON.stringify({ rut: deleted.rut, name: deleted.name, section: deleted.section }),
+        action: 'DELETE_PHYSICAL',
+        previousConfig: {
+          attendanceRecords: related.attendance.length,
+          attendanceHistory: related.historyCount,
+          workerAssignments: related.assignments.length,
+          scheduleExceptions: related.exceptions.length,
+        },
+        newConfig: { affected: 1, historyPolicy: 'ANONYMIZE', historyAnonymized, backupRows: 1 },
         reason: 'Eliminación definitiva por Administrador',
-        changedBy: request.user?.username ?? 'admin',
+        changedBy,
       });
     });
     return reply.code(204).send();

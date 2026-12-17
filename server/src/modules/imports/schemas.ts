@@ -23,12 +23,25 @@ export const importBatchIdParamsSchema = z.object({
   id: z.string().uuid('Id de lote inválido.'),
 });
 
+export const importMatchPreviewSchema = z.object({
+  candidates: z.array(
+    z.object({
+      key: z.string().trim().max(120).optional(),
+      rut: z.string().trim().max(20).optional(),
+      name: z.string().trim().max(160).optional(),
+      section: z.string().trim().max(80).optional(),
+      dateKey: dateKeySchema.optional(),
+    }).strict()
+  ).min(1).max(5000),
+}).strict();
+
 export const commitImportSchema = z.object({
   sourceType: z.enum(SOURCE_TYPES),
   sourceName: z.string().trim().min(1).max(200),
   rawExcerpt: z.string().max(4000).optional(),
   rejectedCount: z.coerce.number().int().min(0).default(0),
   modifiedCount: z.coerce.number().int().min(0).default(0),
+  reactivateWorkerIds: z.array(z.string().uuid('Id de trabajador inválido.')).max(500).default([]),
   newWorkers: z.array(createWorkerSchema).max(500).default([]),
   records: z.array(
     z.object({
