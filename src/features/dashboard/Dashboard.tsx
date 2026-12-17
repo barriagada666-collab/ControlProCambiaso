@@ -144,7 +144,7 @@ export const Dashboard = () => {
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-3xl font-black text-slate-900 dark:text-white tracking-tight">Panel de Control</h2>
             {isDayHoliday && (
-              <Badge className="bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-900/40 dark:text-purple-200 px-3 py-1">
+              <Badge tone="special" className="px-3 py-1">
                 Feriado Legal Hoy
               </Badge>
             )}
@@ -303,7 +303,7 @@ export const Dashboard = () => {
             <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               {topAbsWorker ? (
                 <>
-                  <Badge className="bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">{topAbsWorker.totalAbsences} días ({topAbsWorker.absenceRate}%)</Badge>
+                  <Badge tone="danger">{topAbsWorker.totalAbsences} días ({topAbsWorker.absenceRate}%)</Badge>
                   <span>{topAbsWorker.worker.section}</span>
                 </>
               ) : (
@@ -320,7 +320,7 @@ export const Dashboard = () => {
             <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               {topLicWorker ? (
                 <>
-                  <Badge className="bg-pink-100 text-pink-800 dark:bg-pink-900/50 dark:text-pink-200">{topLicWorker.licCount} días LIC</Badge>
+                  <Badge tone="special">{topLicWorker.licCount} días LIC</Badge>
                   <span>{topLicWorker.worker.section}</span>
                 </>
               ) : (
@@ -360,13 +360,13 @@ export const Dashboard = () => {
               {consecutiveAbsenceAlerts.slice(0, 5).map(item => (
                 <div key={`consec-${item.worker.id}`} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-white dark:bg-gray-800 border border-red-200/70 dark:border-red-800/50">
                   <span className="font-bold text-slate-800 dark:text-white truncate">{item.worker.name} ({item.worker.section})</span>
-                  <Badge className="bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">{item.days} días seguidos</Badge>
+                  <Badge tone="danger">{item.days} días seguidos</Badge>
                 </div>
               ))}
               {criticalWorkers.slice(0, 6).map(w => (
                 <div key={w.id} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-white dark:bg-gray-800 border border-slate-200/80 dark:border-gray-700">
                   <span className="font-bold text-slate-800 dark:text-white truncate">{w.name} ({w.section})</span>
-                  <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">{w.statusLabel}</Badge>
+                  <Badge tone="warning">{w.statusLabel}</Badge>
                 </div>
               ))}
               {criticalWorkers.length === 0 && consecutiveAbsenceAlerts.length === 0 && (
@@ -457,7 +457,7 @@ export const Dashboard = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <Badge className="bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">
+                        <Badge tone="danger">
                           {item.totalAbsences} día{item.totalAbsences === 1 ? '' : 's'} ({item.absenceRate}%)
                         </Badge>
                         <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
@@ -488,7 +488,7 @@ export const Dashboard = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <Badge className="bg-pink-100 text-pink-800 dark:bg-pink-900/50 dark:text-pink-200">
+                        <Badge tone="special">
                           {item.licCount} día{item.licCount === 1 ? '' : 's'} LIC
                         </Badge>
                         {(item.vacCount > 0 || item.peCount > 0) && (
@@ -659,7 +659,7 @@ export const Dashboard = () => {
                         <p className="font-bold text-sm truncate text-slate-900 dark:text-white">{w.name}</p>
                         <p className="text-xs text-slate-600 dark:text-slate-300">{w.section}</p>
                       </div>
-                      <Badge className={w.category === 'ABSENT' ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-200' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'}>{w.statusLabel}</Badge>
+                      <Badge tone={w.category === 'ABSENT' ? 'danger' : 'warning'}>{w.statusLabel}</Badge>
                     </div>
                   ))}
                 </div>
@@ -677,7 +677,7 @@ export const Dashboard = () => {
                           <div>
                             <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                               <span>{m.label}</span>
-                              {isWorst && <Badge className="bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">Pico</Badge>}
+                              {isWorst && <Badge tone="danger">Pico</Badge>}
                             </div>
                             <div className="text-[11px] text-slate-600 dark:text-slate-300">
                               AS:{m.asCount} · AC:{m.acCount} · LIC:{m.licCount}
@@ -703,7 +703,7 @@ export const Dashboard = () => {
                           <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${i === 0 ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200' : 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200'}`}>#{i + 1}</span>
                           <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[140px]">{t.worker.name}</span>
                         </div>
-                        <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                        <Badge tone="warning">
                           {t.lateCount} {t.lateCount === 1 ? 'vez' : 'veces'}{t.lateMinutes > 0 ? ` (${t.lateMinutes}m)` : ''}
                         </Badge>
                       </div>

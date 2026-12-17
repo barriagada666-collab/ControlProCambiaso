@@ -573,7 +573,7 @@ export const WorkSchedulesTab: React.FC<NotifyProps> = ({ showToast }) => {
                   <span className="text-[11px] font-mono text-slate-400">{code}</span>
                 </div>
               </div>
-              <Badge className={calc.crossesMidnight ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}>
+              <Badge tone={calc.crossesMidnight ? 'special' : 'neutral'}>
                 {calc.crossesMidnight ? 'Cruza medianoche (+1 día)' : 'Mismo día'}
               </Badge>
             </div>
@@ -1083,7 +1083,7 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
                   <td className="p-2.5 font-mono font-bold whitespace-nowrap">{h.dateKey}</td>
                   <td className="p-2.5 font-bold dark:text-white">
                     {h.name}
-                    {h.irrenunciable && <Badge className="ml-2 bg-red-100 text-red-700">Irrenunciable</Badge>}
+                    {h.irrenunciable && <Badge tone="danger" className="ml-2">Irrenunciable</Badge>}
                   </td>
                   <td className="p-2.5"><Badge>{h.holidayType}</Badge></td>
                   <td className="p-2.5 text-slate-600 dark:text-gray-300">{h.territorialScope}</td>
@@ -1209,7 +1209,7 @@ export const HolidaysAndExceptionsTab: React.FC<NotifyProps> = ({ showToast }) =
               <div key={ex.id} className="p-3 rounded-xl border border-slate-100 dark:border-gray-700 flex flex-wrap justify-between items-center gap-2 text-xs">
                 <div>
                   <span className="font-mono font-bold mr-2">{ex.dateKey}</span>
-                  <Badge className={ex.workStatus === 'WORKS' ? 'bg-amber-100 text-amber-800' : 'bg-teal-100 text-teal-700'}>
+                  <Badge tone={ex.workStatus === 'WORKS' ? 'warning' : 'info'}>
                     {ex.workStatus === 'WORKS' ? `Trabaja (${ex.allowedSchedules.map(s => SCHEDULE_LABELS[s]).join(', ')})` : 'Descansa (LIB)'}
                   </Badge>
                   <span className="ml-2 font-bold">

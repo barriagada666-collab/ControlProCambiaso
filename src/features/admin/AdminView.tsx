@@ -775,7 +775,7 @@ export const AdminView: React.FC = () => {
                       </td>
                       <td className="p-2.5 font-bold text-slate-900 dark:text-white">{ev.entityType}</td>
                       <td className="p-2.5">
-                        <Badge className="bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">{ev.action}</Badge>
+                        <Badge tone="info">{ev.action}</Badge>
                       </td>
                       <td className="p-2.5 text-slate-700 dark:text-slate-200">
                         {ev.sectionName ? <span className="font-semibold text-indigo-700 dark:text-indigo-300 mr-1.5">[{ev.sectionName}]</span> : null}

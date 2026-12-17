@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Badge, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
+import { Badge, type BadgeTone, BaseModal, Button, Card, ConfirmationModal, Icon, Toast } from '../../components/common/UiComponents';
 import { APP_CONFIG } from '../../config/appConfig';
 import { useToast } from '../../hooks/useToast';
 import { logEvent } from '../../utils/logger';
@@ -8,7 +8,7 @@ import { AttendanceStatus, type SubqExtractedRecord, UserRole } from '../../type
 import { cleanRut, formatRut, getRutError } from '../../utils/rutUtils';
 import { formatDateKey } from '../../utils/dateUtils';
 import { triggerBlobDownload } from '../../services/excelExportService';
-import { recordExportAuditApi, previewImportMatchesApi, type ImportMatchPreview, type ImportMatchResult } from '../../services/apiClient';
+import { recordExportAuditApi, previewImportMatchesApi, type ImportMatchPreview } from '../../services/apiClient';
 import {
   extractFileContent,
   type ExtractedAttachment,
@@ -83,6 +83,29 @@ const FIELD_LABELS: Record<ImportField, string> = {
   date: 'Fecha / día',
   status: 'Tipo / estado',
   comment: 'Observación',
+};
+
+const MATCH_LABELS: Record<string, string> = {
+  TOTAL: 'Analizados',
+  EXACT_RUT: 'RUT exacto',
+  PROBABLE_NAME: 'Nombre probable',
+  PARTIAL_MATCH: 'Coincidencia parcial',
+  INACTIVE_WORKER: 'Trabajador inactivo',
+  NEW_WORKER: 'Trabajador nuevo',
+  DUPLICATE_IN_FILE: 'Duplicado en archivo',
+  INSUFFICIENT_DATA: 'Datos insuficientes',
+  CONFLICT: 'Conflicto',
+};
+
+const MATCH_BADGE_TONE: Record<string, BadgeTone> = {
+  EXACT_RUT: 'success',
+  PROBABLE_NAME: 'info',
+  PARTIAL_MATCH: 'warning',
+  INACTIVE_WORKER: 'special',
+  NEW_WORKER: 'info',
+  DUPLICATE_IN_FILE: 'warning',
+  INSUFFICIENT_DATA: 'neutral',
+  CONFLICT: 'danger',
 };
 
 type LoadedSheet = LoadedSheetMatrix;
@@ -825,6 +848,16 @@ export const ImportsView = () => {
     event.target.value = '';
   };
 
+  // Metadatos por hoja: origen probable, período y cantidad de filas para elegir con criterio.
+  const sheetOrigins = useMemo(() => sheets.map(sheet => {
+    try {
+      const prepared = prepareSheet(sheet.matrix, sheet.name);
+      return { name: sheet.name, section: prepared.sectionHint, period: prepared.periodHint, rowCount: prepared.rows.length, empty: prepared.rows.length === 0 };
+    } catch {
+      return { name: sheet.name, section: undefined, period: undefined, rowCount: 0, empty: true };
+    }
+  }), [sheets]);
+
   // Análisis base derivado del archivo/mapeo cuando aún no hay ediciones manuales.
   const baseAnalysis = useMemo(
     () => analyzeRows({ headers, rows, mapping, mode, workers, headerRowIndex, periodHint, defaultSection: sectionHint }),
@@ -850,6 +883,13 @@ export const ImportsView = () => {
     }
     return baseAnalysis;
   }, [step, unimportedRows, effectiveQueueMode, editedRows, mode, workers, baseAnalysis]);
+
+  const matchSelectableWorkers = useMemo(() => {
+    const query = matchWorkerSearch.trim().toLowerCase();
+    return workers
+      .filter(w => !query || `${w.name} ${w.rut} ${w.section}`.toLowerCase().includes(query))
+      .slice(0, 200);
+  }, [workers, matchWorkerSearch]);
 
   const setField = (field: ImportField, value: number) => {
     setEditedRows(null);
@@ -1069,6 +1109,7 @@ export const ImportsView = () => {
         jobTitle: 'Importado',
         hireDate: formatDateKey(new Date()),
         shift: 'Mañana' as const,
+        active: true,
       })));
       if (applied === 0) showToast('No se pudieron crear los trabajadores seleccionados.', 'error');
     }
@@ -1583,7 +1624,7 @@ export const ImportsView = () => {
                       <td className="p-3 text-center text-red-500">{b.rejectedCount}</td>
                       <td className="p-3 text-center text-slate-500">{b.modifiedCount} / +{b.createdWorkersCount} trab.</td>
                       <td className="p-3">
-                        <Badge className={b.status === 'ROLLED_BACK' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'}>
+                        <Badge tone={b.status === 'ROLLED_BACK' ? 'neutral' : 'success'}>
                           {b.status === 'ROLLED_BACK' ? 'Revertido' : 'Aplicado'}
                         </Badge>
                       </td>
@@ -1626,6 +1667,212 @@ export const ImportsView = () => {
       <datalist id="import-sections-list">
         {sections.map(s => <option key={s} value={s} />)}
       </datalist>
+
+      <BaseModal
+        isOpen={matchOpen}
+        onClose={() => { if (!matchLoading) setMatchOpen(false); }}
+        title="Revisión de coincidencias y asignación"
+        maxWidthClass="max-w-6xl"
+      >
+        {matchLoading ? (
+          <div className="py-10 text-center text-sm text-slate-500">Comparando filas con trabajadores existentes…</div>
+        ) : matchPreview ? (
+          <div className="space-y-3 text-sm">
+            <div className="flex flex-wrap gap-1.5">
+              {Object.entries(MATCH_LABELS).map(([key, label]) => (
+                <Badge key={key} color={key === 'TOTAL' ? 'bg-slate-800 text-white border-slate-800' : undefined} tone={key === 'TOTAL' ? undefined : MATCH_BADGE_TONE[key] ?? 'neutral'}>
+                  {label}: {matchPreview.summary[key as keyof typeof matchPreview.summary] ?? 0}
+                </Badge>
+              ))}
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              El RUT es el identificador prioritario. Una coincidencia por nombre <strong>no confirma identidad</strong>: revisa los datos lado a lado antes de asociar. Los registros excluidos o rechazados no se insertarán.
+            </p>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-gray-700 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-black text-slate-600 dark:text-slate-300">Seleccionados: {matchSelected.size}</span>
+                <Button size="sm" variant="ghost" onClick={() => setMatchSelected(new Set(matchPreview.results.map(r => r.key).filter((k): k is string => !!k)))}>Seleccionar todos</Button>
+                <Button size="sm" variant="ghost" onClick={() => setMatchSelected(new Set())}>Deseleccionar</Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Acción masiva de coincidencias"
+                  value={matchBulkAction}
+                  onChange={e => setMatchBulkAction(e.target.value as MatchAction)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold"
+                >
+                  <option value="ASSIGN">Asociar con trabajador existente</option>
+                  <option value="REACTIVATE">Reactivar trabajador inactivo</option>
+                  <option value="CREATE">Crear trabajador nuevo</option>
+                  <option value="EXCLUDE">Excluir de la importación</option>
+                  <option value="KEEP_EXISTING">Conservar registro existente</option>
+                  <option value="KEEP_IMPORTED">Conservar registro importado</option>
+                </select>
+                {(matchBulkAction === 'ASSIGN' || matchBulkAction === 'REACTIVATE') && (
+                  <>
+                    <input
+                      value={matchWorkerSearch}
+                      onChange={e => setMatchWorkerSearch(e.target.value)}
+                      placeholder="Buscar por RUT, nombre o sección…"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs"
+                    />
+                    <select
+                      aria-label="Trabajador para acción masiva"
+                      value={matchBulkWorkerId}
+                      onChange={e => setMatchBulkWorkerId(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs font-bold max-w-[280px]"
+                    >
+                      <option value="">Trabajador…</option>
+                      {matchSelectableWorkers.map(w => (
+                        <option key={w.id} value={w.id}>{w.name} · {w.rut}{w.active ? '' : ' (inactivo)'}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                <Button size="sm" variant="secondary" disabled={matchSelected.size === 0} onClick={() => applyMatchBulk(matchBulkAction)}>
+                  Aplicar a seleccionados
+                </Button>
+              </div>
+            </div>
+
+            <div className="max-h-[42vh] overflow-auto rounded-xl border border-slate-200 dark:border-gray-700">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-gray-900 text-left text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="p-2 w-8"></th>
+                    <th className="p-2">Clasificación</th>
+                    <th className="p-2">Importado</th>
+                    <th className="p-2">Existente / sugerencia</th>
+                    <th className="p-2">Motivo y acción recomendada</th>
+                    <th className="p-2 min-w-[220px]">Resolución</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
+                  {matchPreview.results.map(item => {
+                    const key = item.key ?? '';
+                    const resolution: MatchResolution = matchResolutions[key] ?? { action: 'PENDING' };
+                    const selected = matchSelected.has(key);
+                    const optionWorkers: Array<{ id: string; name: string; rut: string; active: boolean }> = [...matchSelectableWorkers];
+                    for (const candidate of [item.suggestedWorker, ...item.alternativeWorkers]) {
+                      if (candidate && !optionWorkers.some(w => w.id === candidate.id)) optionWorkers.unshift(candidate);
+                    }
+                    return (
+                      <tr key={key || `${item.imported.rut}-${item.imported.name}`} className={selected ? 'bg-sky-50/60 dark:bg-sky-900/10' : ''}>
+                        <td className="p-2 align-top">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={() => setMatchSelected(prev => {
+                              const next = new Set(prev);
+                              if (next.has(key)) next.delete(key); else next.add(key);
+                              return next;
+                            })}
+                          />
+                        </td>
+                        <td className="p-2 align-top">
+                          <Badge tone={MATCH_BADGE_TONE[item.classification] ?? 'neutral'}>
+                            {MATCH_LABELS[item.classification] ?? item.classification}
+                          </Badge>
+                          {item.similarity !== null && (
+                            <div className="mt-1 text-[10px] text-slate-500">Similitud {Math.round(item.similarity * 100)}%</div>
+                          )}
+                        </td>
+                        <td className="p-2 align-top">
+                          <div className="font-mono font-bold text-slate-800 dark:text-white">{item.imported.rut || 'Sin RUT'}</div>
+                          <div className="font-semibold text-slate-700 dark:text-slate-200">{item.imported.name || 'Sin nombre'}</div>
+                          {item.imported.section && <div className="text-[10px] text-slate-500">{item.imported.section}</div>}
+                          {item.imported.dateKey && <div className="text-[10px] text-slate-500">{item.imported.dateKey}</div>}
+                        </td>
+                        <td className="p-2 align-top">
+                          {item.suggestedWorker ? (
+                            <>
+                              <div className="font-mono font-bold text-slate-800 dark:text-white">{item.suggestedWorker.rut}</div>
+                              <div className="font-semibold text-slate-700 dark:text-slate-200">{item.suggestedWorker.name}</div>
+                              <div className="mt-0.5">
+                                <Badge tone={item.suggestedWorker.active ? 'active' : 'inactive'}>
+                                  {item.suggestedWorker.active ? 'Activo' : 'Inactivo'}
+                                </Badge>
+                              </div>
+                            </>
+                          ) : <span className="text-slate-400">Sin coincidencia</span>}
+                          {item.alternativeWorkers.length > 0 && (
+                            <div className="mt-1 text-[10px] text-amber-700 dark:text-amber-300">
+                              {item.alternativeWorkers.length} alternativa(s): {item.alternativeWorkers.slice(0, 2).map(w => w.name).join(', ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2 align-top">
+                          <div className="text-slate-700 dark:text-slate-200">{item.reason}</div>
+                          <div className="mt-1 text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">{item.recommendedAction}</div>
+                        </td>
+                        <td className="p-2 align-top space-y-1.5">
+                          <select
+                            aria-label="Acción de la fila"
+                            value={resolution.action}
+                            onChange={e => {
+                              const action = e.target.value as MatchAction;
+                              setMatchResolution(key, {
+                                action,
+                                workerId: action === 'ASSIGN' || action === 'REACTIVATE'
+                                  ? resolution.workerId ?? item.suggestedWorkerId ?? ''
+                                  : undefined,
+                              });
+                            }}
+                            className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 font-semibold"
+                          >
+                            <option value="PENDING">Pendiente…</option>
+                            <option value="ASSIGN">Asociar existente</option>
+                            <option value="REACTIVATE">Reactivar inactivo</option>
+                            <option value="CREATE">Crear nuevo</option>
+                            <option value="EXCLUDE">Excluir</option>
+                            <option value="KEEP_EXISTING">Conservar existente</option>
+                            <option value="KEEP_IMPORTED">Conservar importado</option>
+                          </select>
+                          {(resolution.action === 'ASSIGN' || resolution.action === 'REACTIVATE') && (
+                            <select
+                              aria-label="Trabajador asignado"
+                              value={resolution.workerId ?? ''}
+                              onChange={e => setMatchResolution(key, { workerId: e.target.value })}
+                              className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900"
+                            >
+                              <option value="">Trabajador…</option>
+                              {optionWorkers.map(w => (
+                                <option key={w.id} value={w.id}>{w.name} · {w.rut}{w.active ? '' : ' (inactivo)'}</option>
+                              ))}
+                            </select>
+                          )}
+                          {resolution.action === 'REACTIVATE' && (
+                            <div className="text-[10px] font-bold text-violet-700 dark:text-violet-300">Requiere autorización: se reactivará al confirmar.</div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-500">
+                {matchReactivationIds.size > 0
+                  ? `${matchReactivationIds.size} trabajador(es) inactivo(s) serán reactivados al confirmar la importación.`
+                  : 'Ninguna reactivación autorizada.'}
+              </div>
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={() => setMatchOpen(false)}>Cancelar</Button>
+                <Button
+                  variant="primary"
+                  disabled={Object.values(matchResolutions).every(r => r.action === 'PENDING')}
+                  onClick={() => void applyMatchResolutions()}
+                >
+                  Aplicar resoluciones
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </BaseModal>
 
       <BaseModal isOpen={showResultModal} onClose={() => {
         setShowResultModal(false);
@@ -1711,7 +1958,13 @@ export const ImportsView = () => {
                   value={activeSheetIdx}
                   onChange={e => handleSheetChange(Number(e.target.value))}
                 >
-                  {sheets.map((s, idx) => <option key={idx} value={idx}>{s.name}</option>)}
+                  {sheets.map((s, idx) => {
+                    const origin = sheetOrigins[idx];
+                    const details = origin?.empty
+                      ? 'hoja vacía'
+                      : [origin?.section, origin?.period ? `${origin.period.month}/${origin.period.year}` : undefined, `${origin?.rowCount ?? 0} filas`].filter(Boolean).join(' · ');
+                    return <option key={idx} value={idx}>{s.name}{details ? ` — ${details}` : ''}</option>;
+                  })}
                 </select>
               </label>
             )}
@@ -1755,6 +2008,33 @@ export const ImportsView = () => {
             )}
           </div>
         </div>
+
+        {step === 'preview' && (
+          <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/70 dark:bg-gray-900/40">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Origen detectado:</span>
+            <Badge tone={sectionHint ? 'info' : 'warning'}>
+              {sectionHint ?? 'Sin certeza'}
+            </Badge>
+            <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500 ml-auto">
+              Corregir sección:
+              <select
+                aria-label="Corregir sección de origen"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-white text-xs font-normal max-w-[16rem]"
+                value={sectionHint ?? ''}
+                onChange={e => setSectionHint(e.target.value || undefined)}
+              >
+                <option value="">Sin sección / detectar automático</option>
+                {sectionHint && !sections.includes(sectionHint) && <option value={sectionHint}>{sectionHint} (detectada)</option>}
+                {sections.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </label>
+            {!sectionHint && (
+              <span className="text-[11px] text-amber-700 dark:text-amber-300 w-full">
+                El origen no pudo identificarse con certeza. Selecciona la sección antes de confirmar para no importar datos en la tabla equivocada.
+              </span>
+            )}
+          </div>
+        )}
 
         {step === 'preview' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
@@ -1987,8 +2267,8 @@ export const ImportsView = () => {
 
                   <td className="p-2 text-center">
                     {row.status === 'valid'
-                      ? <Badge className="bg-emerald-100 text-emerald-700">Válida</Badge>
-                      : <Badge className="bg-red-100 text-red-700">Error</Badge>}
+                      ? <Badge tone="success">Válida</Badge>
+                      : <Badge tone="danger">Error</Badge>}
                   </td>
 
                   <td className="p-2 text-red-600 dark:text-red-400">

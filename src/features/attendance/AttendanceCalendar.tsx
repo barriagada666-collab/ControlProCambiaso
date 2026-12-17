@@ -633,12 +633,12 @@ export const AttendanceCalendar = () => {
 
             <div className="flex flex-wrap gap-2 text-xs font-bold">
               <Badge>Total: {rollCallSummary.total}</Badge>
-              <Badge className="bg-emerald-50 text-emerald-700">Presentes: {rollCallSummary.present}</Badge>
-              <Badge className="bg-amber-50 text-amber-700">Atrasos: {rollCallSummary.late}</Badge>
-              <Badge className="bg-red-50 text-red-700">Ausentes: {rollCallSummary.absent}</Badge>
-              <Badge className="bg-teal-50 text-teal-700">Libres: {rollCallSummary.rest}</Badge>
-              <Badge className="bg-purple-50 text-purple-700">Lic/Vac/Perm/Pacto: {rollCallSummary.justified}</Badge>
-              <Badge className="bg-slate-200 text-slate-700">Sin marcar: {rollCallSummary.unmarked}</Badge>
+              <Badge tone="success">Presentes: {rollCallSummary.present}</Badge>
+              <Badge tone="warning">Atrasos: {rollCallSummary.late}</Badge>
+              <Badge tone="danger">Ausentes: {rollCallSummary.absent}</Badge>
+              <Badge tone="info">Libres: {rollCallSummary.rest}</Badge>
+              <Badge tone="special">Lic/Vac/Perm/Pacto: {rollCallSummary.justified}</Badge>
+              <Badge tone="neutral">Sin marcar: {rollCallSummary.unmarked}</Badge>
             </div>
 
             {canEdit && (
@@ -845,7 +845,7 @@ export const AttendanceCalendar = () => {
               <div className="flex flex-wrap items-center gap-1.5 mt-1">
                 <Badge>Jornada {selectedWorker.shift}</Badge>
                 {selectedWorker.rotatingShiftCode && (
-                  <Badge className="bg-indigo-100 text-indigo-700">Turno {selectedWorker.rotatingShiftCode}</Badge>
+                  <Badge tone="special">Turno {selectedWorker.rotatingShiftCode}</Badge>
                 )}
               </div>
             )}
@@ -1006,7 +1006,7 @@ export const AttendanceCalendar = () => {
                 cellHistory.map(h => (
                   <div key={h.id} className="p-3 rounded-xl border border-slate-100 dark:border-gray-700 bg-slate-50/70 dark:bg-gray-900/40 text-xs space-y-1">
                     <div className="flex justify-between items-center">
-                      <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">{h.action} · {h.source}</Badge>
+                      <Badge tone="info">{h.action} · {h.source}</Badge>
                       <span className="text-[11px] text-slate-400">{new Date(h.changedAt).toLocaleString('es-CL')}</span>
                     </div>
                     <div className="text-slate-700 dark:text-gray-200">
@@ -1061,9 +1061,9 @@ export const AttendanceCalendar = () => {
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {modalDaySchedule.effectiveShift && (
-                        <Badge className="bg-indigo-100 text-indigo-700">Turno {modalDaySchedule.effectiveShift}</Badge>
+                        <Badge tone="special">Turno {modalDaySchedule.effectiveShift}</Badge>
                       )}
-                      <Badge className={modalDaySchedule.isRestDay ? 'bg-teal-100 text-teal-800' : 'bg-emerald-100 text-emerald-700'}>
+                      <Badge tone={modalDaySchedule.isRestDay ? 'info' : 'success'}>
                         {modalDaySchedule.isRestDay ? 'Descanso programado (LIB)' : `Día laboral (${modalDaySchedule.scheduledHours} hrs prog.)`}
                       </Badge>
                     </div>

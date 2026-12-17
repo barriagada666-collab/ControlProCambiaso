@@ -47,9 +47,24 @@ describe('parseCsv', () => {
   });
 });
 
+describe('detectSectionHint', () => {
+  it('identifica la sección desde el nombre de la hoja quitando ruido de período y "asistencia"', () => {
+    expect(detectSectionHint([], 'Asistencia Extrusión Noviembre 2026')).toBe('Extrusión');
+    expect(detectSectionHint([], 'Licencias Médicas')).toBe('Licencias Médicas');
+  });
+
+  it('usa títulos de la hoja cuando el nombre es genérico', () => {
+    expect(detectSectionHint([['Sección Mantenimiento']], 'Hoja1')).toBe('Mantenimiento');
+  });
+
+  it('devuelve undefined si no hay evidencia suficiente para inferir el origen', () => {
+    expect(detectSectionHint([['Planilla']], 'Hoja1')).toBeUndefined();
+    expect(detectSectionHint([], undefined)).toBeUndefined();
+  });
+});
+
 describe('prepareSheet', () => {
-  it('salta títulos y encuentra la fila de encabezados', () => {
-    const sheet = prepareSheet([
+  it('salta títulos y encuentra la fila de encabezados', () => {    const sheet = prepareSheet([
       ['LISTADO DE PERSONAL', '', ''],
       ['', '', ''],
       ['Nombre', 'RUT', 'Sección'],

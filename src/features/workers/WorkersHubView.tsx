@@ -564,7 +564,7 @@ export const WorkersHubView: React.FC = () => {
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold"
                 >
                   <option value="active">Activos ({workers.filter(w => w.active).length})</option>
-                  <option value="archived">Archivados ({workers.filter(w => !w.active).length})</option>
+                  <option value="archived">Inactivos ({workers.filter(w => !w.active).length})</option>
                   <option value="all">Todos ({workers.length})</option>
                 </select>
               </div>
@@ -730,14 +730,14 @@ export const WorkersHubView: React.FC = () => {
                       const selWorkers = workers.filter(w => selectedIds.has(w.id));
                       setPendingConfirm({
                         isOpen: true,
-                        title: 'Archivar trabajadores seleccionados',
-                        message: `¿Archivar ${selWorkers.length} trabajador(es) (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''})? Activo → Archivado (conserva historial).`,
+                        title: 'Desactivar trabajadores seleccionados',
+                        message: `¿Desactivar ${selWorkers.length} trabajador(es) (${selWorkers.slice(0, 3).map(w => w.name).join(', ')}${selWorkers.length > 3 ? '…' : ''})? Activo → Inactivo (conserva historial).`,
                         type: 'warning',
-                        action: () => runBulkPatch({ active: false }, 'Trabajadores archivados'),
+                        action: () => runBulkPatch({ active: false }, 'Trabajadores desactivados'),
                       });
                     }}
                   >
-                    Archivar lote
+                    Desactivar lote
                   </Button>
                   <Button
                     size="sm"
@@ -813,8 +813,8 @@ export const WorkersHubView: React.FC = () => {
                           <p className="text-xs font-mono text-slate-600 dark:text-slate-300">{w.rut}</p>
                         </div>
                       </div>
-                      <Badge color={w.active ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-slate-200 text-slate-700 border-slate-300'}>
-                        {w.active ? 'Activo' : 'Archivado'}
+                      <Badge tone={w.active ? 'active' : 'inactive'}>
+                        {w.active ? 'Activo' : 'Inactivo'}
                       </Badge>
                     </div>
 
@@ -849,12 +849,12 @@ export const WorkersHubView: React.FC = () => {
                           <Button
                             size="sm"
                             variant="ghost"
-                            aria-label={`${w.active ? 'Archivar' : 'Restaurar'} ${w.name}`}
+                            aria-label={`${w.active ? 'Desactivar' : 'Reactivar'} ${w.name}`}
                             onClick={() =>
                               setPendingConfirm({
                                 isOpen: true,
-                                title: w.active ? 'Archivar trabajador' : 'Reactivar trabajador',
-                                message: `¿Confirmas ${w.active ? 'archivar' : 'reactivar'} a ${w.name}?`,
+                                title: w.active ? 'Desactivar trabajador' : 'Reactivar trabajador',
+                                message: `¿Confirmas ${w.active ? 'desactivar' : 'reactivar'} a ${w.name}?`,
                                 type: w.active ? 'warning' : 'info',
                                 action: async () => {
                                   const ok = await toggleWorkerActive(w.id);
@@ -863,7 +863,7 @@ export const WorkersHubView: React.FC = () => {
                               })
                             }
                           >
-                            <Icon name="archive" className="w-4 h-4" />
+                            <Icon name={w.active ? 'archive' : 'undo'} className="w-4 h-4" />
                           </Button>
                         </div>
                       )}
@@ -944,8 +944,8 @@ export const WorkersHubView: React.FC = () => {
                             )}
                           </td>
                           <td className="px-1.5 py-2 whitespace-nowrap">
-                            <Badge color={w.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}>
-                              {w.active ? 'Activo' : 'Archivado'}
+                            <Badge tone={w.active ? 'active' : 'inactive'}>
+                              {w.active ? 'Activo' : 'Inactivo'}
                             </Badge>
                           </td>
                           <td className={`sticky right-0 z-10 border-l border-slate-200/80 dark:border-gray-700/80 px-1.5 py-2 text-right whitespace-nowrap ${isRowSel ? 'bg-sky-50 dark:bg-gray-800' : 'bg-white dark:bg-gray-800'} group-hover:bg-slate-50 dark:group-hover:bg-gray-750`}>
@@ -1018,7 +1018,7 @@ export const WorkersHubView: React.FC = () => {
                 </div>
                 <div className="bg-slate-50 dark:bg-gray-900 rounded-xl p-2">
                   <div className="text-lg font-black text-slate-500">{item.archived}</div>
-                  <div className="text-[11px] text-slate-500">Archivados</div>
+                  <div className="text-[11px] text-slate-500">Inactivos</div>
                 </div>
                 <div className="bg-slate-50 dark:bg-gray-900 rounded-xl p-2">
                   <div className="text-lg font-black text-indigo-600">{item.totalRecords}</div>
@@ -1318,7 +1318,7 @@ export const WorkersHubView: React.FC = () => {
                       <div>
                         <span className="font-bold">{SCHEDULE_LABELS[a.scheduleCode]}</span>
                         {a.shiftCode && <span className="ml-1.5 font-black text-indigo-600">· Turno {a.shiftCode}</span>}
-                        {a.isException && <Badge className="ml-1.5 bg-amber-100 text-amber-800">Excepción</Badge>}
+                        {a.isException && <Badge tone="warning" className="ml-1.5">Excepción</Badge>}
                         {a.reason && <span className="ml-2 text-slate-600 dark:text-slate-300">({a.reason})</span>}
                       </div>
                       <span className="font-mono text-slate-600 dark:text-slate-300">{a.validFrom}{a.validTo ? ` → ${a.validTo}` : ' → vigente'}</span>
@@ -1438,7 +1438,7 @@ export const WorkersHubView: React.FC = () => {
                       <td className="p-2 font-bold text-slate-800 dark:text-white">{w.name}<div className="text-[10px] font-normal text-slate-500">{w.section} · {w.active ? 'Activo' : 'Inactivo'}</div></td>
                       <td className="p-2 font-mono">{w.rut}</td>
                       <td className="p-2 text-center">{w.totalRelations}</td>
-                      <td className="p-2"><Badge className={w.recommendedMode === 'PHYSICAL' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}>{w.recommendedMode === 'PHYSICAL' ? 'Definitiva' : 'Lógica'}</Badge></td>
+                      <td className="p-2"><Badge tone={w.recommendedMode === 'PHYSICAL' ? 'info' : 'warning'}>{w.recommendedMode === 'PHYSICAL' ? 'Definitiva' : 'Lógica'}</Badge></td>
                     </tr>
                   ))}
                 </tbody>

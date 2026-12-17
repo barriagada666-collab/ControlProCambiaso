@@ -60,6 +60,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
 }) => {
   const { workers, attendance, sections, sectionItems, catalog, planning, commitSmartImport } = useApp();
   const [rows, setRows] = useState<SmartImportRow[]>(initialRows);
+  const [sectionOverride, setSectionOverride] = useState(detectedSection ?? '');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<'ALL' | ImportClassification>('ALL');
   const [search, setSearch] = useState('');
@@ -161,7 +162,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
         map.set(cr, {
           rut: formatRut(r.rut),
           name: r.workerName.trim(),
-          section: r.section.trim() || detectedSection || sections[0] || 'Sin Sección',
+          section: sectionOverride.trim() || detectedSection || sections[0] || 'Sin Sección',
           department: r.department?.trim() || '',
           jobTitle: 'Importado',
           hireDate: formatDateKey(new Date()),
@@ -171,7 +172,7 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
       }
     }
     return [...map.values()];
-  }, [readyRows, workers, detectedSection, sections]);
+  }, [readyRows, workers, detectedSection, sectionOverride, sections]);
 
   const handleConfirmImport = async () => {
     setErrorMsg(null);
@@ -409,24 +410,36 @@ export const OutlookAiPreview: React.FC<OutlookAiPreviewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-black text-slate-900 dark:text-white">Previsualización inteligente — {sourceName}</h2>
               {aiEngineMeta?.engine === 'subq' ? (
-                <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+                <Badge tone="success">
                   SubQ {aiEngineMeta.model ?? 'subq-savant-1.4'}
                   {aiEngineMeta.latencyMs != null ? ` · ${aiEngineMeta.latencyMs} ms` : ''}
                   {aiEngineMeta.usage?.totalTokens ? ` · ${aiEngineMeta.usage.totalTokens} tok` : ''}
                   {aiEngineMeta.cached ? ' · Caché' : ''}
                 </Badge>
               ) : (
-                <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                <Badge tone="warning">
                   Validación estructural local
                 </Badge>
               )}
-              {detectedSection && (
-                <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">
-                  Sección detectada: {detectedSection}
-                </Badge>
-              )}
+              <Badge tone={sectionOverride ? 'info' : 'warning'}>
+                {sectionOverride ? `Origen: ${sectionOverride}` : 'Origen no identificado'}
+              </Badge>
+              <label className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Corregir origen
+                <select
+                  aria-label="Corregir sección de origen"
+                  value={sectionOverride}
+                  onChange={e => setSectionOverride(e.target.value)}
+                  className="px-2 py-1 rounded-lg border border-slate-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-slate-800 dark:text-white text-[11px]"
+                >
+                  <option value="">Sin sección</option>
+                  {Array.from(new Set([...(detectedSection ? [detectedSection] : []), ...sections])).map(s => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
               {dominantPeriod && (
-                <Badge className="bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-gray-200">
+                <Badge tone="neutral">
                   Período: {dominantPeriod.year}-{String(dominantPeriod.month).padStart(2, '0')}
                 </Badge>
               )}

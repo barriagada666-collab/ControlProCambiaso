@@ -136,7 +136,7 @@ export const TopBar: React.FC<TopBarProps> = ({ breadcrumbs, user, toggleTheme, 
                 <div className="surface-card bg-white dark:bg-gray-800 absolute right-0 mt-3 w-80 rounded-2xl shadow-2xl shadow-slate-900/15 dark:shadow-black/60 z-50 overflow-hidden origin-top-right">
                       <div className="p-4 font-bold text-sm flex justify-between items-center bg-slate-50/70 dark:bg-gray-900/60 text-slate-800 dark:text-white">
                         <span>Notificaciones</span>
-                        {alerts.length > 0 && <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">{alerts.length} Nuevas</Badge>}
+                        {alerts.length > 0 && <Badge tone="info">{alerts.length} Nuevas</Badge>}
                       </div>
                       <div className="divider-fade" />
                       <div className="max-h-80 overflow-y-auto p-2 space-y-1 custom-scrollbar">

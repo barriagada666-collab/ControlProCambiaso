@@ -677,9 +677,9 @@ export const ReportsView = () => {
                   <span className="text-slate-400 ml-2">({w.section})</span>
                 </div>
                 <div className="flex gap-2 font-bold">
-                  <Badge className="bg-red-100 text-red-700">{w.absences} aus.</Badge>
-                  {w.licenses > 0 && <Badge className="bg-pink-100 text-pink-700">{w.licenses} lic.</Badge>}
-                  {w.lates > 0 && <Badge className="bg-orange-100 text-orange-700">{w.lates} atr.</Badge>}
+                  <Badge tone="danger">{w.absences} aus.</Badge>
+                  {w.licenses > 0 && <Badge tone="special">{w.licenses} lic.</Badge>}
+                  {w.lates > 0 && <Badge tone="warning">{w.lates} atr.</Badge>}
                 </div>
               </button>
             ))}
@@ -707,7 +707,7 @@ export const ReportsView = () => {
                   <span className="text-slate-400">· {sec.workersCount} trab.</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Badge className="bg-red-100 text-red-700">{sec.absences} ausencias ({sec.absenceRate}%)</Badge>
+                  <Badge tone="danger">{sec.absences} ausencias ({sec.absenceRate}%)</Badge>
                 </div>
               </button>
             ))}
